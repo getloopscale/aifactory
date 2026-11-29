@@ -1,4 +1,4 @@
-import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
 
 import { FACTORY_SIGNATURE } from '../../shared/personas'
 import type { RiskAssessment } from '../../shared/panel'
@@ -10,6 +10,7 @@ import { MAX_ATTEMPTS, renderFindings, type Finding, type ReviewVerdict } from '
 import type { RunResult } from './run-types'
 import { quotaResumesAt } from './quota-reset'
 import { isFactoryRepository } from '../evals/cases'
+import type { GithubStep } from './credential-renewal'
 
 export const INSTANCE = 'work'
 export const GITCONFIG = '/tmp/factory.gitconfig'
@@ -105,6 +106,52 @@ export function mergeEgress(lists: EgressRule[][]): EgressRule[] {
   return [...byDomain.values()]
 }
 
+/**
+ * Where the git directory of the factory's own fetch, push and ls-remote for a checkout goes: one per checkout,
+ * under this folder. It holds a config of its own (empty) and links to the checkout's objects, refs and
+ * `FETCH_HEAD`, so what they fetch lands in the checkout while nothing written in the checkout's `.git/config` (a
+ * remote URL, an `insteadOf`, a hook, a helper) decides what they run: the agent can write that file, and these
+ * steps run with the GitHub credential on the firewall.
+ */
+export const NETWORK_GIT_ROOT = '/tmp/factory-git'
+
+/**
+ * What a git step that reaches GitHub runs as. `prepare` is a local command, run before the credential goes on:
+ * it builds the step's git directory afresh for `repoDir`, with HEAD copied from the checkout. `git` is the prefix
+ * of the step itself: no system or global config, the hooks off, and `origin` set to `url` on the command line,
+ * the one place it is read from.
+ */
+export function networkGit(repoDir: string, url: string): { prepare: string; git: string } {
+  const net = shellEscapePosix(`${NETWORK_GIT_ROOT}${repoDir.startsWith('/') ? '' : '/'}${repoDir}`)
+  const dotGit = `${repoDir}/.git`
+  const link = (name: string) => `ln -s -- ${shellEscapePosix(`${dotGit}/${name}`)} ${net}/${name}`
+  const prepare = [
+    `rm -rf -- ${net}`,
+    `mkdir -p -m 700 -- ${net}`,
+    ...['objects', 'refs', 'packed-refs', 'shallow', 'FETCH_HEAD'].map(link),
+    `cp -- ${shellEscapePosix(`${dotGit}/HEAD`)} ${net}/HEAD`,
+    `: > ${net}/config`,
+  ].join(' && ')
+  const settings = [
+    'core.bare=true',
+    'core.hooksPath=/dev/null',
+    'gc.auto=0',
+    'maintenance.auto=false',
+    'protocol.ext.allow=never',
+    `remote.origin.url=${url}`,
+  ]
+  const git = `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_DIR=${net} git ${settings
+    .map((setting) => `-c ${shellWord(setting)}`)
+    .join(' ')}`
+  return { prepare, git }
+}
+
+/** A word as the shell reads it: as it is when it holds nothing a shell treats specially, quoted otherwise. */
+const shellWord = (word: string) => (/^[\w.,/:=@+-]+$/.test(word) ? word : shellEscapePosix(word))
+
+/** The URL the factory's own git uses for `repository` on GitHub. */
+export const githubUrl = (repository: string) => `https://github.com/${repository}.git`
+
 const PUSH_ATTEMPTS = 6
 
 /**
@@ -112,12 +159,19 @@ const PUSH_ATTEMPTS = 6
  * seconds with the default delay). GitHub now and then answers a push with an internal error
  * (`fatal error in commit_refs`, a 500), and during an incident it keeps doing so for minutes: giving up
  * after a few seconds threw away a whole agent run for something that passes by itself. The push is
- * idempotent: it sends one commit to one branch the run created. Only the push is retried.
+ * idempotent: it sends one commit to one branch the run created. Only the push is retried. `online` attaches the
+ * GitHub credential for each attempt alone, so the waits between them run without it.
  */
-export async function pushWithRetry(backend: SandboxBackend, command: string, delayMs: number) {
+export async function pushWithRetry(
+  backend: SandboxBackend,
+  command: string,
+  delayMs: number,
+  online: GithubStep = (step) => step(),
+) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await must(backend, command)
+      // Each attempt has the credential for itself: the wait before the next one runs without it.
+      return await online(() => must(backend, command))
     } catch (error) {
       if (attempt >= PUSH_ATTEMPTS) throw error
       await new Promise((resolve) => setTimeout(resolve, delayMs * 2 ** (attempt - 1)))
