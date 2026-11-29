@@ -46,8 +46,9 @@ export type LoginOutcome =
   { ok: true; headers: Headers } | { ok: false; status: 401 | 429 | 503; reason: string }
 
 /**
- * Checks the token and, when it is right, issues the session cookie. Wrong guesses are counted
- * per client, and after five the client is locked out for an hour.
+ * Checks the token and, when it is right, issues the session cookie. The right token always signs
+ * in, even after wrong ones, so nobody can lock the owner out by guessing. Wrong guesses are
+ * counted per client, and after five that client's wrong guesses are refused for an hour.
  */
 export async function login(
   token: string,
@@ -60,11 +61,13 @@ export async function login(
   }
   const identifier = createHash('sha256').update(client).digest('hex')
   const options = { store: attempts, identifier, maxAttempts: 5 }
-  const state = await checkThrottle(options)
-  if (!state.allowed) return { ok: false, status: 429, reason: 'too many attempts, try later' }
-  const valid = tokenMatches(token, env.FACTORY_PANEL_TOKEN)
-  await recordAttempt(options, valid)
-  if (!valid) return { ok: false, status: 401, reason: 'wrong token' }
+  if (!tokenMatches(token, env.FACTORY_PANEL_TOKEN)) {
+    const state = await checkThrottle(options)
+    if (!state.allowed) return { ok: false, status: 429, reason: 'too many attempts, try later' }
+    await recordAttempt(options, false)
+    return { ok: false, status: 401, reason: 'wrong token' }
+  }
+  await recordAttempt(options, true)
   const headers = new Headers()
   await createSessionManagerWeb<PanelSession>(c).createSession(headers, { owner: true })
   return { ok: true, headers }
