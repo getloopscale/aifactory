@@ -1,5 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
   lstatSync,
@@ -689,9 +689,12 @@ export function proxyArgs(name: string, rulesDir: string, user = proxyUser()): s
 }
 
 /** The sandbox: on a network with no way out, no capabilities, and limits on memory, CPU and processes. */
-/** The name of the volume that keeps a repository's downloads between its sandboxes. */
+/**
+ * The name of the volume that keeps a repository's downloads between its sandboxes: the key made readable,
+ * then a hash of the exact key, so two keys that read the same (`org/a-b`, `org-a/b`) get volumes of their own.
+ */
 export const cacheVolume = (key: string) =>
-  `aifactory-cache-${key.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-')}`
+  `aifactory-cache-${key.toLowerCase().replace(/[^a-z0-9_.-]+/g, '-')}-${createHash('sha256').update(key).digest('hex').slice(0, 12)}`
 
 export function sandboxArgs(
   name: string,
