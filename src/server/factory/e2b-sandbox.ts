@@ -31,6 +31,7 @@ import type {
   ListedSandbox,
   SandboxFile,
   SandboxSpec,
+  StopOptions,
   StreamingOptions,
   Terminal,
   TerminalOptions,
@@ -335,17 +336,17 @@ export class E2BBackend extends SandboxBackend {
 /**
  * Wraps a running sandbox. `gone` runs once, after the sandbox stops for good (stopped, or saved to a snapshot
  * and stopped), so a sandbox restored from a snapshot can free it: E2B refuses to delete a snapshot while a
- * sandbox started from it runs.
+ * sandbox started from it runs. A stop with `keepOrigin` tells `gone` to keep it, since nothing replaced it.
  */
 const wrap = (
   sandbox: Sandbox,
   spec: SandboxSpec,
-  gone: () => Promise<void> = async () => {},
+  gone: (keepOrigin: boolean) => Promise<void> = async () => {},
 ): IsolatedSandbox => {
   let after: Promise<void> | undefined
-  const end = async () => {
+  const end = async (options?: StopOptions) => {
     await sandbox.kill()
-    await (after ??= gone())
+    await (after ??= gone(options?.keepOrigin === true))
   }
   return {
     id: sandbox.sandboxId,
@@ -432,9 +433,9 @@ export function e2bSandboxProvider(env: NodeJS.ProcessEnv = process.env): Isolat
     async restore(snapshotId, spec) {
       const sandbox = await Sandbox.create(snapshotId, options(spec))
       restoredFrom.add(snapshotId)
-      return wrap(sandbox, spec, async () => {
+      return wrap(sandbox, spec, async (keepOrigin) => {
         restoredFrom.delete(snapshotId)
-        await remove(snapshotId)
+        if (!keepOrigin) await remove(snapshotId)
       })
     },
     async deleteSnapshot(snapshotId) {
