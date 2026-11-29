@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { CommitChecks } from '../github/pulls'
+import type { CommitChecks, PullRequestState } from '../github/pulls'
 
-import { checksOn } from './stalled-publication'
+import { checksOn, stalledPublication } from './stalled-publication'
 
 const at = { repo: 'o/r', token: 't', base: 'main', sha: 'abc' }
 const unprotected = (checks: CommitChecks) => ({
@@ -40,5 +40,34 @@ describe('checksOn, for a base that requires no checks', () => {
       at,
     )
     expect(seen).toEqual({ state: 'green', failing: [], unprotected: true })
+  })
+})
+
+describe('stalledPublication', () => {
+  const p = { repository: 'o/r', releaseBranch: 'main', versionPullRequest: null }
+  const api = (pr: Partial<PullRequestState>) => ({
+    ...unprotected({ checkRuns: [run('ci', 'failure')], statuses: 'none' }),
+    findPullRequest: async (_repo: string, _token: string, head: string, base?: string) => ({
+      number: 9,
+      url: 'u',
+      headSha: 'v1',
+      draft: false,
+      state: 'open' as const,
+      merged: false,
+      baseRef: base ?? 'main',
+      headRepo: 'o/r',
+      ...(head === 'changeset-release/main' ? pr : {}),
+    }),
+  })
+
+  it('is stalled by a failed check on the Version Packages pull request into the release branch', async () => {
+    expect(await stalledPublication(api({}), p, 't')).toBe(
+      'checks failed on Version Packages #9: ci',
+    )
+  })
+
+  it('is not stalled by a pull request into another base or from a fork', async () => {
+    expect(await stalledPublication(api({ baseRef: 'develop' }), p, 't')).toBeUndefined()
+    expect(await stalledPublication(api({ headRepo: 'x/r' }), p, 't')).toBeUndefined()
   })
 })
