@@ -28,7 +28,8 @@ export async function catchUp(deps: {
   const now = (deps.now ?? (() => new Date()))().getTime()
   const result: CatchUpResult = { redelivered: [], gaveUp: [], errors: [] }
 
-  const recent = (await app.hookDeliveries()).filter(
+  const since = new Date(now - CATCH_UP_WINDOW_MS)
+  const recent = (await app.hookDeliveries({ since })).filter(
     (d) => now - d.deliveredAt.getTime() <= CATCH_UP_WINDOW_MS,
   )
   const accepted = new Set(

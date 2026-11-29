@@ -30,8 +30,11 @@ export type HookDelivery = {
 
 /** What the App can do with its own key, with no repository involved. */
 export type AppHooks = {
-  /** The App's recent webhook deliveries, newest first. */
-  hookDeliveries(options?: { pages?: number }): Promise<HookDelivery[]>
+  /**
+   * The App's recent webhook deliveries, newest first. With `since`, it pages until a delivery older
+   * than it (or the last page), up to `DELIVERY_PAGE_CEILING` pages unless `pages` says otherwise.
+   */
+  hookDeliveries(options?: { pages?: number; since?: Date }): Promise<HookDelivery[]>
   /** Asks GitHub to send a delivery again. */
   redeliver(deliveryId: string): Promise<void>
 }
@@ -91,7 +94,14 @@ export type GithubAppOptions = {
   now?: () => number
   /** The pause before a read that GitHub answered with a 5xx is asked again. */
   wait?: (ms: number) => Promise<void>
+  /** Where a structured log line goes (the delivery ceiling). */
+  log?: (line: string) => void
 }
+
+/** Pages of the delivery log read at most when paging back to a time, 100 deliveries each. */
+export const DELIVERY_PAGE_CEILING = 100
+/** Pages read when no time is given. */
+const DEFAULT_DELIVERY_PAGES = 3
 
 /** What the factory asks of an installation: every token it mints carries exactly these. */
 export const APP_PERMISSIONS = {
@@ -137,6 +147,7 @@ export function createGithubApp(
   const fetchImpl: FetchLike = gated(options.fetch ?? ((url, init) => fetch(url, init)))
   const now = options.now ?? Date.now
   const wait = options.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
+  const log = options.log ?? ((line: string) => console.log(line))
   const cache = new Map<string, InstallationToken>()
   let listed: { at: number; repositories: ReachableRepository[] } | undefined
   let installed: { at: number; installations: AppInstallation[] } | undefined
@@ -274,10 +285,13 @@ export function createGithubApp(
       listed = { at: now(), repositories }
       return repositories
     },
-    async hookDeliveries({ pages = 3 } = {}) {
+    async hookDeliveries({ pages, since } = {}) {
+      const limit = pages ?? (since ? DELIVERY_PAGE_CEILING : DEFAULT_DELIVERY_PAGES)
       const found: HookDelivery[] = []
       let path: string | undefined = '/app/hook/deliveries?per_page=100'
-      for (let page = 0; path && page < pages; page++) {
+      let reachedSince = false
+      let read = 0
+      for (; path && !reachedSince && read < limit; read++) {
         const response = await call(path)
         if (!response.ok) throw new Error(`GitHub answered ${response.status} listing deliveries`)
         // The ids go through as text before parsing: past 2^53 a number is rounded, and the rounded id
@@ -291,16 +305,28 @@ export function createGithubApp(
           event: string
         }[]
         for (const r of rows) {
+          const deliveredAt = new Date(r.delivered_at)
+          if (since && deliveredAt.getTime() < since.getTime()) reachedSince = true
           found.push({
             id: r.id,
             guid: r.guid,
-            deliveredAt: new Date(r.delivered_at),
+            deliveredAt,
             statusCode: r.status_code,
             event: r.event,
           })
         }
         const next = /<([^>]+)>;\s*rel="next"/.exec(response.headers.get('link') ?? '')
         path = next ? next[1].replace(apiUrl, '') : undefined
+      }
+      if (since && path && !reachedSince) {
+        log(
+          JSON.stringify({
+            event: 'hook_deliveries_ceiling',
+            pages: read,
+            deliveries: found.length,
+            since: since.toISOString(),
+          }),
+        )
       }
       return found
     },
