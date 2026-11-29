@@ -5,11 +5,12 @@ import {
   NotFoundError,
   SandboxError,
   SandboxNotRunningError,
+  Sandbox,
   SandboxUnreachableError,
   TimeoutError,
 } from 'e2b'
 import { shellEscapePosix } from '@getloopscale/loopzero-agents/sandbox'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   BROWSER_ENV,
@@ -17,6 +18,7 @@ import {
   envFor,
   e2bMaxSessionMs,
   e2bSandboxLimit,
+  e2bSandboxProvider,
   networkFor,
   SANDBOX_ENV,
   sandboxOptions,
@@ -526,5 +528,44 @@ describe('an E2B terminal', () => {
     await expect(backend.openTerminal('x', { cols: 1, rows: 1 })).rejects.toThrow(
       /no pseudo-terminal/,
     )
+  })
+})
+
+describe('a sandbox restored from a snapshot', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const restored = async () => {
+    const fake = {
+      sandboxId: 'sbx-1',
+      kill: vi.fn(async () => true),
+      createSnapshot: vi.fn(async () => ({ snapshotId: 'snap-new' })),
+    }
+    vi.spyOn(Sandbox, 'create').mockResolvedValue(fake as never)
+    const deleted = vi.spyOn(Sandbox, 'deleteSnapshot').mockResolvedValue(true as never)
+    const provider = e2bSandboxProvider({ E2B_API_KEY: 'k' })
+    const sandbox = await provider.restore!('snap-old', { egress: [], timeoutMs: 60_000 })
+    return { provider, sandbox, deleted, fake }
+  }
+
+  it('frees that snapshot when it stops', async () => {
+    const { sandbox, deleted, fake } = await restored()
+    await sandbox.stop()
+    expect(fake.kill).toHaveBeenCalled()
+    expect(deleted).toHaveBeenCalledWith('snap-old', { apiKey: 'k' })
+  })
+
+  it('frees that snapshot once a new one is taken', async () => {
+    const { sandbox, deleted } = await restored()
+    await expect(sandbox.snapshot!()).resolves.toBe('snap-new')
+    expect(deleted).toHaveBeenCalledWith('snap-old', { apiKey: 'k' })
+  })
+
+  it('keeps that snapshot on a stop that says so, and lets it be deleted afterwards', async () => {
+    const { provider, sandbox, deleted, fake } = await restored()
+    await sandbox.stop({ keepOrigin: true })
+    expect(fake.kill).toHaveBeenCalled()
+    expect(deleted).not.toHaveBeenCalled()
+    await provider.deleteSnapshot!('snap-old')
+    expect(deleted).toHaveBeenCalledWith('snap-old', { apiKey: 'k' })
   })
 })
