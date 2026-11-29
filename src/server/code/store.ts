@@ -565,6 +565,19 @@ export async function moveSession(
   })
 }
 
+/** The state a held turn (`starting` or `running`) fails to, or undefined for a session that holds no turn. */
+function failedState(state: CodeState): CodeState | undefined {
+  if (state !== 'starting' && state !== 'running') return undefined
+  const failed = transition(state, 'turn_failed')
+  return failed.action === 'move' ? failed.state : undefined
+}
+
+/** Writes the turn marker of the oldest unanswered message, when there is one. */
+async function markUnanswered(tx: Tx, sessionId: string) {
+  const message = await unansweredMessage(sessionId, tx)
+  if (message) await insertEvent(tx, sessionId, { kind: 'state', content: turnMarker(message.seq) })
+}
+
 /**
  * Fails the turn a worker that stopped held, when its job is delivered again: the session leaves `starting` or
  * `running` as `failed` with `reason` as its error, instead of the message being run a second time. A turn still in
@@ -578,17 +591,13 @@ export async function failStoppedTurn(sessionId: string, reason: string): Promis
       .from(codeSession)
       .where(eq(codeSession.id, sessionId))
       .for('update')
-    if (!session || (session.state !== 'starting' && session.state !== 'running')) return false
-    const failed = transition(session.state, 'turn_failed')
-    if (failed.action !== 'move') return false
-    const message =
-      session.state === 'starting' ? await unansweredMessage(sessionId, tx) : undefined
-    if (message)
-      await insertEvent(tx, sessionId, { kind: 'state', content: turnMarker(message.seq) })
+    const failed = session && failedState(session.state)
+    if (!failed) return false
+    if (session.state === 'starting') await markUnanswered(tx, sessionId)
     await insertEvent(tx, sessionId, { kind: 'error', content: reason })
     await tx
       .update(codeSession)
-      .set({ state: failed.state, stopRequestedAt: null, updatedAt: sql`now()` })
+      .set({ state: failed, stopRequestedAt: null, updatedAt: sql`now()` })
       .where(eq(codeSession.id, sessionId))
     await insertEvent(tx, sessionId, { kind: 'state', content: endMarker('turn_failed') })
     return true
