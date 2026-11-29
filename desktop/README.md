@@ -12,9 +12,9 @@ pnpm --filter desktop start
 
 The install does not download the binary (`electron: false` in `pnpm-workspace.yaml`), so a frozen install needs no network.
 
-On first start it asks for the panel's address and checks it by reading `/api/health` (plain `http://` only for `localhost` or a loopback, private or link-local IP address; anything else needs `https://`); the address is kept in the user's data directory (`settings.json`). Sign in to the panel in the window as usual. The tray reads `/api/panel/inbox` with the window's session every 30 seconds, notifies about new items and opens their task. Closing the window keeps the app in the tray; "Start at login" is in the tray menu, off by default.
+On first start it asks for the panel's address and checks it by reading `/api/health` (plain `http://` only for `localhost` or a loopback, private or link-local IP address; anything else needs `https://`, and a saved address that breaks the rule is asked for again); the address is kept in the user's data directory (`settings.json`). Sign in to the panel in the window as usual. The tray reads `/api/panel/inbox` with the window's session every 30 seconds, notifies about new items and opens their task. Closing the window keeps the app in the tray; "Start at login" is in the tray menu, off by default.
 
-The window loads the panel's origin only; any other `http(s)` link or redirect opens in the system browser, `file:` or `javascript:` is refused, and every permission the page asks for but notifications is denied. If the server does not answer, the window offers to try again or change the address.
+The window loads the panel's origin only; any other `http(s)` link or redirect opens in the system browser, `file:` or `javascript:` is refused, and an embedded frame cannot leave the panel's origin. Every permission and device is denied, except notifications for the panel's own page. If the server does not answer, the window offers to try again or change the address.
 
 ## Test
 

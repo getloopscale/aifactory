@@ -12,7 +12,7 @@ import {
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { InboxItem } from '../../src/shared/panel'
-import { checkAddress } from './logic/address'
+import { checkAddress, inboxUrl, savedOrigin } from './logic/address'
 import { guardPanel } from './logic/navigation'
 import { noticeFor, trayMenu, trayTitle } from './logic/tray'
 
@@ -29,8 +29,7 @@ let quitting = false
 
 function loadOrigin(): string | null {
   try {
-    const saved = JSON.parse(readFileSync(settingsFile(), 'utf8')) as { origin?: unknown }
-    return typeof saved.origin === 'string' ? saved.origin : null
+    return savedOrigin(JSON.parse(readFileSync(settingsFile(), 'utf8')))
   } catch {
     return null
   }
@@ -161,9 +160,10 @@ function render(): void {
 }
 
 async function poll(): Promise<void> {
-  if (!origin || !panel || panel.isDestroyed()) return
+  const inbox = inboxUrl(origin)
+  if (!inbox || !panel || panel.isDestroyed()) return
   try {
-    const response = await panel.webContents.session.fetch(`${origin}/api/panel/inbox`, {
+    const response = await panel.webContents.session.fetch(inbox, {
       credentials: 'include',
     })
     if (!response.ok) return // not signed in, or the server is down: keep what was seen

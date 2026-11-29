@@ -66,6 +66,28 @@ export function isLocalHost(hostname: string): boolean {
   return bytes !== null && privateIpv4(bytes)
 }
 
+/** An origin the address check still accepts, exactly as it gives it, or null. */
+function acceptedOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const parsed = parseAddress(value)
+  return parsed.ok && parsed.origin === value ? parsed.origin : null
+}
+
+/**
+ * The origin kept in `settings.json`, held to the same rules as one the owner types now: an origin
+ * saved before a rule (a public `http://` one) is dropped, so the app asks for the address again.
+ */
+export function savedOrigin(saved: unknown): string | null {
+  if (typeof saved !== 'object' || saved === null) return null
+  return acceptedOrigin((saved as { origin?: unknown }).origin)
+}
+
+/** Where the tray reads the inbox with the panel's cookie, or null for an origin the check refuses. */
+export function inboxUrl(origin: string | null): string | null {
+  const accepted = acceptedOrigin(origin)
+  return accepted ? `${accepted}/api/panel/inbox` : null
+}
+
 /** Whether a body answered by `/api/health` has the factory's shape. */
 export function isFactoryHealth(body: unknown): boolean {
   if (typeof body !== 'object' || body === null) return false

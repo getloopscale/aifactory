@@ -26,25 +26,45 @@ describe('navigationFor', () => {
 })
 
 type Listener = (event: { preventDefault(): void }, url: string) => void
+type FrameListener = (details: {
+  url: string
+  isMainFrame: boolean
+  preventDefault(): void
+}) => void
+type RequestHandler = Parameters<GuardedSession['setPermissionRequestHandler']>[0]
+type CheckHandler = Parameters<GuardedSession['setPermissionCheckHandler']>[0]
+type DeviceHandler = Parameters<GuardedSession['setDevicePermissionHandler']>[0]
 
-function fakePanel(origin: string | null = 'http://localhost:3000') {
+const PANEL = 'http://localhost:3000'
+
+function fakePanel(origin: string | null = PANEL) {
   const listeners: Record<string, Listener> = {}
+  let frameListener: FrameListener | null = null
+  let redirectListener: FrameListener | null = null
   let openHandler: ((details: { url: string }) => { action: 'deny' }) | null = null
-  let permissionHandler:
-    ((contents: unknown, permission: string, callback: (granted: boolean) => void) => void) | null =
-    null
+  let request: RequestHandler | null = null
+  let check: CheckHandler | null = null
+  let device: DeviceHandler | null = null
   const contents: GuardedContents = {
     setWindowOpenHandler: (handler) => {
       openHandler = handler
     },
-    on: (event: string, listener: Listener) => {
-      listeners[event] = listener
+    on: (event: string, listener: Listener | FrameListener) => {
+      if (event === 'will-frame-navigate') frameListener = listener as FrameListener
+      else if (event === 'will-redirect') redirectListener = listener as FrameListener
+      else listeners[event] = listener as Listener
       return undefined
     },
   }
   const session: GuardedSession = {
     setPermissionRequestHandler: (handler) => {
-      permissionHandler = handler
+      request = handler
+    },
+    setPermissionCheckHandler: (handler) => {
+      check = handler
+    },
+    setDevicePermissionHandler: (handler) => {
+      device = handler
     },
   }
   const opened: string[] = []
@@ -56,15 +76,39 @@ function fakePanel(origin: string | null = 'http://localhost:3000') {
   )
   const fire = (event: 'will-navigate' | 'will-redirect', url: string) => {
     let prevented = false
-    listeners[event]({ preventDefault: () => (prevented = true) }, url)
+    const preventDefault = () => (prevented = true)
+    if (event === 'will-navigate') listeners[event]({ preventDefault }, url)
+    else redirectListener?.({ url, isMainFrame: true, preventDefault })
     return prevented
   }
-  const ask = (permission: string) => {
-    let granted: boolean | null = null
-    permissionHandler?.(null, permission, (g) => (granted = g))
+  const subframeRedirect = (url: string) => {
+    let prevented = false
+    redirectListener?.({ url, isMainFrame: false, preventDefault: () => (prevented = true) })
+    return prevented
+  }
+  const frame = (url: string, isMainFrame = false) => {
+    let prevented = false
+    frameListener?.({ url, isMainFrame, preventDefault: () => (prevented = true) })
+    return prevented
+  }
+  const ask = (permission: string, requestingUrl = `${PANEL}/inbox`, isMainFrame = true) => {
+    let granted = null as boolean | null
+    request?.(null, permission, (g) => (granted = g), { requestingUrl, isMainFrame })
     return granted
   }
-  return { fire, opened, ask, open: (url: string) => openHandler?.({ url }) }
+  const checks = (permission: string, requestingOrigin = PANEL, isMainFrame = true) =>
+    check?.(null, permission, requestingOrigin, { isMainFrame })
+  const devices = () => device?.({ origin: PANEL })
+  return {
+    fire,
+    frame,
+    subframeRedirect,
+    opened,
+    ask,
+    checks,
+    devices,
+    open: (url: string) => openHandler?.({ url }),
+  }
 }
 
 describe('guardPanel', () => {
@@ -92,18 +136,79 @@ describe('guardPanel', () => {
       })
     })
   }
+  describe('will-frame-navigate', () => {
+    it('lets a subframe load the panel origin', () => {
+      const panel = fakePanel()
+      expect(panel.frame('http://localhost:3000/embed')).toBe(false)
+    })
+    it('stops a subframe going to another origin or a refused target, and opens nothing', () => {
+      const panel = fakePanel()
+      expect(panel.frame('https://evil.example/')).toBe(true)
+      expect(panel.frame('file:///etc/passwd')).toBe(true)
+      expect(panel.opened).toEqual([])
+    })
+    it('stops every subframe navigation while no address is set', () => {
+      expect(fakePanel(null).frame('http://localhost:3000/')).toBe(true)
+    })
+    it('stops a subframe redirect to another origin without opening it', () => {
+      const panel = fakePanel()
+      expect(panel.subframeRedirect('http://localhost:3000/embed')).toBe(false)
+      expect(panel.subframeRedirect('https://evil.example/')).toBe(true)
+      expect(panel.opened).toEqual([])
+    })
+    it('leaves the main frame to will-navigate, so a link opens once', () => {
+      const panel = fakePanel()
+      expect(panel.frame('https://evil.example/', true)).toBe(false)
+      expect(panel.opened).toEqual([])
+    })
+  })
   it('denies every window.open and sends a web origin to the system browser', () => {
     const panel = fakePanel()
     expect(panel.open('https://github.com/x')).toEqual({ action: 'deny' })
     expect(panel.open('javascript:alert(1)')).toEqual({ action: 'deny' })
     expect(panel.opened).toEqual(['https://github.com/x'])
   })
-  it('grants notifications and denies any other permission', () => {
-    const panel = fakePanel()
-    expect(panel.ask('notifications')).toBe(true)
-    for (const permission of ['media', 'geolocation', 'clipboard-read', 'openExternal', 'hid']) {
-      expect(panel.ask(permission), permission).toBe(false)
-    }
-    expect(permissionGranted('notifications')).toBe(true)
+  describe('permission requests', () => {
+    it('grants notifications to the panel main frame and denies any other permission', () => {
+      const panel = fakePanel()
+      expect(panel.ask('notifications')).toBe(true)
+      for (const permission of ['media', 'geolocation', 'clipboard-read', 'openExternal', 'hid']) {
+        expect(panel.ask(permission), permission).toBe(false)
+      }
+    })
+    it('denies notifications to another origin, a subframe, or with no address set', () => {
+      expect(fakePanel().ask('notifications', 'https://evil.example/')).toBe(false)
+      expect(fakePanel().ask('notifications', 'https://localhost:3000/')).toBe(false)
+      expect(fakePanel().ask('notifications', `${PANEL}/`, false)).toBe(false)
+      expect(fakePanel().ask('notifications', 'not a url')).toBe(false)
+      expect(fakePanel(null).ask('notifications')).toBe(false)
+    })
+  })
+  describe('permission checks', () => {
+    it('answers the same as a request', () => {
+      const panel = fakePanel()
+      expect(panel.checks('notifications')).toBe(true)
+      expect(panel.checks('notifications', `${PANEL}/`)).toBe(true)
+      for (const permission of ['media', 'hid', 'usb', 'serial', 'clipboard-read']) {
+        expect(panel.checks(permission), permission).toBe(false)
+      }
+      expect(panel.checks('notifications', 'https://evil.example')).toBe(false)
+      expect(panel.checks('notifications', PANEL, false)).toBe(false)
+      expect(fakePanel(null).checks('notifications')).toBe(false)
+    })
+  })
+  it('grants no device', () => {
+    expect(fakePanel().devices()).toBe(false)
+  })
+})
+
+describe('permissionGranted', () => {
+  it('needs notifications, the panel origin and the main frame', () => {
+    const ok = { permission: 'notifications', requestingUrl: PANEL, isMainFrame: true }
+    expect(permissionGranted(ok, PANEL)).toBe(true)
+    expect(permissionGranted({ ...ok, permission: 'media' }, PANEL)).toBe(false)
+    expect(permissionGranted({ ...ok, isMainFrame: false }, PANEL)).toBe(false)
+    expect(permissionGranted({ ...ok, requestingUrl: undefined }, PANEL)).toBe(false)
+    expect(permissionGranted(ok, null)).toBe(false)
   })
 })

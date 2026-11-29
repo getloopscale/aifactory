@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkAddress, isLocalHost, parseAddress } from './address'
+import { checkAddress, inboxUrl, isLocalHost, parseAddress, savedOrigin } from './address'
 
 const answer =
   (body: unknown, status = 200) =>
@@ -128,5 +128,38 @@ describe('checkAddress', () => {
     expect(await checkAddress('http://192.168.1.20:3000', notJson)).toMatchObject({ ok: false })
     const r = await checkAddress('http://192.168.1.20:3000', down)
     expect(!r.ok && r.reason).toContain('did not answer')
+  })
+})
+
+describe('savedOrigin', () => {
+  it('keeps a saved origin the address check still accepts', () => {
+    expect(savedOrigin({ origin: 'https://panel.example.com' })).toBe('https://panel.example.com')
+    expect(savedOrigin({ origin: 'http://192.168.1.20:3000' })).toBe('http://192.168.1.20:3000')
+  })
+  it('drops a public http origin saved before the rule, so the address is asked again', () => {
+    expect(savedOrigin({ origin: 'http://panel.example.com' })).toBeNull()
+    expect(savedOrigin({ origin: 'http://8.8.8.8:3000' })).toBeNull()
+  })
+  it('drops anything that is not an origin', () => {
+    expect(savedOrigin({ origin: 'file:///etc/passwd' })).toBeNull()
+    expect(savedOrigin({ origin: 'https://panel.example.com/inbox' })).toBeNull()
+    expect(savedOrigin({ origin: 'panel.example.com' })).toBeNull()
+    expect(savedOrigin({ origin: '' })).toBeNull()
+    expect(savedOrigin({ origin: 3 })).toBeNull()
+    expect(savedOrigin({})).toBeNull()
+    expect(savedOrigin(null)).toBeNull()
+    expect(savedOrigin('https://panel.example.com')).toBeNull()
+  })
+})
+
+describe('inboxUrl', () => {
+  it('is the inbox of an accepted origin', () => {
+    expect(inboxUrl('https://panel.example.com')).toBe('https://panel.example.com/api/panel/inbox')
+    expect(inboxUrl('http://localhost:3000')).toBe('http://localhost:3000/api/panel/inbox')
+  })
+  it('is nothing for an origin the address check refuses, so no cookie is sent there', () => {
+    expect(inboxUrl('http://panel.example.com')).toBeNull()
+    expect(inboxUrl('https://panel.example.com/x')).toBeNull()
+    expect(inboxUrl(null)).toBeNull()
   })
 })
