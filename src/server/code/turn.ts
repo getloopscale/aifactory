@@ -12,7 +12,7 @@ import { untilSlotFree } from '../factory/sandbox-slot'
 import type { agentRun } from '../db/schema'
 
 import { planPrompt } from '../agents/prompts/code-plan'
-import { turnMarker, type Claim, type NewCodeEvent } from './store'
+import { turnMarker, type Claim, type NewCodeEvent, type TurnEnding } from './store'
 import { CONTROL_POLL_MS, watchControls } from './live-conversation'
 import { codeCapReached } from './slots'
 import { revertChanges } from './readonly-workspace'
@@ -29,8 +29,11 @@ export type TurnStore = {
   claim(sessionId: string): Promise<Claim>
   append(sessionId: string, event: NewCodeEvent): Promise<CodeEvent>
   move(sessionId: string, event: CodeTransitionEvent): Promise<unknown>
-  /** Ends the running turn: idle, or queued for a message that no pass was handed. */
-  end(sessionId: string): Promise<unknown>
+  /**
+   * Ends the running turn: idle (failed for `turn_failed`), or queued for a message that no pass was handed. A
+   * proposed plan does not end it this way: a message that waits behind the plan is queued once the plan is answered.
+   */
+  end(sessionId: string, ending?: TurnEnding): Promise<unknown>
   stopRequested(sessionId: string): Promise<boolean>
   /** The oldest user message no turn took. */
   pending(sessionId: string): Promise<CodeEvent | undefined>
@@ -421,8 +424,9 @@ async function recordResult(
 
 /**
  * Ends the turn as failed. The message counts as answered (the marker names it, written first when the turn did
- * not get to write it), so the next message is not held behind it. When writing the error itself fails the
- * session is still moved, and the write's error is thrown after.
+ * not get to write it), so the next message is not held behind it, and one that arrived during the turn is queued
+ * as after a turn that ended well (#861). When writing the error itself fails the session is still moved, and the
+ * write's error is thrown after.
  */
 async function fail(
   deps: TurnDeps,
@@ -436,7 +440,7 @@ async function fail(
     if (!marked) await store.append(sessionId, { kind: 'state', content: turnMarker(message.seq) })
     await store.append(sessionId, { kind: 'error', content: reason })
   } finally {
-    await store.move(sessionId, 'turn_failed')
+    await store.end(sessionId, 'turn_failed')
   }
   return { status: 'failed', sessionId }
 }
