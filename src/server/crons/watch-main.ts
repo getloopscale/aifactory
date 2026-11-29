@@ -2,7 +2,7 @@ import { defineCron } from '@getloopscale/loopzero/server/cron'
 
 import { getDb } from '../db'
 import { factoryDeps } from '../factory/deps'
-import { pollWatches } from '../factory/watch'
+import { pollWatches, watchLog } from '../factory/watch'
 import { createGithubApi } from '../github/pulls'
 import { mainProcessOnly } from '../factory/worker-only'
 import { githubPass } from '../github/budget-pass'
@@ -32,9 +32,8 @@ export default defineCron('watch-main', {
           github: deps.github,
           api: createGithubApi(),
         })
-        if (result.red.length > 0 || result.green.length > 0 || result.silent.length > 0) {
-          console.log(JSON.stringify({ event: 'watch_main', ...result }))
-        }
+        const line = watchLog(result)
+        if (line) (result.errors.length > 0 ? console.error : console.log)(line)
       },
       { waitsForLimit: true },
     ),
