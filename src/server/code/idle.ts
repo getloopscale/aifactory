@@ -9,8 +9,12 @@ export const CODE_IDLE_MS = 15 * 60_000
 
 /** What the pass reads and writes in the database, so a test can stand in for it. */
 export type IdleStore = {
+  /** `idle` sessions, and `waiting_input` ones that still hold a sandbox, with no event since `cutoff`. */
   idleSessions(cutoff: Date): Promise<CodeSession[]>
-  /** Under the session's lock: checks it is still idle since `cutoff`, runs `close`, and moves it to `stopped`. */
+  /**
+   * Under the session's lock: checks it is still idle since `cutoff`, runs `close`, and moves it as `idle_timeout`
+   * says (`stopped`, or `waiting_input` kept for a plan that waits), with no sandbox id.
+   */
   closeIdle(
     sessionId: string,
     cutoff: Date,
@@ -64,8 +68,9 @@ async function closeSandbox(deps: IdleDeps, session: CodeSession): Promise<strin
 }
 
 /**
- * One pass: closes the workspace of every session idle for `CODE_IDLE_MS` (snapshot, then stop, then `stopped`), and
- * frees what a session that ended still holds. A session that fails is left as it is for the next pass.
+ * One pass: closes the workspace of every session idle for `CODE_IDLE_MS` (snapshot, then stop, then `stopped`), saves
+ * the same way the workspace of a plan that waits that long for the owner (the session keeps waiting), and frees what
+ * a session that ended still holds. A session that fails is left as it is for the next pass.
  */
 export async function closeIdleWorkspaces(deps: IdleDeps): Promise<IdleResult> {
   const result: IdleResult = { stopped: [], freed: [], failed: [] }
