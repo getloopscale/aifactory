@@ -22,6 +22,13 @@ import { ACCEPTANCE_HEADING, acceptanceSection, bodyHash, type Readiness } from 
  * by the readiness question.
  */
 
+/**
+ * A job whose time may still be copied: it has the time the order was decided from, is due and is held by
+ * nobody. A hold made after the queue was read leaves it at 'infinity', which no other job may take.
+ */
+const SOURCE_UNCHANGED = sql`date_trunc('milliseconds', src.available_at) = m.decided_to
+  and src.available_at <= now() and not (src.input ? 'heldFrom')`
+
 /** A job the scheduler may still change: due, held by nobody, never taken, of a task still in `intake`. */
 const MOVABLE = sql`loopzero_jobs.name = 'run-task' and loopzero_jobs.failed_at is null
   and loopzero_jobs.attempts = 0
@@ -51,23 +58,28 @@ export async function recordDecision(
  * Writes the time of each moved run, under `HOLD_LOCK`, the lock the coordinator's holds are made under, so a
  * hold and an order never interleave. One statement copies each time from the job that had it, so a swap reads
  * the times as they were and every time the queue had is kept. A job is written only while it still has the
- * time the order was decided from. Returns the jobs that were written.
+ * time the order was decided from, and only from a job that still has the time it gives (`SOURCE_UNCHANGED`): a
+ * placement whose source moved or was held is left for the next pass. Returns the jobs that were written.
  */
 export async function applyOrder(db: Database, moved: Placement[]): Promise<Set<string>> {
   if (moved.length === 0) return new Set()
   const pairs = sql.join(
-    moved.map((p) => sql`(${p.entry.jobId}, ${p.source}, ${p.from.toISOString()}::timestamptz)`),
+    moved.map(
+      (p) =>
+        sql`(${p.entry.jobId}, ${p.source}, ${p.from.toISOString()}::timestamptz, ${p.to.toISOString()}::timestamptz)`,
+    ),
     sql`, `,
   )
   return db.transaction(async (tx) => {
     await tx.execute(HOLD_LOCK)
     const written = await tx.execute<{ id: string }>(
       sql`update loopzero_jobs set available_at = src.available_at
-          from (values ${pairs}) as m(id, source, decided_from)
+          from (values ${pairs}) as m(id, source, decided_from, decided_to)
             join loopzero_jobs src on src.id = m.source
           where loopzero_jobs.id = m.id
             and date_trunc('milliseconds', loopzero_jobs.available_at) = m.decided_from
             and loopzero_jobs.available_at is distinct from src.available_at
+            and ${SOURCE_UNCHANGED}
             and ${MOVABLE}
           returning loopzero_jobs.id`,
     )
