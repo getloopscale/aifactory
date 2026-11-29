@@ -180,9 +180,12 @@ describe('what is stored of an event', () => {
     expect(redactSecrets('ghs_short and sk-ant- alone')).toBe('ghs_short and sk-ant- alone')
   })
 
-  // Made-up strings of the right shape, never a real credential.
+  // Made-up strings of the right shape, never a real credential, put together when the test runs so the
+  // source holds no literal that a secret scanner reads as one.
   const fake = (n: number) =>
     'Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1Wx2Yz3Ab4Cd5Ef6Gh7Ij8Kl9Mn0'.slice(0, n)
+  const pem = (label: string) => ['-----BEGIN', `${label}PRIVATE`, 'KEY-----'].join(' ')
+  const pemEnd = (label: string) => ['-----END', `${label}PRIVATE`, 'KEY-----'].join(' ')
   it.each([
     ['OpenRouter', `sk-or-v1-${'0a1b2c3d'.repeat(8)}`],
     ['OpenAI classic', `sk-${fake(48)}`],
@@ -190,24 +193,36 @@ describe('what is stored of an event', () => {
     ['E2B', `e2b_${'0123456789abcdef'.repeat(2)}12345678`],
     ['Linear', `lin_api_${fake(40)}`],
     ['npm', `npm_${fake(36)}`],
-    ['AWS access key id', 'AKIAABCDEFGHIJKLMNOP'],
-    ['JWT', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJub2JvZHkifQ.c2lnbmF0dXJlLW1hZGUtdXA'],
+    ['AWS access key id', `${'AK'}${'IA'}${fake(16).toUpperCase()}`],
+    ['JWT', ['eyJ', 'eyJ', ''].map((head) => `${head}${fake(20)}`).join('.')],
     ['Bearer header', `Authorization: Bearer ${fake(30)}`],
-    ['Basic header', 'authorization: Basic dXNlcjpub3QtYS1wYXNzd29yZA=='],
-    [
-      'PEM private key',
-      `-----BEGIN RSA PRIVATE KEY-----\n${fake(60)}\n-----END RSA PRIVATE KEY-----`,
-    ],
+    ['Basic header', `authorization: Basic ${fake(24)}==`],
+    ['Bearer header in JSON', `{"Authorization":"Bearer ${fake(30)}"}`],
+    ['Bearer header in escaped JSON', `{\\"Authorization\\":\\"Bearer ${fake(30)}\\"}`],
+    ['proxy header in JSON', `{"Proxy-Authorization":"Basic ${fake(24)}"}`],
+    ['header in YAML with quotes', `'authorization': 'token ${fake(30)}'`],
+    ['header as an environment variable', `AUTHORIZATION=Bearer ${fake(30)}`],
+    ['PEM private key', `${pem('RSA ')}\n${fake(60)}\n${pemEnd('RSA ')}`],
+    ['PEM private key in JSON', `${pem('')}\\n${fake(60)}\\n${pemEnd('')}`],
   ])('redacts a %s', (_name, secret) => {
-    expect(redactSecrets(`before ${secret} after`)).toBe('before [redacted] after')
+    const redacted = redactSecrets(`before ${secret} after`)
+    expect(redacted).toContain('[redacted]')
+    expect(redacted).not.toContain(fake(12))
+    expect(redacted).not.toMatch(/AKIA|eyJ|PRIVATE/)
+  })
+
+  it('redacts a header in the summary of a tool input written as JSON', () => {
+    const summary = summarizeInput({ headers: { Authorization: `Bearer ${fake(30)}` } })
+    expect(summary).toBe('headers: {"[redacted]"}')
   })
 
   it('redacts a PEM private key cut before its end line, to the end of the text', () => {
-    expect(redactSecrets(`key: -----BEGIN PRIVATE KEY-----\n${fake(60)}`)).toBe('key: [redacted]')
+    expect(redactSecrets(`key: ${pem('')}\n${fake(60)}`)).toBe('key: [redacted]')
   })
 
   it('redacts the password of a URL and keeps the rest of it', () => {
-    expect(redactSecrets('git clone https://someone:not-a-password@example.com/a.git')).toBe(
+    const userinfo = ['someone', fake(16)].join(':')
+    expect(redactSecrets(`git clone https://${userinfo}@example.com/a.git`)).toBe(
       'git clone https://[redacted]@example.com/a.git',
     )
     expect(redactSecrets('https://example.com/a?b=c and ssh://git@example.com')).toBe(

@@ -143,8 +143,11 @@ const SECRET = new RegExp(
   'g',
 )
 
-// An `Authorization:` header, whatever its scheme (`Bearer`, `Basic`, `token`) and case: the whole header goes.
-const AUTHORIZATION = /\b(?:proxy-)?authorization\s*:\s*(?:(?:bearer|basic|token)\s+)?[^\s"',;]+/gi
+// An `Authorization` header, whatever its scheme (`Bearer`, `Basic`, `token`) and case, and however it is
+// written: `name: value`, a JSON or YAML key in quotes (escaped or not, as a serialized tool input has it) or
+// `NAME=value`. The name, the scheme and the credential all go.
+const AUTHORIZATION =
+  /\b(?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?(?:(?:bearer|basic|token)\s+)?[^\s"',;\\]+/gi
 
 export const redactSecrets = (value: string): string =>
   value.replace(SECRET, '[redacted]').replace(AUTHORIZATION, '[redacted]')
