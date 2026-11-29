@@ -221,3 +221,32 @@ export async function runProof(deps: RunProofDeps, job: ProofJob): Promise<void>
     await deps.diagnose?.(row.fullName)
   }
 }
+
+/**
+ * Fails a proof whose `prove-checks` job was delivered again because the worker that ran it stopped: it is kept as
+ * failed with `reason`, and the owner asks for it again, instead of a second sandbox running it. Only while that
+ * proof is still the repository's last of its kind and still `proving`, so a newer proposal is never touched.
+ */
+export async function failStoppedProof(
+  db: Database,
+  job: ProofJob,
+  reason: string,
+): Promise<boolean> {
+  const kind = kindOf(job)
+  const column = COLUMNS[kind].proof
+  const [row] = await db.select().from(repository).where(named(job.repository))
+  const stored = row?.[column]
+  if (!stored || stored.status !== 'proving' || stored.at !== job.at) return false
+  const written = await db
+    .update(repository)
+    .set(unrun({ ...stored, kind }, new Error(reason)))
+    .where(
+      and(
+        named(row.fullName),
+        sql`${repository[column]}->>'at' = ${job.at}`,
+        sql`${repository[column]}->>'status' = 'proving'`,
+      ),
+    )
+    .returning({ id: repository.id })
+  return written.length > 0
+}

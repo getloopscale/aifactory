@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
 import { evaluationDatabase, pendingMigrations, startupCheck } from './deploy-db.mjs'
@@ -35,6 +38,32 @@ describe('pendingMigrations', () => {
   it('lists all of them when none was applied, and none when all were', () => {
     expect(pendingMigrations(journal, 0)).toEqual(['0001_a', '0002_b', '0003_c'])
     expect(pendingMigrations(journal, 300)).toEqual([])
+  })
+})
+
+describe('the names command', () => {
+  const script = fileURLToPath(new URL('./deploy-db.mjs', import.meta.url))
+  const names = (env) =>
+    spawnSync(process.execPath, [script, 'names'], {
+      env: { PATH: process.env.PATH, ...env },
+      encoding: 'utf8',
+    })
+
+  it('reads the URL from its environment, so no argument holds the password', () => {
+    const run = names({ DATABASE_URL: 'postgres://factory:secret@localhost:54329/factory' })
+
+    expect(run.status).toBe(0)
+    const [user, database, temporary, url] = run.stdout.trim().split('\n')
+    expect([user, database]).toEqual(['factory', 'factory'])
+    expect(temporary).toMatch(/^factory_eval_[0-9a-f]{8}$/)
+    expect(url).toBe(`postgres://factory:secret@localhost:54329/${temporary}`)
+  })
+
+  it('fails when DATABASE_URL is not set', () => {
+    const run = names({})
+
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toMatch(/DATABASE_URL is not set/)
   })
 })
 

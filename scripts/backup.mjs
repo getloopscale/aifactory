@@ -20,12 +20,14 @@ import {
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const NAME = /^factory-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})\.dump$/
+// The seconds, since the deploy takes a dump of its own before a migration and may do so in the minute of the daily
+// one. Dumps named before them, to the minute, are still found and pruned.
+const NAME = /^factory-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})?\.dump$/
 export const COUNTED = ['task', 'evidence', 'stage_event', 'ingress', 'question', 'decision']
 
 export const dumpName = (now) => {
   const p = (n) => String(n).padStart(2, '0')
-  return `factory-${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}-${p(now.getUTCHours())}${p(now.getUTCMinutes())}.dump`
+  return `factory-${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}-${p(now.getUTCHours())}${p(now.getUTCMinutes())}${p(now.getUTCSeconds())}.dump`
 }
 
 /** The dumps to delete: older than `keepDays` by the date in their name. Files that are not dumps are left alone. */
@@ -33,7 +35,7 @@ export function prune(files, now, keepDays) {
   const limit = now.getTime() - keepDays * 86_400_000
   return files.filter((f) => {
     const m = NAME.exec(f)
-    return m && Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]) < limit
+    return m && Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] ?? 0)) < limit
   })
 }
 

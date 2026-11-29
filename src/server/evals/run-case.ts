@@ -100,6 +100,8 @@ import type { KnowledgeSource } from '../knowledge/source'
 import type { EvalCase } from './cases'
 import {
   caseOutcome,
+  errorCause,
+  type FailureCause,
   MEASURED_ITS_BASE,
   type CaseEnd,
   type CaseResult,
@@ -130,7 +132,14 @@ export type EvalDeps = {
 }
 
 /** A case that ended before a verdict: the agent stopped, asked something, or changed nothing. */
-class Stopped extends Error {}
+class Stopped extends Error {
+  constructor(
+    message: string,
+    readonly failureCause?: FailureCause,
+  ) {
+    super(message)
+  }
+}
 
 const COMMIT = /^[0-9a-f]{40}$/
 
@@ -278,7 +287,11 @@ class CaseRun {
   private settle(result: HarnessResult, what: string): HarnessResult {
     this.cost += result.costUsd ?? 0
     this.sessionId = result.sessionId ?? this.sessionId
-    if (!result.ok) throw new Stopped(`${what}: ${oneLine(result.summary).slice(0, 300)}`)
+    if (!result.ok) {
+      // The harness's own words for a pass that did not finish, where a provider's refusal shows up.
+      const said = `${what}: ${oneLine(result.summary).slice(0, 300)}`
+      throw new Stopped(said, errorCause(said))
+    }
     return result
   }
 
@@ -484,6 +497,7 @@ class CaseRun {
     const names = red.map((name) => `"${name}"`).join(', ')
     return {
       stopped: `${names} failed on the case's base ${this.c.baseSha.slice(0, 7)} too, ${MEASURED_ITS_BASE}`,
+      cause: 'base',
     }
   }
 
@@ -988,9 +1002,9 @@ export async function runCase(
   const clock = new CaseClock()
   // The case's run once it exists, so a case stopped later still reports the reviews it completed.
   const held: { sandbox?: IsolatedSandbox; run?: CaseRun } = {}
-  const stoppedAs = (reason: string): CaseResult => ({
+  const stoppedAs = (reason: string, cause?: FailureCause): CaseResult => ({
     id: c.id,
-    ...caseOutcome({ stopped: reason }),
+    ...caseOutcome({ stopped: reason, ...(cause ? { cause } : {}) }),
     costUsd: 0,
     ...clock.read(),
     attempts: 0,
@@ -1056,13 +1070,16 @@ export async function runCase(
       return run.result(await run.loop())
     } catch (error) {
       if (!(error instanceof Stopped || error instanceof NoTimeForAgent)) throw error
-      return run.result({ stopped: error.message })
+      const cause = error instanceof Stopped ? error.failureCause : undefined
+      return run.result({ stopped: error.message, ...(cause ? { cause } : {}) })
     }
   }
   try {
     return await Promise.race([work(), abandoned])
   } catch (error) {
-    return stoppedAs(error instanceof Error ? error.message : String(error))
+    // An error of the setup or of the factory's own code, never the output of a check.
+    const message = error instanceof Error ? error.message : String(error)
+    return stoppedAs(message, errorCause(message))
   } finally {
     signal?.removeEventListener('abort', onAbort)
     await stopSandbox()

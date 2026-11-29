@@ -45,12 +45,16 @@ function git(dir: string, ...args: string[]) {
  * Runs the check the way a run does: in a clone whose `origin/workspace` is where the work started and
  * whose HEAD is the commit that makes `change`.
  */
-function check(change: Files, { start = MONOREPO, since = 'origin/workspace' } = {}) {
+function check(
+  change: Files,
+  { start = MONOREPO, since = 'origin/workspace', before = (_dir: string): void => undefined } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), 'changeset-check-'))
   try {
     git(dir, 'init', '-q', '-b', 'factory/7')
     git(dir, 'update-ref', 'refs/remotes/origin/workspace', commit(dir, start, 'start'))
     commit(dir, change, 'the task')
+    before(dir)
     const script = join(dir, '..', `${dir.split('/').at(-1)}.mjs`)
     writeFileSync(script, CHANGESET_CHECK_SCRIPT)
     const run = spawnSync('node', [script, since], { cwd: dir, encoding: 'utf8' })
@@ -263,12 +267,11 @@ describe('the changeset check', () => {
         ...MONOREPO,
         'packages/ui/fixtures/app/package.json': '{"name":"fixture-app"}',
         'packages/ui/fixtures/app/main.ts': 'export {}\n',
-        'packages/ui/fixtures/broken/package.json': '{ not json',
-        'packages/ui/fixtures/broken/main.ts': 'export {}\n',
+        'packages/ui/fixtures/bare/main.ts': 'export {}\n',
       }
       const change = {
         'packages/ui/fixtures/app/main.ts': 'export const a = 1\n',
-        'packages/ui/fixtures/broken/main.ts': 'export const a = 1\n',
+        'packages/ui/fixtures/bare/main.ts': 'export const a = 1\n',
       }
 
       const without = check(change, { start })
@@ -279,9 +282,38 @@ describe('the changeset check', () => {
         'names @getloopscale/loopzero-ui or fixture-app, which is published and changed (packages/ui/fixtures/app/main.ts).',
       )
       expect(without.output).toContain(
-        'names @getloopscale/loopzero-ui, which is published and changed (packages/ui/fixtures/broken/main.ts).',
+        'names @getloopscale/loopzero-ui, which is published and changed (packages/ui/fixtures/bare/main.ts).',
       )
       expect(named).toMatchObject({ exitCode: 0 })
+    },
+    SLOW,
+  )
+
+  it(
+    'stops, naming the file, on a package.json the change reads that is not valid JSON',
+    () => {
+      const run = check({
+        'packages/ui/package.json': '{ not json',
+        '.changeset/brave-fox.md': NAMES_UI,
+      })
+
+      expect(run.exitCode).toBe(2)
+      expect(run.output).toContain('error packages/ui/package.json is not valid JSON: ')
+      expect(run.output).toContain('Nothing was verified')
+    },
+    SLOW,
+  )
+
+  it(
+    'takes a tracked package.json missing from the checkout as no package',
+    () => {
+      const run = check(
+        { 'packages/sdk/src/index.ts': 'export const a = 1\n' },
+        { before: (dir) => rmSync(join(dir, 'packages/sdk/package.json')) },
+      )
+
+      expect(run).toMatchObject({ exitCode: 0 })
+      expect(run.output).toContain('no published package changed')
     },
     SLOW,
   )
@@ -321,7 +353,7 @@ describe('the changeset check', () => {
       expect(noBranch.output).toContain('error git merge-base origin/missing HEAD failed')
       expect(noBranch.output).toContain('Nothing was verified')
       expect(noConfig.exitCode).toBe(2)
-      expect(noConfig.output).toContain('error .changeset/config.json could not be read as JSON')
+      expect(noConfig.output).toContain('error .changeset/config.json is not valid JSON: ')
     },
     SLOW,
   )

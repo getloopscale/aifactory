@@ -15,7 +15,7 @@ import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
 import { CONFLICT_NOTE_OPENING } from './merge-base'
 import { budgetsOf, heldFor, Run } from './run'
-import { MAX_CHECK_REWORKS, StageFailure } from './run-support'
+import { Asked, MAX_CHECK_REWORKS, StageFailure } from './run-support'
 import { Preparation } from './sandbox-prepared'
 import type { EgressRule } from './sandbox'
 
@@ -543,6 +543,110 @@ describe('a run waits for a sandbox slot (#405)', () => {
     // The token it held before the wait may be ending, so the restored session starts with one minted after it.
     expect((run.c as { token: string }).token).toBe('after-the-wait')
   })
+
+  it('leaves the restored sandbox to the job and deletes the snapshot when the token mint fails (#875)', async () => {
+    const deleteSnapshot = vi.fn(async () => {})
+    const stop = vi.fn(async () => {})
+    const restored = { backend: {}, stop, updateEgress: async () => {} }
+    const old = { snapshot: async () => 'snap', stop: vi.fn(async () => {}) }
+    const state: { current: string; sandbox?: { stop: () => Promise<void> } } = {
+      current: 'review',
+      sandbox: old,
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      deps: {
+        sandbox: { name: 'fake', create: vi.fn(), restore: async () => restored, deleteSnapshot },
+        knowledge: undefined,
+        github: {
+          installationToken: async () => {
+            throw new Error('mint refused')
+          },
+        },
+      },
+      taskId: 1,
+      state,
+      token: 't',
+      row: { repository: 'o/r' },
+    }
+    run.spec = { ...spec, egress: [{ domain: 'github.com' }] }
+    run.sessionStartedAt = 0
+    run.sandbox = old
+    const renew = (run as unknown as { renewSession: () => Promise<void> }).renewSession()
+    await expect(renew).rejects.toThrow('mint refused')
+    expect(deleteSnapshot).toHaveBeenCalledWith('snap')
+    // What the job's `finally` does: it stops the sandbox the run state holds.
+    await state.sandbox?.stop()
+    expect(stop).toHaveBeenCalled()
+    expect(old.stop).not.toHaveBeenCalled()
+  })
+})
+
+describe('a question the agent asks (#875)', () => {
+  /** A Run at `ask`, whose question row fails to insert when `insertFails`. */
+  function asking(insertFails: boolean) {
+    const deleteSnapshot = vi.fn(async () => {})
+    const commentOnIssue = vi.fn(async () => 'comment-9')
+    const inserted: Record<string, unknown>[] = []
+    const updated: Record<string, unknown>[] = []
+    const tx = {
+      insert: () => ({
+        values: (row: Record<string, unknown>) => ({
+          returning: async () => {
+            if (insertFails) throw new Error('insert failed')
+            inserted.push(row)
+            return [{ id: 7 }]
+          },
+        }),
+      }),
+      update: () => ({
+        set: (values: Record<string, unknown>) => ({
+          where: async () => void updated.push(values),
+        }),
+      }),
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      deps: {
+        sandbox: { name: 'fake', restore: vi.fn(), deleteSnapshot },
+        db: { transaction: async (work: (t: typeof tx) => Promise<unknown>) => work(tx) },
+      },
+      taskId: 1,
+      row: { repository: 'o/r', issueNumber: 5 },
+      api: { commentOnIssue },
+      state: { current: 'build' },
+      token: 't',
+    }
+    run.sandbox = { snapshot: async () => 'snap' }
+    run.sessionId = 'session-1'
+    run.builder = { name: 'claude' }
+    run.repoDir = '/work/repo'
+    run.baseSha = 'abc'
+    run.cost = 0
+    run.securitySeen = new Set<string>()
+    const ask = () =>
+      (run as unknown as { ask: (text: string, attempt: number) => Promise<never> }).ask(
+        'Which?',
+        1,
+      )
+    return { ask, deleteSnapshot, commentOnIssue, inserted, updated }
+  }
+
+  it('posts no question and keeps no snapshot when its row cannot be stored', async () => {
+    const { ask, deleteSnapshot, commentOnIssue } = asking(true)
+    await expect(ask()).rejects.toThrow('insert failed')
+    expect(commentOnIssue).not.toHaveBeenCalled()
+    expect(deleteSnapshot).toHaveBeenCalledWith('snap')
+  })
+
+  it('keeps the snapshot and stores the posted comment on the row when parked', async () => {
+    const { ask, deleteSnapshot, commentOnIssue, inserted, updated } = asking(false)
+    await expect(ask()).rejects.toBeInstanceOf(Asked)
+    expect(commentOnIssue).toHaveBeenCalledOnce()
+    expect(inserted[0]).toMatchObject({ snapshotId: 'snap', sessionId: 'session-1' })
+    expect(updated).toEqual([{ commentId: 'comment-9' }])
+    expect(deleteSnapshot).not.toHaveBeenCalled()
+  })
 })
 
 describe('a run whose issue a stranger wrote on a public repository gets no knowledge base (#843)', () => {
@@ -754,7 +858,9 @@ describe('the rework budgets of a run resumed after a question (#874)', () => {
       values: () => Object.assign(Promise.resolve(), { returning: async () => [{ id: 1 }] }),
     }
     const db = {
+      transaction: async (work: (tx: unknown) => Promise<unknown>) => work(db),
       insert: () => chain,
+      update: () => ({ set: () => ({ where: async () => {} }) }),
       select: () => ({ from: () => ({ where: () => ({ orderBy: async () => waiting() }) }) }),
     }
     const run = Object.create(Run.prototype) as Record<string, unknown>

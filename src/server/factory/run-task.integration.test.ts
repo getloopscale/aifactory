@@ -782,6 +782,61 @@ describe('runTask', () => {
     expect(row.stage).toBe('merge')
   })
 
+  describe('when the issue is closed while the merge-task job runs (#801)', () => {
+    /** What `withdrawTask` writes when the issue is closed: the task enters `cancelled`. */
+    const cancelTask = (taskId: number) =>
+      getDb().transaction(async (tx) => {
+        await tx
+          .insert(stageEvent)
+          .values({ taskId, stage: 'cancelled', detail: { reason: 'the issue was closed' } })
+        await tx.update(task).set({ stage: 'cancelled' }).where(eq(task.id, taskId))
+      })
+    const stageOf = async (taskId: number) =>
+      (await getDb().select({ stage: task.stage }).from(task).where(eq(task.id, taskId)))[0]?.stage
+
+    it('opens and merges nothing when the task is cancelled after the merge_due check, and it stays cancelled', async () => {
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      // The first thing the job does after its check is ask for a token: the cancel lands there.
+      const cancelling: typeof github = {
+        asked: [],
+        async installationToken(repository) {
+          await cancelTask(id)
+          return github.installationToken(repository)
+        },
+      }
+
+      const result = await mergeTask({ ...given, github: cancelling }, id, 'abc123def')
+
+      expect(result).toMatchObject({ status: 'skipped' })
+      expect(seen.pulls).toEqual([])
+      expect(seen.merges).toEqual([])
+      expect(await stageOf(id)).toBe('cancelled')
+      expect((await stagesOf(id)).slice(-2)).toEqual(['merge', 'cancelled'])
+    })
+
+    it('does not merge the pull request of a task cancelled while it was opened, nor write over the cancel', async () => {
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      const open = githubApi.openPullRequest.bind(githubApi)
+      githubApi.openPullRequest = async (...args) => {
+        const pull = await open(...args)
+        await cancelTask(id)
+        return pull
+      }
+
+      const result = await mergeTask(given, id, 'abc123def')
+
+      expect(result).toMatchObject({ status: 'skipped' })
+      expect(seen.pulls).toEqual(['factory/7'])
+      expect(seen.merges).toEqual([])
+      expect(await stageOf(id)).toBe('cancelled')
+      expect((await stagesOf(id)).slice(-3)).toEqual(['merge', 'pr', 'cancelled'])
+    })
+  })
+
   it("passes format on the first round when the repository's fix commits what the builder left unformatted", async () => {
     await getDb()
       .insert(repository)

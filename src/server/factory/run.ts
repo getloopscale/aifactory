@@ -431,10 +431,16 @@ export class Run {
       throw error
     }
     this.sessionStartedAt = Date.now()
-    const sandbox = await Run.withFreshCredentials(this.c, restored, this.spec.egress)
+    // Owned by the run before the credentials, so a mint that throws leaves it for the job to stop.
+    state.sandbox = restored
+    let sandbox: IsolatedSandbox
+    try {
+      sandbox = await Run.withFreshCredentials(this.c, restored, this.spec.egress)
+    } finally {
+      // The snapshot did its job; keeping it only costs storage.
+      await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
+    }
     state.sandbox = sandbox
-    // The snapshot did its job; keeping it only costs storage.
-    await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
     if (this.c.knowledge === false) {
       this.feed = undefined
       this.sandbox = sandbox
@@ -908,32 +914,42 @@ export class Run {
     if (!this.sessionId) {
       throw new StageFailure(`the agent asked a question but gave no session to resume: ${text}`)
     }
+    const sessionId = this.sessionId
     state.current = 'waiting'
     const snapshotId = await this.sandbox.snapshot()
     let commentId: string
     try {
-      commentId = await api.commentOnIssue(
-        row.repository,
-        this.c.token,
-        row.issueNumber,
-        questionComment(taskId, text),
-      )
+      // The row first and the comment after, in one transaction: a row that cannot be stored posts no question
+      // nobody would read the answer to, and a comment that fails leaves no row.
+      commentId = await deps.db.transaction(async (tx) => {
+        const [{ id }] = await tx
+          .insert(questionTable)
+          .values({
+            taskId,
+            body: text,
+            commentId: '',
+            snapshotId,
+            sessionId,
+            harness: this.builder.name,
+            repoDir: this.repoDir,
+            baseSha: this.baseSha,
+            attempt,
+            costUsd: this.cost,
+          })
+          .returning({ id: questionTable.id })
+        const posted = await api.commentOnIssue(
+          row.repository,
+          this.c.token,
+          row.issueNumber,
+          questionComment(taskId, text),
+        )
+        await tx.update(questionTable).set({ commentId: posted }).where(eq(questionTable.id, id))
+        return posted
+      })
     } catch (error) {
       await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
       throw error
     }
-    await deps.db.insert(questionTable).values({
-      taskId,
-      body: text,
-      commentId,
-      snapshotId,
-      sessionId: this.sessionId,
-      harness: this.builder.name,
-      repoDir: this.repoDir,
-      baseSha: this.baseSha,
-      attempt,
-      costUsd: this.cost,
-    })
     await enterRunStage(deps.db, taskId, 'waiting', {
       question: text,
       commentId,

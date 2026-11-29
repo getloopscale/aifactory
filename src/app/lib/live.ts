@@ -83,7 +83,22 @@ export type Resource<T> = {
   error: string | undefined
   /** True when the API said nobody is signed in. */
   signedOut: boolean
-  reload: () => void
+  /** Reads again; settles once the read ended, whatever it answered (an error lands in `error` or `signedOut`). */
+  reload: () => Promise<void>
+}
+
+type Loaded<T> = {
+  path: string
+  data: T | undefined
+  error: string | undefined
+  signedOut: boolean
+}
+
+/** What was read for `path`, or nothing yet when what is kept was read for another path. */
+function samePath<T>(loaded: Loaded<T>, path: string): Loaded<T> {
+  return loaded.path === path
+    ? loaded
+    : { path, data: undefined, error: undefined, signedOut: false }
 }
 
 /**
@@ -99,30 +114,36 @@ export function useResource<T>(
     stream = true,
   }: { only?: number; everyMs?: number; stream?: boolean } = {},
 ): Resource<T> {
-  const [data, setData] = useState<T>()
-  const [error, setError] = useState<string>()
-  const [signedOut, setSignedOut] = useState(false)
-  const alive = useRef(true)
-
-  const reload = useCallback(() => {
-    get<T>(path)
-      .then((value) => {
-        if (!alive.current) return
-        setData(value)
-        setError(undefined)
-        setSignedOut(false)
-      })
-      .catch((e: unknown) => {
-        if (!alive.current) return
-        if (e instanceof ApiError && (e.status === 403 || e.status === 401)) setSignedOut(true)
-        else setError(e instanceof Error ? e.message : String(e))
-      })
-  }, [path])
+  // What was read is kept with the path it was read for, so a page whose path changed never shows the last one's.
+  const [state, setState] = useState<Loaded<T>>({
+    path,
+    data: undefined,
+    error: undefined,
+    signedOut: false,
+  })
+  // The reader of the effect that is running now: `reload` from an earlier render reaches the current path.
+  const current = useRef<() => Promise<void>>(() => Promise.resolve())
+  const reload = useCallback((): Promise<void> => current.current(), [])
 
   useEffect(() => {
-    alive.current = true
-    reload()
-    const timer = setInterval(reload, everyMs)
+    // One flag per effect: an answer to a request of an earlier path or a page that left is dropped.
+    let alive = true
+    const read = (): Promise<void> =>
+      get<T>(path)
+        .then((value) => {
+          if (alive) setState({ path, data: value, error: undefined, signedOut: false })
+        })
+        .catch((e: unknown) => {
+          if (!alive) return
+          const failure =
+            e instanceof ApiError && (e.status === 403 || e.status === 401)
+              ? { signedOut: true }
+              : { error: e instanceof Error ? e.message : String(e) }
+          setState((last) => ({ ...samePath(last, path), ...failure }))
+        })
+    current.current = read
+    void read()
+    const timer = setInterval(() => void read(), everyMs)
     let pending: ReturnType<typeof setTimeout> | undefined
     // A page that asks GitHub for its data does not reload on every stage change of every task.
     const unsubscribe = stream
@@ -131,18 +152,19 @@ export function useResource<T>(
           if (event.type !== 'stage') return
           if (only !== undefined && event.taskId !== only) return
           clearTimeout(pending)
-          pending = setTimeout(reload, 150)
+          pending = setTimeout(() => void read(), 150)
         })
       : () => {}
-    changeListeners.add(reload)
+    changeListeners.add(read)
     return () => {
-      changeListeners.delete(reload)
-      alive.current = false
+      changeListeners.delete(read)
+      alive = false
       clearInterval(timer)
       clearTimeout(pending)
       unsubscribe()
     }
-  }, [reload, only, everyMs, stream])
+  }, [path, only, everyMs, stream])
 
-  return { data, error, signedOut, reload }
+  const shown = samePath(state, path)
+  return { data: shown.data, error: shown.error, signedOut: shown.signedOut, reload }
 }

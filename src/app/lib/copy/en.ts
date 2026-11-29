@@ -553,6 +553,7 @@ export const en = {
       back: 'Back to the chat',
       connecting: 'Opening the terminal…',
       ended: (reason: string) => `The terminal ended (${reason}).`,
+      dropped: 'The terminal ended: the connection to the server closed.',
       failed: (reason: string) => `The terminal did not open: ${reason}`,
       label: 'Terminal of the agent',
       noSession: 'The agent kept no session to open.',
@@ -1185,6 +1186,7 @@ export const en = {
   },
   chat: {
     notFound: 'I could not find that conversation.',
+    notSaved: 'This conversation was not saved. I will try again after the next answer.',
     loading: 'Loading…',
     ready: 'Ready when you are.',
     askFactory: 'Ask the factory',

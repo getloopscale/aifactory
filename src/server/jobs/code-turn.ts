@@ -6,6 +6,7 @@ import {
   appendEvent,
   claimTurn,
   endTurn,
+  failStoppedTurn,
   moveSession,
   saveAgentSession,
   stopRequested,
@@ -18,6 +19,7 @@ import { getDb } from '../db'
 import { factoryDeps } from '../factory/deps'
 import { harnessRegistry } from '../factory/harness-registry'
 import { jobBackend } from '../factory/job-backend'
+import { logStopped, redelivered, WORKER_STOPPED } from '../factory/job-redelivery'
 import { withLeaseHeartbeat } from '../factory/lease'
 import {
   deferJobAfterRefusal,
@@ -34,7 +36,13 @@ export default defineJob('code-turn', {
   input: z.object({ sessionId: z.string().min(1) }),
   // A turn spends the agent's budget, so like `run-task` it does not retry on its own.
   maxAttempts: 1,
-  async handler({ input, signal, extendLease }) {
+  async handler({ input, signal, extendLease, attempt }) {
+    // The worker that ran this turn stopped: the turn fails with that reason instead of the message running twice.
+    if (redelivered(attempt)) {
+      const failed = await failStoppedTurn(input.sessionId, WORKER_STOPPED)
+      logStopped('code-turn', attempt, { sessionId: input.sessionId }, { failed })
+      return
+    }
     const job = { name: 'code-turn', input, taskId: input.sessionId }
     // While the sandbox provider refuses for credit, the message waits in the queue instead of failing the session.
     if (await deferJobWhilePaused(job)) return
