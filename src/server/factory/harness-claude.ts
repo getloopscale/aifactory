@@ -355,6 +355,7 @@ export function parseClaudeResult(exitCode: number, stdout: string, stderr: stri
     // background kept the process alive past its last word, and the checks still judge the work.
     const ok = (exitCode === 0 || exitCode === TIMED_OUT) && parsed.is_error !== true
     const refusal = ok ? undefined : claudeRefusal(exitCode, parsed.api_error_status)
+    if (!ok) logLimitWithoutStatus(exitCode, parsed.api_error_status, summary)
     return {
       ok,
       summary,
@@ -383,6 +384,21 @@ export function parseClaudeResult(exitCode: number, stdout: string, stderr: stri
       ...refusalFields(exitCode === KILLED ? 'transient' : undefined, tail),
     }
   }
+}
+
+/** Claude Code's words for an account's limit, as its own message prints them ("You've hit your limit"). */
+const LIMIT_TEXT = /\bhit your (?:\w+ )?limit\b|\busage limit\b/i
+
+/**
+ * A failed pass whose words name the account's limit with no API status. It stays a failure of the work, since the
+ * words alone never decide a refusal (#1045), but it gets an event of its own, so a real limit Claude Code reports
+ * without `api_error_status` shows up in the log instead of only as a task handed to a person (#1063).
+ */
+function logLimitWithoutStatus(exitCode: number, status: unknown, text: string): void {
+  if (typeof status === 'number' || !LIMIT_TEXT.test(text)) return
+  console.warn(
+    JSON.stringify({ event: 'claude_limit_without_status', exitCode, text: text.slice(0, 300) }),
+  )
 }
 
 /** The provider's refusal of a failed pass, from the API status Claude Code reports or a kill of its process. */

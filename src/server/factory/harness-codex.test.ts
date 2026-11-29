@@ -134,6 +134,21 @@ describe('a refusal of the provider, from the error event Codex prints (#1045)',
     ['exceeded retry limit, last status: 503 Service Unavailable', 'transient'],
     ['unexpected status 500 Internal Server Error', 'transient'],
     ['stream disconnected before completion: error sending request', 'transient'],
+    ['unexpected status 401 Unauthorized: {"error":{"status": 401}}', 'unauthorized'],
+    ['{"error":{"message":"Unauthorized","status":401}}', 'unauthorized'],
+    ['request failed (401)', 'unauthorized'],
+    ['request (200) failed: unexpected status 429 Too Many Requests', 'quota'],
+    ['request (401) failed: HTTP 503', 'transient'],
+    [
+      'Connection failed: error sending request for url (https://chatgpt.com/backend-api)',
+      'transient',
+    ],
+    [
+      'Error while reading the server response: connection closed before message completed',
+      'transient',
+    ],
+    ['Selected model is at capacity. Please try a different model.', 'transient'],
+    ['socket hang up', 'transient'],
   ] as const)('reads %s as %s', (message, refusal) => {
     expect(providerRefusal(parseCodexResult(1, failedWith(message), ''))).toBe(refusal)
   })
@@ -148,12 +163,56 @@ describe('a refusal of the provider, from the error event Codex prints (#1045)',
     expect(providerRefusal(result)).toBeUndefined()
   })
 
-  it('never reads the refusal from stderr or the agent last words', () => {
+  it('reads a compact JSON status 401 as unauthorized (#1063)', () => {
+    const result = parseCodexResult(1, failedWith('{"status":401,"error":"bad token"}'), '')
+    expect(result).toMatchObject({ ok: false, unauthorized: true })
+  })
+
+  it.each([
+    ['Error: unexpected status 401 Unauthorized', 'unauthorized'],
+    ['ERROR: request failed (401)', 'unauthorized'],
+    ['{"error":{"code":"token_expired"}}', 'unauthorized'],
+    ['ERROR: You’ve hit your usage limit. Try again at 3pm.', 'quota'],
+    ['{"type":"usage_limit_reached","status":429}', 'quota'],
+  ] as const)('reads %s on stderr, with no error event, as %s (#1063)', (stderr, refusal) => {
+    expect(providerRefusal(parseCodexResult(1, '', `(node:1) Warning: x\n${stderr}\n`))).toBe(
+      refusal,
+    )
+  })
+
+  it('reads no refusal from a stderr line that quotes the status of something else (#1063)', () => {
+    const stderr =
+      'fetch of https://example.com failed: HTTP 429\nwarning: status 401 from a mirror\n'
+    expect(providerRefusal(parseCodexResult(1, '', stderr))).toBeUndefined()
+  })
+
+  it('reads a refusal from a stderr line in the tracing format Codex 0.166 logs its errors in (#1063)', () => {
+    // The prefix is the one Codex 0.166.0 printed when recorded; the message after it is written by hand.
+    const prefix = '2026-11-29T15:32:00.441182Z ERROR codex_api::endpoint::responses: '
+    const refused = `${prefix}unexpected status 401 Unauthorized\n`
+    expect(providerRefusal(parseCodexResult(1, '', refused))).toBe('unauthorized')
+    const quoted = `${prefix}fetch of https://example.com failed: HTTP 429\n`
+    expect(providerRefusal(parseCodexResult(1, '', quoted))).toBeUndefined()
+  })
+
+  it('reads no refusal from stderr of a pass cut at its limit (#1063)', () => {
+    const result = parseCodexResult(124, '', 'ERROR: HTTP 401 Unauthorized\n')
+    expect(result).toMatchObject({ ok: false, timedOut: true })
+    expect(providerRefusal(result)).toBeUndefined()
+  })
+
+  it('reads no 5xx from stderr, and nothing from stderr once the stream had an error event', () => {
+    expect(providerRefusal(parseCodexResult(1, '', 'unexpected status 503'))).toBeUndefined()
+    const stdout = failedWith('model not found')
+    expect(providerRefusal(parseCodexResult(1, stdout, 'HTTP 401 token_expired'))).toBeUndefined()
+  })
+
+  it('never reads the refusal from the agent last words', () => {
     const said = line({
       type: 'item.completed',
-      item: { type: 'agent_message', text: 'HTTP 503, usage limit reached' },
+      item: { type: 'agent_message', text: 'HTTP 401 (401) token_expired, usage limit reached' },
     })
-    expect(providerRefusal(parseCodexResult(1, said, 'HTTP 401 token_expired'))).toBeUndefined()
+    expect(providerRefusal(parseCodexResult(1, said, ''))).toBeUndefined()
   })
 
   it('reads a finished pass as no refusal, and a kill of its process as transient', () => {

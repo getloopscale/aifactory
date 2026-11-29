@@ -809,6 +809,7 @@ describe('the push of a run', () => {
         backend: fake.backend,
         stop: async () => {},
         updateEgress: async (next: EgressRule[]) => {
+          fake.egressUpdates.push(next)
           fake.inForce = next
         },
       },
@@ -832,6 +833,41 @@ describe('the push of a run', () => {
     for (const step of ran(/ (add|commit|log|diff) /)) {
       expect(attachesGithubCredential(step.egress)).toBe(false)
     }
+    expect(attachesGithubCredential(fake.inForce)).toBe(false)
+  })
+
+  it('runs every command but the push itself with the credential off', async () => {
+    const { push, fake } = pushing('src/a.ts\n')
+    await push()
+    const pushed = fake.ran.filter(({ command }) => / push origin /.test(command))
+    expect(pushed).toHaveLength(1)
+    for (const { command, egress } of fake.ran) {
+      expect([command, attachesGithubCredential(egress)]).toEqual([
+        command,
+        / push origin /.test(command),
+      ])
+    }
+  })
+
+  it('pushes to the repository URL with none of the checkout configuration', async () => {
+    const { push, ran } = pushing('src/a.ts\n')
+    await push()
+    const [sent] = ran(/ push origin /)
+    expect(sent!.command).toContain('-c remote.origin.url=https://github.com/o/r.git')
+    expect(sent!.command).toContain('GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null')
+    expect(sent!.command).toContain('-c core.hooksPath=/dev/null')
+    expect(sent!.command).not.toContain('-C /work/repo')
+  })
+
+  it('takes the credential off between the attempts of a refused push, and after the last', async () => {
+    const { push, ran, fake } = pushing('src/a.ts\n', { refused: true })
+    await expect(push()).rejects.toThrow(/refused/)
+    const attempts = ran(/ push origin /)
+    expect(attempts).toHaveLength(6)
+    for (const { egress } of attempts) expect(attachesGithubCredential(egress)).toBe(true)
+    // The firewall went bare after each attempt, before the next one put the credential back.
+    const changes = fake.egressUpdates.map(attachesGithubCredential)
+    expect(changes).toEqual(Array.from({ length: 6 }, () => [true, false]).flat())
     expect(attachesGithubCredential(fake.inForce)).toBe(false)
   })
 
