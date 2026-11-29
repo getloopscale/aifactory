@@ -14,7 +14,7 @@ const dbWith = (run: unknown) =>
     }),
   }) as never
 
-const env = { FACTORY_TRACE_ENDPOINT: 'http://x/v1/traces' }
+const env = { FACTORY_TRACE_ENDPOINT: 'https://looptrace.example/v1/traces' }
 
 describe('formatSteps', () => {
   it('quotes the content and carries the warning', () => {
