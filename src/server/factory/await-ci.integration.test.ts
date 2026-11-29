@@ -16,9 +16,10 @@ import {
   type FakePullRequest,
 } from '../../test/fake-github'
 import type { CheckReport } from '../github/pulls'
-import { sendBackConflictAutomatically, type ActionDeps } from '../panel/actions'
+import { resolveFinding, sendBackConflictAutomatically, type ActionDeps } from '../panel/actions'
 
 import {
+  acceptHandoffMerge,
   adoptMergedHandoffs,
   baseHoldOf,
   nextBaseHold,
@@ -992,6 +993,99 @@ describe('adoptMergedHandoffs', () => {
     // A second pass sees the same merge: still one finding, still open, and still nothing adopted.
     expect(await pass()).toEqual({ adopted: [], errors: [] })
     expect(await getDb().select().from(finding)).toMatchObject([{ id: found.id, resolvedAt: null }])
+  })
+
+  describe("the owner accepting the App's merge from its finding (#1081)", () => {
+    const appMerged = () =>
+      pull({
+        state: 'closed',
+        merged: true,
+        mergeCommitSha: 'merge0002',
+        autoMerge: false,
+        mergedBy: APP_MERGER,
+      })
+    /** A handoff the App merged, and the finding the pass opened for it. */
+    async function flagged() {
+      appMerged()
+      const id = await handedOver()
+      await adoptMergedHandoffs({ ...deps({ releaseMode: 'trial' }), botUserId: APP_MERGER.id })
+      const [found] = await getDb().select().from(finding)
+      return { id, found }
+    }
+
+    it("integrates the task from that merge, as a person's merge, and clears the finding", async () => {
+      const { id, found } = await flagged()
+
+      expect(await resolveFinding(actionDeps(), found.id, 'accept_merge')).toEqual({
+        findingId: found.id,
+      })
+
+      expect(await row(id)).toMatchObject({ stage: 'done', mergedSha: 'merge0002' })
+      expect(branchMerges()).toEqual([{ base: 'develop', head: 'merge0002' }])
+      expect(releases()).toMatchObject([{ sha: 'develop0001', prerelease: true }])
+      expect((await events(id)).at(-1)!.detail).toMatchObject({
+        integratedBy: 'person',
+        acceptedBy: 'owner',
+        mergedBy: APP_MERGER,
+        mergedSha: 'merge0002',
+      })
+      expect(await getDb().select().from(finding)).toMatchObject([
+        { id: found.id, resolvedAt: expect.any(Date) },
+      ])
+      // The release is the train's or a person's, as after a person's merge.
+      expect(await getDb().select().from(decision)).toEqual([])
+      // A second pass sees the task integrated and adopts nothing more.
+      expect(await adoptMergedHandoffs(deps())).toEqual({ adopted: [], errors: [] })
+      expect(branchMerges()).toHaveLength(1)
+    })
+
+    it('refuses a pull request that is not merged, and leaves the finding open', async () => {
+      const { id, found } = await flagged()
+      pull({ state: 'closed', merged: false, autoMerge: false })
+
+      await expect(resolveFinding(actionDeps(), found.id, 'accept_merge')).rejects.toThrow(
+        /not merged/,
+      )
+
+      expect(await row(id)).toMatchObject({ stage: 'handoff', mergedSha: null })
+      expect(await getDb().select().from(finding)).toMatchObject([
+        { id: found.id, resolvedAt: null },
+      ])
+    })
+
+    it('refuses a task that is no longer handed over and was never integrated', async () => {
+      const { id } = await flagged()
+      await getDb().update(task).set({ stage: 'failed' }).where(eq(task.id, id))
+
+      expect(await acceptHandoffMerge(deps(), id)).toMatchObject({ kind: 'refused' })
+      expect(branchMerges()).toEqual([])
+    })
+
+    it('is already done for a task integrated since, and integrates nothing twice', async () => {
+      const { id } = await flagged()
+      expect(await acceptHandoffMerge(deps(), id)).toEqual({ kind: 'integrated' })
+
+      expect(await acceptHandoffMerge(deps(), id)).toEqual({ kind: 'already' })
+      expect(branchMerges()).toHaveLength(1)
+    })
+
+    it('leaves a completion that failed after the claim to the next pass', async () => {
+      const { id } = await flagged()
+
+      expect(await acceptHandoffMerge(deps({ db: failingEventUpdate(1) }), id)).toMatchObject({
+        kind: 'pending',
+        error: expect.stringContaining('connection lost'),
+      })
+      expect(await row(id)).toMatchObject({ stage: 'done', mergedSha: 'merge0002' })
+
+      expect(await pollAwaitingIntegrations(deps({ releaseMode: 'trial' }))).toMatchObject({
+        resumed: [id],
+      })
+      expect((await events(id)).at(-1)!.detail).toMatchObject({
+        acceptedBy: 'owner',
+        preRelease: expect.stringMatching(/^pre\/7-/),
+      })
+    })
   })
 
   it('opens the finding for a bot merger when the App id is not known', async () => {

@@ -176,7 +176,8 @@ async function claimIntegration(
   w: Waiting,
   mergedSha: string,
   integratedBy: IntegratedBy,
-  mergedBy?: PullRequestMerger,
+  /** Who merged it and who accepted the merge, kept on the `done` event. */
+  merge: { mergedBy?: PullRequestMerger; acceptedBy?: 'owner' } = {},
 ): Promise<Claimed | null> {
   const { row, verifiedSha, token } = w
   const risk = readRisk(w.done.risk)
@@ -191,7 +192,8 @@ async function claimIntegration(
     integratedBy,
     ...(risk ? { risk } : {}),
     mergedSha,
-    ...(mergedBy ? { mergedBy } : {}),
+    ...(merge.mergedBy ? { mergedBy: merge.mergedBy } : {}),
+    ...(merge.acceptedBy ? { acceptedBy: merge.acceptedBy } : {}),
     pendingCompletion: pending,
   }
   return db.transaction(async (tx) => {
@@ -752,7 +754,7 @@ export function handoffMergeFinding(
     subject: 'handoff_merge',
     taskId,
     ref: url,
-    detail: `This work was held for a person to read and merge, and ${who}. Nobody read the change: read it on GitHub, then revert it or integrate it. The task stays handed over until then.`,
+    detail: `This work was held for a person to read and merge, and ${who}. Nobody read the change: read it on GitHub, then revert it there, or accept the merge with "Accept the merge" on this finding, which integrates the task from it. The task stays handed over until then.`,
   }
 }
 
@@ -779,6 +781,25 @@ async function adopt(deps: IntegrationDeps, row: typeof task.$inferSelect): Prom
     }
     return false
   }
+  // Claimed by its stage, so a second pass that sees the same merge does nothing.
+  const pending = await claimHandoff(deps, row, pull, pull.mergeCommitSha, token, number, {
+    mergedBy: pull.mergedBy,
+  })
+  if (!pending) return false
+  await completeIntegration(deps, pending)
+  return true
+}
+
+/** Claims a handed-over task from the merge of its pull request, with what its `handoff` event kept for the pre-release. */
+async function claimHandoff(
+  deps: IntegrationDeps,
+  row: typeof task.$inferSelect,
+  pull: { headSha: string },
+  mergedSha: string,
+  token: string,
+  number: number,
+  merge: { mergedBy?: PullRequestMerger; acceptedBy?: 'owner' },
+): Promise<Claimed | null> {
   const [handed] = await deps.db
     .select({ detail: stageEvent.detail })
     .from(stageEvent)
@@ -792,9 +813,55 @@ async function adopt(deps: IntegrationDeps, row: typeof task.$inferSelect): Prom
     token,
     done: (handed?.detail ?? {}) as Record<string, unknown>,
   }
-  // Claimed by its stage, so a second pass that sees the same merge does nothing.
-  const pending = await claimIntegration(deps.db, w, pull.mergeCommitSha, 'person', pull.mergedBy)
-  if (!pending) return false
-  await completeIntegration(deps, pending)
-  return true
+  return claimIntegration(deps.db, w, mergedSha, 'person', merge)
+}
+
+/** What accepting the merge of a handed-over pull request came to. */
+export type Acceptance =
+  /** Integrated from the merge: the pre-release is made, and the release train or a person releases it. */
+  | { kind: 'integrated' }
+  /** Claimed, and its completion failed: the next `integrate-after-ci` pass finishes it (`resumeCompletions`). */
+  | { kind: 'pending'; error: string }
+  /** The task was already integrated from a merge: nothing is left to accept. */
+  | { kind: 'already' }
+  /** Nothing was changed, for the reason a person reads. */
+  | { kind: 'refused'; reason: string }
+
+/**
+ * The owner read the pull request of a handed-over task that GitHub merged on an account that is not a person's
+ * (the `handoff_merge` finding, #1081) and accepts that merge: the task is integrated from it as
+ * `adoptMergedHandoffs` integrates a person's merge, and the `done` event records `acceptedBy: 'owner'`. The pull
+ * request is read again, so a stale page never integrates one that is not merged. Nothing is merged here.
+ */
+export async function acceptHandoffMerge(
+  deps: IntegrationDeps,
+  taskId: number,
+): Promise<Acceptance> {
+  const [row] = await deps.db.select().from(task).where(eq(task.id, taskId))
+  if (!row) return { kind: 'refused', reason: 'this task does not exist' }
+  if (row.stage !== 'handoff' && row.mergedSha) return { kind: 'already' }
+  const allowed = outcome(row, 'merged_by_person')
+  if (allowed.kind !== 'action') return { kind: 'refused', reason: allowed.reason }
+  const number = pullNumber(row.pullRequestUrl)
+  const { token } = await deps.github.installationToken(row.repository)
+  const pull = await deps.api.readPullRequest(row.repository, token, number)
+  if (!pull.merged || !pull.mergeCommitSha) {
+    return {
+      kind: 'refused',
+      reason: 'its pull request is not merged: there is no merge to accept',
+    }
+  }
+  const claimed = await claimHandoff(deps, row, pull, pull.mergeCommitSha, token, number, {
+    mergedBy: pull.mergedBy,
+    acceptedBy: 'owner',
+  })
+  if (!claimed) {
+    return { kind: 'refused', reason: 'the task is no longer handed over' }
+  }
+  try {
+    await completeIntegration(deps, claimed)
+  } catch (error) {
+    return { kind: 'pending', error: errorMessage(error) }
+  }
+  return { kind: 'integrated' }
 }

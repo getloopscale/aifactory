@@ -8,7 +8,11 @@ import { ownerOnly } from '../../../../panel/policy'
 export const POST = route()
   .policy(ownerOnly)
   .params(z.object({ id: z.coerce.number().int().positive() }))
-  .body(z.object({ action: z.enum(['retry', 'resume', 'delete_snapshot', 'mark_revert_unknown']) }))
+  .body(
+    z.object({
+      action: z.enum(['retry', 'resume', 'delete_snapshot', 'mark_revert_unknown', 'accept_merge']),
+    }),
+  )
   .handler(async ({ params, body }) => {
     try {
       return await resolveFinding(actionDeps(), params.id, body.action)
