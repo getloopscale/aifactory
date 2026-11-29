@@ -13,6 +13,7 @@ import { GET } from '../routes/panel/codex/login'
 import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
 import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
+import { CONFLICT_NOTE_OPENING } from './merge-base'
 import { heldFor, Run } from './run'
 import { StageFailure } from './run-support'
 import { Preparation } from './sandbox-prepared'
@@ -602,5 +603,61 @@ describe('the approval kept for a clean merge (#870)', () => {
     })
     expect(inserted[0].summary).toContain('Looks right.')
     expect(inserted[0].summary).not.toContain('AGENTS.md is stale.')
+  })
+})
+
+describe('a conflict send-back whose GitHub token is renewed (#869)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('calls the GitHub API with the renewed token and keeps the files in conflict in its feedback', async () => {
+    vi.useFakeTimers()
+    const backend = new FakeBackend((command) =>
+      command.includes('merge-tree')
+        ? { exitCode: 1, stdout: 'tree\0src/a.ts\0docs/b.md\0' }
+        : undefined,
+    )
+    const tokens: string[] = []
+    const c = {
+      deps: { github: { installationToken: async () => ({ token: 'github-2' }) } },
+      row: { repository: 'o/r' },
+      repo: {},
+      branch: 'factory/7',
+      taskId: 1,
+      token: 'github-1',
+      continuation: { feedback: `${CONFLICT_NOTE_OPENING}workspace.` },
+      api: {
+        branchAhead: async (_repo: string, token: string) => {
+          tokens.push(token)
+          return { aheadBy: 1 }
+        },
+        reopenPullRequest: async (_repo: string, token: string) => void tokens.push(token),
+      },
+    }
+    const statics = Run as unknown as {
+      withCredentials: (c: unknown, s: unknown, e: EgressRule[]) => unknown
+      withConflictFiles: (
+        c: unknown,
+        b: unknown,
+        dir: string,
+        sha: string,
+      ) => Promise<{ continuation: { feedback: string } }>
+    }
+    // The renewal starts on the context before the conflict files are read, as `prepare` does.
+    statics.withCredentials(c, { backend, stop: async () => {}, updateEgress: async () => {} }, [
+      githubEgress('github-1'),
+    ])
+    const told = await statics.withConflictFiles(c, backend, '/work/repo', 'b'.repeat(40))
+    expect(told.continuation.feedback).toContain('src/a.ts')
+    expect(told.continuation.feedback).toContain('docs/b.md')
+
+    await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
+
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = told
+    run.recordedPullRequest = async () => ({ state: 'closed', merged: false, number: 3, url: 'u' })
+    await (
+      run as unknown as { reopenedOrEmpty: (sha: string) => Promise<unknown> }
+    ).reopenedOrEmpty('a'.repeat(40))
+    expect(tokens).toEqual(['github-2', 'github-2'])
   })
 })
