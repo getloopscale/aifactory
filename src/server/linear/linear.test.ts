@@ -12,7 +12,7 @@ import {
   type LinearFacts,
 } from './ingress'
 import { createLinearGate, gatedLinear, LinearRateLimited } from './rate-limit'
-import { linearWorkSource } from './source'
+import { linearWorkSource, readLinearFacts } from './source'
 
 const facts = (teamId: string, labels = ['factory']): LinearFacts => ({
   itemId: 'i1',
@@ -74,7 +74,7 @@ describe('prefilterLinear', () => {
       ignore: 'action_not_relevant',
     })
   })
-  it('reports a payload that omits the team or the labels as incomplete', () => {
+  it('reports a payload that omits the team, the labels or their ids as incomplete', () => {
     const pre = prefilterLinear(payload({ id: 'a', title: 'T' }))
     expect(pre).toMatchObject({ itemId: 'a' })
     expect(isComplete((pre as { known: Partial<LinearFacts> }).known)).toBe(false)
@@ -84,12 +84,25 @@ describe('prefilterLinear', () => {
         identifier: 'E-1',
         title: 'T',
         teamId: 't',
-        labels: [],
+        labels: [{ id: 'l1', name: 'factory' }],
         state: { type: 'started' },
       }),
       url: 'u',
     })
     expect(isComplete((full as { known: Partial<LinearFacts> }).known)).toBe(true)
+    expect((full as { known: Partial<LinearFacts> }).known.labelIds).toEqual({ factory: 'l1' })
+    const noIds = prefilterLinear({
+      ...payload({
+        id: 'a',
+        identifier: 'E-1',
+        title: 'T',
+        teamId: 't',
+        labels: [{ id: 'l1', name: 'factory' }, { name: 'bug' }],
+        state: { type: 'started' },
+      }),
+      url: 'u',
+    })
+    expect(isComplete((noIds as { known: Partial<LinearFacts> }).known)).toBe(false)
   })
 })
 
@@ -245,13 +258,67 @@ describe('linearWorkSource', () => {
   })
 })
 
-describe('labelsChanged', () => {
-  it('is true only for an update that changed the labels', async () => {
-    const { labelsChanged } = await import('./ingress')
-    expect(labelsChanged({ action: 'update', updatedFrom: { labelIds: [] } })).toBe(true)
-    expect(labelsChanged({ action: 'update', updatedFrom: { priority: 1 } })).toBe(false)
-    expect(labelsChanged({ action: 'update' })).toBe(false)
-    expect(labelsChanged({ action: 'create', updatedFrom: { labelIds: [] } })).toBe(false)
-    expect(labelsChanged('nope')).toBe(false)
+describe('mappedLabelAdded', () => {
+  const labelled = {
+    ...facts('t1', ['factory', 'bug']),
+    labelIds: { factory: 'l-factory', bug: 'l-bug' },
+  }
+  const update = (labelIds: unknown) => ({ action: 'update', updatedFrom: { labelIds } })
+  it('is true only when the mapped label was absent before', async () => {
+    const { mappedLabelAdded } = await import('./ingress')
+    expect(mappedLabelAdded(update([]), labelled, null)).toBe(true)
+    expect(mappedLabelAdded(update(['l-bug']), labelled, null)).toBe(true)
+    // Another label added or removed while the mapped one stays.
+    expect(mappedLabelAdded(update(['l-factory']), labelled, null)).toBe(false)
+    expect(mappedLabelAdded(update(['l-factory', 'l-bug', 'l-x']), labelled, null)).toBe(false)
+  })
+  it('follows a custom mapped label', async () => {
+    const { mappedLabelAdded } = await import('./ingress')
+    const custom = { ...facts('t1', ['go', 'factory']), labelIds: { go: 'l-go', factory: 'l-f' } }
+    expect(mappedLabelAdded(update(['l-f']), custom, 'go')).toBe(true)
+    expect(mappedLabelAdded(update(['l-go']), custom, 'go')).toBe(false)
+  })
+  it('infers nothing without the previous ids or the label id', async () => {
+    const { mappedLabelAdded } = await import('./ingress')
+    expect(
+      mappedLabelAdded({ action: 'update', updatedFrom: { priority: 1 } }, labelled, null),
+    ).toBe(false)
+    expect(mappedLabelAdded({ action: 'update' }, labelled, null)).toBe(false)
+    expect(mappedLabelAdded(update('l-bug'), labelled, null)).toBe(false)
+    expect(mappedLabelAdded(update([1]), labelled, null)).toBe(false)
+    expect(
+      mappedLabelAdded({ action: 'create', updatedFrom: { labelIds: [] } }, labelled, null),
+    ).toBe(false)
+    expect(mappedLabelAdded(update([]), facts('t1'), null)).toBe(false)
+    expect(mappedLabelAdded(update([]), { ...labelled, labelIds: { bug: 'l-bug' } }, null)).toBe(
+      false,
+    )
+    expect(mappedLabelAdded('nope', labelled, null)).toBe(false)
+  })
+})
+
+describe('readLinearFacts', () => {
+  it('reads the id of each label with its name', async () => {
+    const query = vi.fn(async () => ({
+      issue: {
+        id: 'i1',
+        identifier: 'ENG-1',
+        url: 'u',
+        title: 'T',
+        description: null,
+        labels: {
+          nodes: [
+            { id: 'l1', name: 'factory' },
+            { id: 'l2', name: 'bug' },
+          ],
+        },
+        state: { type: 'started' },
+        team: { id: 't1' },
+      },
+    }))
+    const read = await readLinearFacts(query as never, 'i1')
+    expect(read).toMatchObject({ labels: ['factory', 'bug'], teamId: 't1', closed: false })
+    expect(read.labelIds).toEqual({ factory: 'l1', bug: 'l2' })
+    expect(String((query.mock.calls[0] as unknown[])[0])).toContain('labels { nodes { id name } }')
   })
 })
