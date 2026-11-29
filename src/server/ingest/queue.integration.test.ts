@@ -6,15 +6,27 @@ import {
   createQueueClient,
 } from '@getloopscale/loopzero/server/jobs'
 import { getStorageManager } from '@getloopscale/loopzero/server/storage'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createPool, getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
-import { ingress, stageEvent, task } from '../db/schema'
+import { decision, finding, ingress, stageEvent, task } from '../db/schema'
+import { FakeGithub, githubAnswered } from '../../test/fake-github'
 
 import type { CurrentIssue } from './current-issue'
 import { recordAndQueue } from './queue'
 import type { Delivery } from './record'
+
+/** The GitHub a send-back turns auto-merge off on (#1073), faked: `recordAndQueue` builds its own client. */
+const github = vi.hoisted(() => ({ api: undefined as unknown }))
+vi.mock('../github/pulls', async (original) => ({
+  ...(await original<typeof import('../github/pulls')>()),
+  createGithubApi: () => github.api,
+}))
+vi.mock('../factory/deps', async (original) => ({
+  ...(await original<typeof import('../factory/deps')>()),
+  githubAppFromEnv: () => ({ installationToken: async () => ({ token: 't' }) }),
+}))
 
 const backend = PostgresJobBackend.fromStorageManager(getStorageManager(), 'main', createPool)
 const queue = createQueueClient(backend, createOutbox())
@@ -489,5 +501,84 @@ describe('a pull request the factory did not open', () => {
     await send('d-1', pull({ ref: 'factory/467', repo: 'paulo/app' }))
     await send('d-2', pull({ association: 'NONE' }))
     expect(await reviewJobs()).toEqual([])
+  })
+})
+
+describe('a review whose send-back GitHub refuses to turn auto-merge off for (#1083)', () => {
+  const review = (id = 77): unknown => ({
+    action: 'submitted',
+    review: {
+      id,
+      user: { login: 'alice', type: 'User' },
+      author_association: 'OWNER',
+      body: 'this misses the empty-input case',
+      state: 'commented',
+    },
+    pull_request: { number: 12, head: { sha: 'abc' } },
+    repository: { full_name: 'paulo/app' },
+  })
+
+  /** A task waiting for the checks of its pull request 12, with auto-merge on and no job queued. */
+  async function waitingForCi() {
+    await record(delivery('take'))
+    const [{ id }] = await getDb().select().from(task)
+    await getPool().query(
+      "update task set stage = 'done', head_sha = 'abc', awaiting_ci_sha = 'abc', pull_request_url = $1 where id = $2",
+      ['https://github.com/paulo/app/pull/12', id],
+    )
+    await getPool().query('delete from loopzero_jobs')
+    const api = new FakeGithub()
+    const repo = api.repo('paulo/app').prepare()
+    repo.heads.set('factory/7', 'abc')
+    const pull = repo.pullRequest({
+      number: 12,
+      headRef: 'factory/7',
+      baseRef: 'workspace',
+      autoMerge: true,
+      autoMergeSha: 'abc',
+    })
+    github.api = api
+    return { id, api, pull }
+  }
+
+  it('records the delivery and a finding with the review, and leaves the task as it was', async () => {
+    const { id, api, pull } = await waitingForCi()
+    api.fail('disableAutoMerge', githubAnswered(502, 'changing paulo/app#12'))
+
+    const result = await record(delivery('r-1', review(), 'pull_request_review'))
+
+    expect(result).toMatchObject({ status: 'routed', written: { done: 'reported', taskId: id } })
+    expect(await getDb().select().from(ingress).where(eq(ingress.deliveryId, 'r-1'))).toHaveLength(
+      1,
+    )
+    const [open] = await getDb().select().from(finding)
+    expect(open).toMatchObject({
+      subject: 'review_send_back',
+      taskId: id,
+      ref: 'https://github.com/paulo/app/pull/12',
+      resolvedAt: null,
+    })
+    expect(open.detail).toContain('502')
+    expect(open.detail).toContain('this misses the empty-input case')
+    // The savepoint undid the send-back: same stage, same wait, no decision, no run.
+    const [row] = await getDb().select().from(task).where(eq(task.id, id))
+    expect(row).toMatchObject({ stage: 'done', awaitingCiSha: 'abc' })
+    expect(await getDb().select().from(decision)).toEqual([])
+    expect(await jobs()).toEqual([])
+    expect(pull.autoMerge).toBe(true)
+  })
+
+  it('ends the finding once a later review is sent back', async () => {
+    const { id, api, pull } = await waitingForCi()
+    api.fail('disableAutoMerge', githubAnswered(502, 'changing paulo/app#12'), { times: 1 })
+    await record(delivery('r-1', review(77), 'pull_request_review'))
+
+    const result = await record(delivery('r-2', review(78), 'pull_request_review'))
+
+    expect(result).toMatchObject({ written: { done: 'sent_back', taskId: id } })
+    const [closed] = await getDb().select().from(finding)
+    expect(closed.resolvedAt).not.toBeNull()
+    expect(await jobs()).toHaveLength(1)
+    expect(pull.autoMerge).toBe(false)
   })
 })
