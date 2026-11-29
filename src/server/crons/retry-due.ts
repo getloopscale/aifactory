@@ -2,7 +2,7 @@ import { defineCron } from '@getloopscale/loopzero/server/cron'
 
 import { mainProcessOnly } from '../factory/worker-only'
 import { actionDeps } from '../panel/deps'
-import { runConflictRetries, runDueRetries } from '../panel/retry-waiting'
+import { runRetryPass } from '../panel/retry-waiting'
 import { githubPass } from '../github/budget-pass'
 
 /**
@@ -31,8 +31,9 @@ export default defineCron('retry-due', {
         console.error(JSON.stringify({ event: 'retry_due_not_configured', error: String(error) }))
         return
       }
-      report('retry_due', await runDueRetries(deps, { limit: PER_PASS }))
-      report('retry_conflict', await runConflictRetries(deps, { limit: PER_PASS }))
+      const { due, conflict } = await runRetryPass(deps, { limit: PER_PASS })
+      if (due) report('retry_due', due)
+      report('retry_conflict', conflict)
     }),
   ),
 })
