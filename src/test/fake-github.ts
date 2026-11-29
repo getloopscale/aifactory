@@ -1026,6 +1026,14 @@ export class FakeGithub implements GithubApi {
       { method: 'closePullRequest', repo, token, args: [number], failed: false },
       (r) => {
         const pull = this.pullOrRefuse(r, number, `reading ${repo}#${number}`)
+        // GitHub will not close a pull request it merged.
+        if (pull.merged) {
+          throw githubAnswered(
+            422,
+            `closing ${repo}#${number}`,
+            'Cannot close a merged pull request',
+          )
+        }
         pull.state = 'closed'
         pull.autoMerge = false
         pull.autoMergeSha = undefined

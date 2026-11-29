@@ -1,5 +1,5 @@
 import { itemRef } from './item-ref'
-import { and, desc, eq } from 'drizzle-orm'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 
 import { getPool } from '../db'
@@ -256,19 +256,44 @@ async function openAndIntegrate(
 /**
  * The task left `pr` (it was cancelled) while its pull request was open and not merged: the pull request is
  * closed, which turns off a pending auto-merge too. A close that fails is logged; the task is not this job's.
+ * When GitHub merged it first (auto-merge), the close fails and the merge commit is recorded on the task, so a
+ * relabel does not start over work that is in the integration branch (#1044).
  */
 async function abandoned(work: ApprovedWork, number: number): Promise<MergeResult> {
-  await work.api.closePullRequest(work.repository, work.token, number).catch((error: unknown) => {
-    console.log(
-      JSON.stringify({
-        event: 'abandoned_pull_request_not_closed',
-        taskId: work.taskId,
-        number,
-        error: errorMessage(error),
-      }),
-    )
-  })
+  await work.api
+    .closePullRequest(work.repository, work.token, number)
+    .catch(async (error: unknown) => {
+      console.log(
+        JSON.stringify({
+          event: 'abandoned_pull_request_not_closed',
+          taskId: work.taskId,
+          number,
+          error: errorMessage(error),
+        }),
+      )
+      await recordMergedAnyway(work, number)
+    })
   return leftWhileMerging(work.taskId, 'pr')
+}
+
+/** The merge commit of a pull request GitHub merged before the factory could close it, kept on the task. */
+async function recordMergedAnyway(work: ApprovedWork, number: number): Promise<void> {
+  const pull = await work.api
+    .readPullRequest(work.repository, work.token, number)
+    .catch(() => undefined)
+  if (!pull?.merged || !pull.mergeCommitSha) return
+  await work.db
+    .update(task)
+    .set({ mergedSha: pull.mergeCommitSha })
+    .where(and(eq(task.id, work.taskId), isNull(task.mergedSha)))
+  console.log(
+    JSON.stringify({
+      event: 'abandoned_pull_request_merged',
+      taskId: work.taskId,
+      number,
+      mergedSha: pull.mergeCommitSha,
+    }),
+  )
 }
 
 /**
@@ -322,6 +347,8 @@ async function delivered(
 ): Promise<MergeResult> {
   const { work, row, detail, pullRequestUrl, integrated } = input
   const { branch, sha } = detail
+  // A task cancelled while it was merged keeps its `mergedSha` but gets no pre-release (#1044).
+  if ((await stageNow(work.db, row.id)) !== 'pr') return leftWhileMerging(row.id, 'pr')
   const handed = await deliverPreRelease(
     { db: work.db, api: work.api },
     {

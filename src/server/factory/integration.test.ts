@@ -14,8 +14,43 @@ const OWN = 'getloopscale/aifactory'
 const SHA = 'abc1234'
 let api: FakeGithub
 
+/** What the integration did with the database, in order, alongside the calls to GitHub. */
+let steps: string[]
+
+/** A database that records the task row lock, the writes and the end of the transaction they are in. */
+const recordingDb = () => {
+  const query = {
+    update: () => ({
+      set: (values: object) => ({
+        where: async () => {
+          steps.push(`update ${Object.keys(values).join(',')}`)
+        },
+      }),
+    }),
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          for: async (mode: string) => {
+            steps.push(`lock ${mode}`)
+            return [{ id: 1 }]
+          },
+        }),
+      }),
+    }),
+  }
+  return {
+    ...query,
+    transaction: async <T>(body: (tx: typeof query) => Promise<T>) => {
+      steps.push('begin')
+      const result = await body(query)
+      steps.push('commit')
+      return result
+    },
+  } as unknown as Database
+}
+
 const work = (repository: string): ApprovedWork => ({
-  db: { update: () => ({ set: () => ({ where: async () => {} }) }) } as unknown as Database,
+  db: recordingDb(),
   api,
   taskId: 1,
   repository,
@@ -38,6 +73,7 @@ const open = (repository: string) => {
 
 beforeEach(() => {
   api = new FakeGithub()
+  steps = []
 })
 
 describe('integrate on the factory repository', () => {
@@ -75,6 +111,30 @@ describe('integrate on another repository', () => {
     await integrate(work('paulo/app'), SHA, pr)
 
     expect(api.callsTo('mergePullRequest')).toHaveLength(1)
+  })
+
+  it('merges and writes mergedSha under the lock of the task row, so a relabel waits for it (#1044)', async () => {
+    const pr = open('paulo/app')
+    api.before('mergePullRequest', () => {
+      steps.push('merge')
+    })
+
+    await integrate(work('paulo/app'), SHA, pr)
+
+    expect(steps).toEqual(['begin', 'lock update', 'merge', 'update mergedSha', 'commit'])
+  })
+
+  it('writes nothing and keeps no lock when GitHub refuses the merge', async () => {
+    const pr = open('paulo/app')
+    api.fail(
+      'mergePullRequest',
+      new Error('GitHub answered 405 merging: Pull Request is not mergeable'),
+    )
+
+    expect(await integrate(work('paulo/app'), SHA, pr)).toEqual({
+      error: 'GitHub answered 405 merging: Pull Request is not mergeable',
+    })
+    expect(steps).toEqual(['begin', 'lock update', 'commit'])
   })
 })
 
