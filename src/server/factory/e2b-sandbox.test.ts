@@ -583,3 +583,36 @@ describe('the delete of a snapshot', () => {
     await expect(provider.deleteSnapshot!('snap-x')).rejects.toBeInstanceOf(SandboxError)
   })
 })
+
+describe('the snapshots E2B lists', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('are read from every page with the API key, with no creation time or size E2B does not give', async () => {
+    const pages = [
+      [{ snapshotId: 'snap-a', names: ['p/snap-a:latest'] }],
+      [{ snapshotId: 'snap-b', names: [] }],
+    ]
+    const paginator = {
+      get hasNext() {
+        return pages.length > 0
+      },
+      nextItems: vi.fn(async () => pages.shift()!),
+    }
+    const list = vi.spyOn(Sandbox, 'listSnapshots').mockReturnValue(paginator as never)
+    const found = await e2bSandboxProvider({ E2B_API_KEY: 'k' }).listSnapshots!()
+    expect(list).toHaveBeenCalledWith({ apiKey: 'k' })
+    expect(found).toEqual([{ id: 'snap-a' }, { id: 'snap-b' }])
+  })
+
+  it('fail when E2B cannot be asked, so the supervisor resolves nothing on a blind pass', async () => {
+    vi.spyOn(Sandbox, 'listSnapshots').mockReturnValue({
+      hasNext: true,
+      nextItems: async () => {
+        throw new Error('unauthorized')
+      },
+    } as never)
+    await expect(e2bSandboxProvider({ E2B_API_KEY: 'k' }).listSnapshots!()).rejects.toThrow(
+      'unauthorized',
+    )
+  })
+})

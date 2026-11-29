@@ -97,8 +97,49 @@ export type HarnessResult = {
   quota?: QuotaStop
   /** The provider refused the agent's login (a 401): renewing it and running again may fix that. */
   unauthorized?: boolean
+  /**
+   * The provider failed the pass for a reason of its own (a 5xx, an overload, a dropped stream, the process killed
+   * for memory): running it again may work. Read from the harness's own error status, never from the agent's words.
+   */
+  transient?: boolean
   /** The pass was cut at its time limit: what it wrote in the checkout is still there. */
   timedOut?: boolean
+}
+
+/** Why the provider, not the work, ended a pass: the one reading of `quota`, `unauthorized` and `transient`. */
+export type ProviderRefusal = 'quota' | 'unauthorized' | 'transient'
+
+/** The provider's refusal a result reports, the one field `Run` and an evaluation case both read. */
+export function providerRefusal(result: HarnessResult): ProviderRefusal | undefined {
+  if (result.quota) return 'quota'
+  if (result.unauthorized === true) return 'unauthorized'
+  if (result.transient === true) return 'transient'
+  return undefined
+}
+
+/** The refusal an API status means: 429 and 402 are the account's limit, 401 the login, a 5xx the provider's own. */
+export function refusalOfStatus(status: number | undefined): ProviderRefusal | undefined {
+  if (status === 429 || status === 402) return 'quota'
+  if (status === 401) return 'unauthorized'
+  if (status !== undefined && status >= 500 && status <= 599) return 'transient'
+  return undefined
+}
+
+/** The exit code of a process the sandbox killed, almost always for memory. */
+export const KILLED = 137
+
+/**
+ * The fields of a result for the refusal a harness read from its own output, `text` being the provider's error
+ * message, which only gives the quota stop its words and its reset.
+ */
+export function refusalFields(
+  refusal: ProviderRefusal | undefined,
+  text: string,
+): Partial<HarnessResult> {
+  if (refusal === 'quota') return { quota: quotaStop(text) }
+  if (refusal === 'unauthorized') return { unauthorized: true }
+  if (refusal === 'transient') return { transient: true }
+  return {}
 }
 
 /**
@@ -162,13 +203,13 @@ export function executeAgent(
   })
 }
 
-/** The text an unattended agent sends back when the account's limit was reached. */
-const QUOTA = /usage limit|hit your (usage )?limit|limit reached|rate.?limit(ed| exceeded)/i
 const RESETS = /(?:try again at|resets?(?: at)?)\s+([^.|\n]{3,40})/i
 
-/** Reads a quota stop out of an agent's own words, or returns nothing when it is another error. */
-export function detectQuota(text: string): QuotaStop | undefined {
-  if (!QUOTA.test(text)) return undefined
+/**
+ * The words and the reset of a quota stop the harness already read from its error status. The text never decides
+ * that it is one: a failed pass that says "context limit reached" is a failure of the work (#1045).
+ */
+export function quotaStop(text: string): QuotaStop {
   const resetsAt = RESETS.exec(text)?.[1]?.trim()
   return { message: text.trim().slice(0, 300), ...(resetsAt ? { resetsAt } : {}) }
 }

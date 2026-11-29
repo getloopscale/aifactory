@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   saveFails: false,
   beats: 0,
   gate: undefined as Promise<void> | undefined,
+  feeds: 0,
 }))
 
 vi.mock('./task-writer', () => ({
@@ -53,7 +54,10 @@ vi.mock('./sandbox-slot', () => ({
 }))
 vi.mock('../knowledge/feed', () => ({
   KnowledgeFeed: {
-    open: async () => ({ dir: '/tmp/knowledge', attachTo: (sandbox: unknown) => sandbox }),
+    open: async () => {
+      state.feeds += 1
+      return { dir: '/tmp/knowledge', attachTo: (sandbox: unknown) => sandbox }
+    },
   },
 }))
 
@@ -105,6 +109,7 @@ beforeEach(() => {
   state.saveFails = false
   state.beats = 0
   state.gate = undefined
+  state.feeds = 0
 })
 afterEach(() => vi.useRealTimers())
 
@@ -238,5 +243,43 @@ describe('openTerminalSession', () => {
     await expect(openTerminalSession(build().deps, input())).rejects.toThrow(/kept no session/)
     state.stored = { harness: 'codex', sessionId: 'x' }
     await expect(openTerminalSession(build().deps, input())).rejects.toThrow(/codex's/)
+  })
+
+  describe("on a stranger's issue (#933)", () => {
+    const open = async (
+      authorAssociation: string,
+      isPrivate: () => Promise<boolean | undefined>,
+    ) => {
+      const { deps, sandbox } = build()
+      deps.fetchIssue = async () => ({ labels: [], authorAssociation }) as never
+      deps.fetchRepositoryPrivate = isPrivate
+      const handle = await openTerminalSession(deps, input())
+      await handle.close()
+      return sandbox
+    }
+
+    it('opens no feed on a public repository, and still stops the sandbox', async () => {
+      const sandbox = await open('NONE', async () => false)
+      expect(state.feeds).toBe(0)
+      expect(sandbox.stopped).toBe(1)
+    })
+
+    it('takes a visibility it could not read as public', async () => {
+      await open('CONTRIBUTOR', async () => {
+        throw new Error('down')
+      })
+      await open('NONE', async () => undefined)
+      expect(state.feeds).toBe(0)
+    })
+
+    it('opens the feed on a private repository, and for an author who can write', async () => {
+      await open('NONE', async () => true)
+      expect(state.feeds).toBe(1)
+      await open('OWNER', async () => false)
+      expect(state.feeds).toBe(2)
+      // A reader that does not say who the author is (Linear) is not GitHub's, and keeps the feed.
+      await openTerminalSession(build().deps, input()).then((h) => h.close())
+      expect(state.feeds).toBe(3)
+    })
   })
 })
