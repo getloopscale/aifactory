@@ -1185,6 +1185,7 @@ export const en = {
   },
   chat: {
     notFound: 'I could not find that conversation.',
+    notSaved: 'This conversation was not saved. I will try again after the next answer.',
     loading: 'Loading…',
     ready: 'Ready when you are.',
     askFactory: 'Ask the factory',

@@ -1487,6 +1487,7 @@ export const ptBR: Copy = {
   },
   chat: {
     notFound: 'Não encontrei essa conversa.',
+    notSaved: 'Esta conversa não foi salva. Tento de novo depois da próxima resposta.',
     loading: 'Carregando…',
     ready: 'Pronto quando você quiser.',
     askFactory: 'Pergunte à fábrica',
