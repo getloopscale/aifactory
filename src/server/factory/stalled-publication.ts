@@ -6,7 +6,7 @@ import type { GithubApi } from '../github/pulls'
 
 import { versionBranchFor } from './changesets'
 import { requiredState } from './ci-wait'
-import { classify } from './watch'
+import { releaseState } from './watch'
 
 type Publication = typeof publication.$inferSelect
 
@@ -27,7 +27,7 @@ export async function checksOn(
 ) {
   const required = await api.requiredChecks(at.repo, at.token, at.base)
   if (required.length === 0) {
-    const seen = classify(await api.commitChecks(at.repo, at.token, at.sha))
+    const seen = releaseState(await api.commitChecks(at.repo, at.token, at.sha))
     return { ...seen, unprotected: true }
   }
   const seen = requiredState({

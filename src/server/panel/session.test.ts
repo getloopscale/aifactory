@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { login, logoutHeaders, ownerFromNodeRequest, tokenMatches } from './session'
 
@@ -33,18 +35,56 @@ describe('login', () => {
     expect(await ownerFromNodeRequest(nodeRequest(cookie), env)).toBe(true)
   })
 
-  it('refuses a wrong token, and locks a client out after five wrong ones', async () => {
+  it('issues a cookie that lasts one week', async () => {
+    const outcome = await login(TOKEN, 'client-week', env)
+    if (!outcome.ok) throw new Error('login failed')
+    expect(outcome.headers.get('set-cookie')).toMatch(/(^|;\s*)Max-Age=604800(;|$)/i)
+  })
+
+  describe('in production', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('issues the cookie with Secure', async () => {
+      vi.stubEnv('NODE_ENV', 'production')
+      // In production LoopZero refuses a secret that does not look generated.
+      const secret = '3f9a1c7e5b2d8046af13ce97b5d20e8c4a6f1b3d9e7c5a20'
+      const outcome = await login(TOKEN, 'client-production', {
+        ...env,
+        FACTORY_PANEL_SECRET: secret,
+      })
+      if (!outcome.ok) throw new Error('login failed')
+      expect(outcome.headers.get('set-cookie')).toMatch(/(^|;\s*)Secure(;|$)/i)
+    })
+
+    it('runs the server and the workers in production', () => {
+      for (const name of ['aifactory.service', 'aifactory-worker@.service']) {
+        expect(readFileSync(`ops/systemd/${name}`, 'utf8')).toMatch(
+          /^Environment=NODE_ENV=production$/m,
+        )
+      }
+    })
+  })
+
+  it('refuses a wrong token, and refuses wrong ones with 429 after five', async () => {
     const statuses: number[] = []
     for (let i = 0; i < 7; i++) {
       const outcome = await login('wrong', 'client-bad', env)
       statuses.push(outcome.ok ? 200 : outcome.status)
     }
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 429])
-    // The right token does not get through a lockout either.
-    const locked = await login(TOKEN, 'client-bad', env)
-    expect(locked.ok).toBe(false)
     // Another client is not affected.
-    expect((await login(TOKEN, 'client-other', env)).ok).toBe(true)
+    expect(await login('wrong', 'client-other', env)).toMatchObject({ status: 401 })
+  })
+
+  it('lets the right token sign in after five wrong ones', async () => {
+    for (let i = 0; i < 5; i++) await login('wrong', 'client-owner', env)
+    const outcome = await login(TOKEN, 'client-owner', env)
+    if (!outcome.ok) throw new Error(`login refused: ${outcome.status}`)
+    expect(await ownerFromNodeRequest(nodeRequest(cookieOf(outcome.headers)), env)).toBe(true)
+    // A sign-in clears the count, so a later slip is a plain 401.
+    expect(await login('wrong', 'client-owner', env)).toMatchObject({ status: 401 })
   })
 
   it('says it is not configured instead of letting anyone in', async () => {

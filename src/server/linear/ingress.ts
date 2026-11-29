@@ -25,6 +25,8 @@ export type LinearFacts = {
   title: string
   teamId: string
   labels: string[]
+  /** The id of each current label, by name: `updatedFrom.labelIds` lists ids, the mapping names a label. */
+  labelIds?: Record<string, string>
   /** Completed or canceled: it no longer asks for work. */
   closed: boolean
 }
@@ -41,7 +43,7 @@ const payload = z.object({
     title: z.string().optional(),
     teamId: z.string().optional(),
     team: z.object({ id: z.string() }).optional(),
-    labels: z.array(z.object({ name: z.string() })).optional(),
+    labels: z.array(z.object({ id: z.string().optional(), name: z.string() })).optional(),
     state: z.object({ type: z.string() }).optional(),
   }),
 })
@@ -77,6 +79,9 @@ export function prefilterLinear(body: unknown): LinearPrefilter {
       ...(data.title ? { title: data.title } : {}),
       ...(teamId ? { teamId } : {}),
       ...(data.labels ? { labels: data.labels.map((l) => l.name) } : {}),
+      ...(data.labels?.every((l) => l.id !== undefined)
+        ? { labelIds: Object.fromEntries(data.labels.map((l) => [l.name, l.id as string])) }
+        : {}),
       ...(data.state ? { closed: CLOSED_STATES.has(data.state.type) } : {}),
     },
   }
@@ -86,6 +91,7 @@ export function prefilterLinear(body: unknown): LinearPrefilter {
 export const isComplete = (known: Partial<LinearFacts>): known is LinearFacts =>
   known.teamId !== undefined &&
   known.labels !== undefined &&
+  known.labelIds !== undefined &&
   known.closed !== undefined &&
   known.title !== undefined &&
   known.identifier !== undefined &&
@@ -196,18 +202,18 @@ export async function handleLinearDelivery(
 }
 
 /**
- * Whether the delivery is an update that changed the item's labels (Linear lists the previous values of what an
- * update changed in `updatedFrom`). Only that may start a finished task over, as GitHub's `labeled` does: an edit of
- * the state, the assignee or the title is not the owner asking again.
+ * Whether the delivery is an update that added the mapped label: its id is absent from the previous label ids Linear
+ * lists in `updatedFrom` and the item carries it now. Only that may start a finished task over, as GitHub's `labeled`
+ * of the factory's label does: another label added or removed, or an edit of the state, the assignee or the title, is
+ * not the owner asking again. Without the previous ids or the label's id nothing is inferred.
  */
-export function labelsChanged(body: unknown): boolean {
+export function mappedLabelAdded(body: unknown, facts: LinearFacts, label: string | null): boolean {
   const parsed = z
-    .object({ action: z.string(), updatedFrom: z.record(z.string(), z.unknown()).optional() })
+    .object({
+      action: z.literal('update'),
+      updatedFrom: z.object({ labelIds: z.array(z.string()) }),
+    })
     .safeParse(body)
-  return (
-    parsed.success &&
-    parsed.data.action === 'update' &&
-    !!parsed.data.updatedFrom &&
-    'labelIds' in parsed.data.updatedFrom
-  )
+  const id = facts.labelIds?.[label ?? DEFAULT_LINEAR_LABEL]
+  return parsed.success && id !== undefined && !parsed.data.updatedFrom.labelIds.includes(id)
 }

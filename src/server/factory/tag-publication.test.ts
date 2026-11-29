@@ -37,6 +37,18 @@ describe('decideTagPublication', () => {
     expect(decide([run({ conclusion: 'cancelled' })]).kind).toBe('failed')
   })
 
+  it('fails when every run on the tag was skipped or neutral: nothing published it', () => {
+    const step = decide([
+      run({ conclusion: 'skipped' }),
+      run({ name: 'CI', conclusion: 'neutral' }),
+    ])
+    expect(step).toEqual({
+      kind: 'failed',
+      detail:
+        'no workflow run of v1.2.3 succeeded, so nothing published it: Release (skipped), CI (neutral)',
+    })
+  })
+
   it('waits while a run is still going, even beside a passed one', () => {
     const step = decide([run(), run({ name: 'Publish', status: 'in_progress', conclusion: null })])
     expect(step).toEqual({

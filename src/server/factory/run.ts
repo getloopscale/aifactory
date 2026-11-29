@@ -67,7 +67,7 @@ import { FIX_COMMIT_MESSAGE, fixDetail, runFixes, type FixedRound } from './fixe
 import { openAmong } from './blocker-check'
 import { errorMessage } from './error-message'
 import { BlockedByOpenIssues, blockersNamed, unavailableNamed } from './blockers'
-import { BLOCKED_NO_CHANGE, NO_CHANGE, NO_PULL_REQUEST } from './failure-reasons'
+import { BLOCKED_NO_CHANGE, HELD_FOR_A_PERSON, NO_CHANGE, NO_PULL_REQUEST } from './failure-reasons'
 import {
   diffFacts,
   reviewBase,
@@ -103,6 +103,7 @@ import {
   type ChangePlan,
 } from './change-plan'
 import { restoreSession, saveSession, SESSION_ROLES, type SessionRole } from './agent-session'
+import type { ScriptChange } from './guards'
 import { buildPrompt, type Clarification, type CodingHarness, type HarnessResult } from './harness'
 import {
   blockingCount,
@@ -239,7 +240,7 @@ export function heldFor(evaluated: string[], reviewed: string[]): Held | undefin
   if (steps.length === 0) return undefined
   return {
     headline: 'The reviewer approved this, and it waits for a person',
-    reason: `it changes what the factory never integrates on its own: ${steps.join(', and ')}; then merge the pull request yourself, and the factory takes it to the release`,
+    reason: `${HELD_FOR_A_PERSON}: ${steps.join(', and ')}; then merge the pull request yourself, and the factory takes it to the release`,
     cause: 'agent_configuration',
   }
 }
@@ -287,6 +288,8 @@ export class Run {
   private planned: { discarded: boolean } | undefined
   /** Every path the change under review touches, as the last review read it. */
   private touched: string[] = []
+  /** The scripts a gate or the install can run that the reviewed change edits, by manifest (#831). */
+  private gateScripts: ScriptChange[] = []
   /** The size of the change at the commit last reviewed (#474), kept for the pull request and the delivery. */
   private changeFacts: ChangeFacts | undefined
   /** The risk of the change on the reviewed commit (#470): recorded and shown, and nothing acts on it. */
@@ -2188,7 +2191,7 @@ export class Run {
       integration: integrationBranch(this.c.repo),
     })
     this.reviewedFrom = base
-    const { guards, unplanned, required, touched, size } = await diffFacts(
+    const { guards, unplanned, required, touched, size, gateScripts } = await diffFacts(
       this.backend,
       this.repoDir,
       {
@@ -2241,6 +2244,7 @@ export class Run {
     )
     const proved = addsProofFinding(this.testProofMode(), await proving)
     this.touched = touched
+    this.gateScripts = gateScripts
     this.changeFacts = { ...size, sha }
     // The reviewer reads and does not write. If it wrote anyway, none of it counts.
     await must(this.backend, `git -C ${this.repoDir} reset --hard ${sha}`)
@@ -2396,14 +2400,19 @@ export class Run {
       integration,
     })
     // The checks of this task too, as `review` passes them, so the kept commit is rated as a reviewed one is.
-    const { guards, touched, size, unplanned } = await diffFacts(this.backend, this.repoDir, {
-      baseSha: base,
-      plan: this.plan,
-      issue: this.c.issue,
-      checkRuns: await this.checkRuns(),
-    })
+    const { guards, touched, size, unplanned, gateScripts } = await diffFacts(
+      this.backend,
+      this.repoDir,
+      {
+        baseSha: base,
+        plan: this.plan,
+        issue: this.c.issue,
+        checkRuns: await this.checkRuns(),
+      },
+    )
     if (guards.some((g) => g.severity !== 'minor')) return undefined
     this.touched = touched
+    this.gateScripts = gateScripts
     this.changeFacts = { ...size, sha }
     this.risk = this.assess(sha, { touched, size, unplanned })
     this.c.state.current = 'review'
@@ -2464,7 +2473,7 @@ export class Run {
     if (lensed) return lensed
     const held = heldFor(
       heldForEvaluation(row.repository, this.touched, deps.ownRepository),
-      heldForReview(row.repository, this.touched, deps.ownRepository),
+      heldForReview(row.repository, this.touched, deps.ownRepository, this.gateScripts),
     )
     if (held) return this.handOver(sha, attempt, here, outcome, [], held)
     const empty = await this.reopenedOrEmpty(sha)

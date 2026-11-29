@@ -140,12 +140,18 @@ async function belongs(
   return deps.api.contains(s.repository, s.token, s.promotedSha, t.mergedSha!)
 }
 
-/** A failed publication of the repository that a later promotion superseded, or a tag whose workflow failed. */
-const supersededOrTag = (repo: string) =>
+/** The kinds of a failed publication whose tasks any later release that contains their merge carries. */
+export const UNTAGGED_KINDS = ['tag', 'own_tag'] as const
+
+/**
+ * A failed publication of the repository that a later promotion superseded, a tag whose workflow failed, or the
+ * factory's own release whose tag could not be created after the merge (`own_tag`).
+ */
+export const supersededOrTag = (repo: string) =>
   and(
     eq(publication.repository, repo),
     eq(publication.status, 'failed'),
-    or(eq(publication.kind, 'tag'), like(publication.detail, `${SUPERSEDED} %`)),
+    or(inArray(publication.kind, [...UNTAGGED_KINDS]), like(publication.detail, `${SUPERSEDED} %`)),
   )
 
 /** A failed publication of the repository that failed for itself: its run ended and published nothing. */
