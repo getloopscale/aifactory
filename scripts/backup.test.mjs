@@ -1,10 +1,22 @@
-import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { dumpName, latest, prune, verifyDump } from './backup.mjs'
+import { backup, COUNTED, dumpName, latest, prune, restoreCheck, verifyDump } from './backup.mjs'
 
 const at = (iso) => new Date(iso)
 
@@ -64,22 +76,38 @@ describe('prune', () => {
   })
 })
 
-describe('the check that a dump can be restored', () => {
-  // A `docker` that behaves as `docker exec -i <container> pg_restore` does on the archive it reads from stdin:
-  // `--list` reads only the table of contents and exits, and anything else reads the whole archive and fails
-  // on one that ends early. A real archive here would need a real container, which these suites never start.
+describe('the dump and its restores', () => {
+  // A `docker` that behaves as `docker exec [-i] <container> ...` does. `psql` answers the counts (or nothing, for
+  // a drop or a create, and logs it). `pg_dump` writes $DUMP bytes, or fails when $DUMP_FAILS is set, and
+  // `pg_restore` reads the whole archive from stdin and fails on one shorter than $WHOLE bytes, or when
+  // $RESTORE_FAILS is set: `--list` would read only the table of contents and exit. Both refuse a pipe on the side
+  // the dump is on, since a pipe from or to node means the dump went through its memory (#950). A real archive
+  // here would need a real container, which these suites never start.
   const FAKE = `#!/bin/sh
 case " $* " in
+  *" psql "*)
+    case "$*" in
+      *count*) for t in task evidence stage_event ingress question decision; do echo "$t|3"; done ;;
+      *) echo "$*" >>"$SQL_LOG" ;;
+    esac
+    exit 0 ;;
+  *" pg_dump "*)
+    if [ -p /dev/stdout ]; then echo "pg_dump: stdout is a pipe" >&2; exit 3; fi
+    if [ -n "$DUMP_FAILS" ]; then head -c 100 /dev/zero; echo "pg_dump: error: connection lost" >&2; exit 1; fi
+    head -c "$DUMP" /dev/zero; exit 0 ;;
   *" --list "*) head -c 64 >/dev/null; echo "; toc"; exit 0 ;;
 esac
+if [ -p /dev/stdin ]; then echo "pg_restore: stdin is a pipe" >&2; exit 3; fi
 size=$(wc -c)
 if [ "$size" -lt "$(cat "$WHOLE")" ]; then echo "pg_restore: error: could not read from input file: end of file" >&2; exit 1; fi
+if [ -n "$RESTORE_FAILS" ]; then echo "pg_restore: error: relation exists" >&2; exit 1; fi
 exit 0
 `
+  const ENV = ['WHOLE', 'DUMP', 'DUMP_FAILS', 'RESTORE_FAILS', 'SQL_LOG']
   let dir
   let path
   const saved = process.env.PATH
-  const c = { container: 'pg', user: 'factory' }
+  const c = { container: 'pg', user: 'factory', db: 'factory', keepDays: 14 }
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'backup-check-'))
@@ -87,18 +115,25 @@ exit 0
     chmodSync(join(dir, 'docker'), 0o755)
     process.env.PATH = `${dir}:${saved}`
     process.env.WHOLE = join(dir, 'whole')
+    process.env.SQL_LOG = join(dir, 'sql.log')
+    writeFileSync(process.env.SQL_LOG, '')
     path = join(dir, 'factory.dump')
+    c.dir = join(dir, 'backups')
   })
 
   afterEach(() => {
     process.env.PATH = saved
-    delete process.env.WHOLE
+    for (const k of ENV) delete process.env[k]
   })
 
   const dump = (bytes, whole = bytes) => {
     writeFileSync(path, Buffer.alloc(bytes, 7))
     writeFileSync(process.env.WHOLE, String(whole))
   }
+
+  // Larger than the 1 MiB a child's output may hold by default, so a dump that went through memory without a
+  // `maxBuffer` fails here as well as at the fake's pipe test. A dump past 1 GiB is the same path, only longer.
+  const LARGE = 8 * 1024 * 1024
 
   it('accepts a dump larger than a pipe holds', () => {
     dump(4 * 1024 * 1024)
@@ -108,5 +143,98 @@ exit 0
   it('refuses a dump that ends before the archive does, with what pg_restore said', () => {
     dump(1000, 5000)
     expect(() => verifyDump(c, path)).toThrow(/factory\.dump cannot be restored: .*end of file/)
+  })
+
+  it('writes the dump straight to a file of mode 600 and checks all of it', () => {
+    process.env.DUMP = String(LARGE)
+    writeFileSync(process.env.WHOLE, String(LARGE))
+    const { path: written } = backup(c, at('2026-11-29T03:30:00Z'))
+    expect(written).toBe(join(c.dir, 'factory-20261129-033000.dump'))
+    expect(statSync(written).size).toBe(LARGE)
+    expect(statSync(written).mode & 0o777).toBe(0o600)
+    expect(existsSync(`${written}.counts.json`)).toBe(true)
+  })
+
+  it('fails a dump that pg_dump did not finish, and leaves no part of it behind', () => {
+    process.env.DUMP_FAILS = '1'
+    expect(() => backup(c, at('2026-11-29T03:30:00Z'))).toThrow(/pg_dump failed: .*connection lost/)
+    expect(readdirSync(c.dir)).toEqual([])
+  })
+
+  it('restores the newest dump from its file and compares the counts', () => {
+    process.env.DUMP = String(LARGE)
+    writeFileSync(process.env.WHOLE, String(LARGE))
+    backup(c, at('2026-11-29T03:30:00Z'))
+    expect(restoreCheck(c)).toMatchObject({
+      dump: 'factory-20261129-033000.dump',
+      ok: true,
+      wrong: [],
+    })
+  })
+
+  it('fails the check when pg_restore fails, and drops the scratch database', () => {
+    process.env.DUMP = '2048'
+    writeFileSync(process.env.WHOLE, '2048')
+    backup(c, at('2026-11-29T03:30:00Z'))
+    process.env.RESTORE_FAILS = '1'
+    writeFileSync(process.env.SQL_LOG, '')
+    expect(() => restoreCheck(c)).toThrow(/pg_restore failed: .*relation exists/)
+    expect(readFileSync(process.env.SQL_LOG, 'utf8').trim().split('\n').at(-1)).toMatch(
+      /drop database if exists factory_restore_check/,
+    )
+  })
+})
+
+describe('a backup', () => {
+  // A \`docker exec\` that answers psql with a count for every counted table, pg_dump with a few bytes, and
+  // pg_restore by reading the archive and exiting with $RESTORE_EXIT.
+  const FAKE = `#!/bin/sh
+case " $* " in
+  *" psql "*) for t in ${COUNTED.join(' ')}; do echo "$t|1"; done ;;
+  *" pg_dump "*) printf 'dump' ;;
+  *" pg_restore "*) cat >/dev/null; exit "\${RESTORE_EXIT:-0}" ;;
+esac
+`
+  let root
+  const saved = process.env.PATH
+
+  beforeEach(() => {
+    // A space and an accent, where a \`file://\` URL and the path differ.
+    root = join(mkdtempSync(join(tmpdir(), 'backup-run-')), 'pasta com espaço')
+    mkdirSync(join(root, 'bin'), { recursive: true })
+    writeFileSync(join(root, 'bin', 'docker'), FAKE)
+    chmodSync(join(root, 'bin', 'docker'), 0o755)
+    process.env.PATH = `${join(root, 'bin')}:${saved}`
+  })
+
+  afterEach(() => {
+    process.env.PATH = saved
+    delete process.env.RESTORE_EXIT
+    rmSync(join(root, '..'), { recursive: true, force: true })
+  })
+
+  it('writes a dump when run as a script from a path with a space and an accent', () => {
+    const script = join(root, 'scripts', 'backup.mjs')
+    mkdirSync(join(root, 'scripts'))
+    copyFileSync(new URL('./backup.mjs', import.meta.url), script)
+    const dir = join(root, 'backups')
+    const run = spawnSync(process.execPath, [script], {
+      env: { ...process.env, BACKUP_DIR: dir },
+      encoding: 'utf8',
+    })
+
+    expect(run.status).toBe(0)
+    expect(run.stdout).toMatch(/"event":"backup"/)
+    expect(readdirSync(dir).filter((f) => f.endsWith('.dump'))).toHaveLength(1)
+  })
+
+  it('removes a dump that fails its verification, so it is never the latest', () => {
+    process.env.RESTORE_EXIT = '1'
+    const dir = join(root, 'backups')
+    const c = { container: 'pg', user: 'factory', db: 'factory', dir, keepDays: 14 }
+
+    expect(() => backup(c, new Date('2026-11-29T10:00:00Z'))).toThrow(/cannot be restored/)
+    expect(readdirSync(dir)).toEqual([])
+    expect(latest(readdirSync(dir))).toBeUndefined()
   })
 })

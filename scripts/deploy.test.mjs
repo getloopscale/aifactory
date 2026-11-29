@@ -46,6 +46,7 @@ function deploy({
   backupFails = false,
   workersAfter = {},
   unhealthyPorts = [],
+  hangingPorts = [],
   locked = false,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-test-'))
@@ -104,7 +105,11 @@ process.exit(${backupFails ? 1 : 0})
     writeFileSync(tunnel, `ExecStart=${join(elsewhere, 'cloudflared')} run\n`)
   }
   const fake = (name, body = '') => {
-    writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${calls}\n${body}\n`)
+    // Each fake also writes down when it got the deploy's lock descriptor, which it should never get.
+    writeFileSync(
+      join(bin, name),
+      `#!/bin/sh\necho "${name} $*" >> ${calls}\nif [ -e /proc/$$/fd/9 ]; then echo "descriptor 9 open in ${name} $*" >> ${calls}; fi\n${body}\n`,
+    )
     chmodSync(join(bin, name), 0o755)
   }
   fake(
@@ -118,10 +123,12 @@ process.exit(${backupFails ? 1 : 0})
 *) echo ${busy} ;;
 esac`,
   )
-  // `pnpm evals:check` is the agent-configuration gate; the deploy must stop when it fails.
+  // `pnpm evals:check` is the agent-configuration gate; the deploy must stop when it fails. The build leaves
+  // `built` behind, and says whether the deploy's lock was free while it ran.
+  const lock = join(root, '.state', 'deploy.lock')
   fake(
     'pnpm',
-    `echo "pnpm sees DATABASE_URL=$DATABASE_URL" >> ${calls}\n${slowEval ? `case "$*" in evals:check*) sleep 1; echo "evaluation finished" >> ${calls} ;; esac` : ''}\n${checkFails ? 'case "$*" in evals:check*) exit 1 ;; esac' : ''}\n${buildFails ? 'case "$*" in build*) exit 1 ;; esac' : ''}\n${installFails ? 'case "$*" in install*) exit 1 ;; esac' : ''}\n${migrateFails ? 'case "$*$DATABASE_URL" in db:migrate*_eval_*) ;; db:migrate*) exit 1 ;; esac' : ''}`,
+    `echo "pnpm sees DATABASE_URL=$DATABASE_URL" >> ${calls}\ncase "$*" in build*) touch ${join(root, 'built')}; if flock -n ${lock} true; then echo "lock free during the build" >> ${calls}; fi ;; esac\n${slowEval ? `case "$*" in evals:check*) sleep 1; echo "evaluation finished" >> ${calls} ;; esac` : ''}\n${checkFails ? 'case "$*" in evals:check*) exit 1 ;; esac' : ''}\n${buildFails ? 'case "$*" in build*) exit 1 ;; esac' : ''}\n${installFails ? 'case "$*" in install*) exit 1 ;; esac' : ''}\n${migrateFails ? 'case "$*$DATABASE_URL" in db:migrate*_eval_*) ;; db:migrate*) exit 1 ;; esac' : ''}`,
   )
   // The fake systemctl keeps state: a unit is enabled when a file of its name is in `enabled`. `list-dependencies`
   // answers with those, `enable` and `disable` add and remove them, and `daemon-reload` and the first `restart`
@@ -167,7 +174,17 @@ aifactory-worker@*) echo active > ${state}/active/$u; echo 200 > ${state}/pid/$u
 esac; done ;;
 esac`,
   )
-  fake('curl', unhealthyPorts.map((p) => `case "$*" in *:${p}/*) exit 7 ;; esac`).join('\n'))
+  // A hanging port takes the connection and never answers: the call ends only at its --max-time, as curl's does.
+  fake(
+    'curl',
+    [
+      ...unhealthyPorts.map((p) => `case "$*" in *:${p}/*) exit 7 ;; esac`),
+      ...hangingPorts.map(
+        (p) =>
+          `case "$*" in *:${p}/*) t=600; prev=; for a; do [ "$prev" = --max-time ] && t=$a; prev=$a; done; sleep "$t"; exit 28 ;; esac`,
+      ),
+    ].join('\n'),
+  )
   // cloudflared is on the PATH of the deploy, or on none of the directories of it.
   if (cloudflared) fake('cloudflared')
   const path = process.env.PATH.split(':')
@@ -180,15 +197,20 @@ esac`,
   const [command, args] = locked
     ? ['flock', [join(root, '.state', 'deploy.lock'), 'bash', script]]
     : ['bash', [script]]
+  const started = Date.now()
   const run = spawnSync(command, args, {
     env: {
       ...withoutDatabase(process.env),
       HOME: home,
       PATH: `${bin}:${path}`,
       DEPLOY_WAIT_SECONDS: '2',
+      DEPLOY_HEALTH_SECONDS: '1',
     },
     encoding: 'utf8',
+    // A deploy that hangs fails its test instead of holding the suite.
+    timeout: 30_000,
   })
+  const seconds = (Date.now() - started) / 1000
   const code = run.status
   const output = `${run.stdout}${run.stderr}`
   const log = (readIfThere(calls) ?? '').trim().split('\n').filter(Boolean)
@@ -206,6 +228,8 @@ esac`,
     enabled: readdirSync(join(state, 'enabled')).sort(),
     systemctl: log.filter((l) => l.startsWith('systemctl ')),
     backups: log.filter((l) => l.startsWith('backup ')),
+    built: existsSync(join(root, 'built')),
+    seconds,
   }
 }
 
@@ -319,6 +343,8 @@ describe('the deploy script', () => {
     expect(pnpm).toEqual(['pnpm install --frozen-lockfile'])
     expect(systemctl).toEqual([])
     expect(output).toMatch(/could not copy the database for the evaluation/)
+    expect(output).not.toMatch(/nothing was changed/)
+    expect(output).toMatch(/node_modules may have changed under the running build/)
     expect(log.some((l) => l.includes('drop database'))).toBe(true)
   })
 
@@ -339,6 +365,13 @@ describe('the deploy script', () => {
     expect(pnpm).toEqual(['pnpm install --frozen-lockfile', 'pnpm db:migrate', 'pnpm evals:check'])
     expect(systemctl.filter((l) => l.includes('restart'))).toEqual([])
     expect(output).toMatch(/the agents did worse than the baseline/)
+    expect(output).toMatch(/node_modules may have changed under the running build/)
+  })
+
+  it('says the install may have changed node_modules when the migrations fail on the copy', () => {
+    const script = readFileSync(new URL('./deploy.sh', import.meta.url), 'utf8')
+    expect(script).not.toMatch(/the migrations failed on the copy[^\n]*nothing was changed/)
+    expect(script).toMatch(/the migrations failed on the copy \(see above\); \$after_install/)
   })
 
   it('records the evaluation lease where the running service reads it, and the cases in the copy', () => {
@@ -528,7 +561,7 @@ describe('the deploy script', () => {
     expect(output).toMatch(/the install failed/)
   })
 
-  it('backs up the database the service uses, in its container, right before a pending migration', () => {
+  it('backs up the database the service uses, in its container, before the build and a pending migration', () => {
     const { code, log, backups } = deploy({
       applied: '200',
       envFile: 'DATABASE_URL=postgres://owner:pw@localhost:54329/prod\n',
@@ -539,7 +572,8 @@ describe('the deploy script', () => {
     const build = log.indexOf('pnpm build')
     const backup = log.indexOf(backups[0])
     const migrations = log.flatMap((l, i) => (l === 'pnpm db:migrate' ? [i] : []))
-    expect(build).toBeLessThan(backup)
+    // Before the build, so a failed backup leaves the build and the units as they were.
+    expect(backup).toBeLessThan(build)
     expect(backup).toBeLessThan(migrations[1])
   })
 
@@ -551,12 +585,14 @@ describe('the deploy script', () => {
   })
 
   it('migrates and restarts nothing when the backup fails', () => {
-    const { code, pnpm, systemctl, output } = deploy({ backupFails: true })
+    const { code, pnpm, systemctl, output, built } = deploy({ backupFails: true })
 
     expect(code).not.toBe(0)
-    expect(pnpm.at(-1)).toBe('pnpm build')
-    expect(systemctl.filter((l) => l.includes('restart'))).toEqual([])
+    expect(pnpm.at(-1)).toBe('pnpm evals:check')
+    expect(built).toBe(false)
+    expect(systemctl).toEqual([])
     expect(output).toMatch(/could not back up the database before migrating it/)
+    expect(output).toMatch(/nothing was built or restarted/)
   })
 
   it('passes the database URL to its helper by the environment, never as an argument', () => {
@@ -571,8 +607,8 @@ describe('the deploy script', () => {
     })
 
     expect(code).toBe(0)
-    expect(log).toContain('curl -fs -o /dev/null http://127.0.0.1:3001/api/health')
-    expect(log).toContain('curl -fs -o /dev/null http://127.0.0.1:3002/api/health')
+    expect(log).toContain('curl -fs --max-time 1 -o /dev/null http://127.0.0.1:3001/api/health')
+    expect(log).toContain('curl -fs --max-time 1 -o /dev/null http://127.0.0.1:3002/api/health')
     expect(output).toMatch(/aifactory-worker@1.service is up/)
     expect(output).toMatch(/aifactory-worker@2.service is up/)
   })
@@ -623,6 +659,57 @@ describe('the deploy script', () => {
     expect(log.some((l) => l.includes(':3001/'))).toBe(false)
   })
 
+  it('ends, and releases its lock, when the server takes the connection and never answers', () => {
+    const { code, output, root } = deploy({ hangingPorts: [3000] })
+
+    expect(code).not.toBe(0)
+    expect(output).toMatch(/aifactory did not answer on :3000/)
+    const after = spawnSync('flock', ['-n', join(root, '.state', 'deploy.lock'), 'true'])
+    expect(after.status).toBe(0)
+  })
+
+  it('does not wait on a worker that never answers past the shared deadline', () => {
+    const { code, output, seconds } = deploy({
+      enabledWorkers: ['aifactory-worker@1.service', 'aifactory-worker@2.service'],
+      hangingPorts: [3001],
+    })
+
+    expect(code).not.toBe(0)
+    expect(output).toMatch(/aifactory-worker@1.service did not come back on :3001/)
+    expect(output).toMatch(/aifactory-worker@2.service is up/)
+    expect(seconds).toBeLessThan(15)
+  })
+
+  it('waits for all the workers within one deadline, not one each, and still names each one', () => {
+    const workers = [1, 2, 3, 4].map((n) => `aifactory-worker@${n}.service`)
+    const { code, output, log, seconds } = deploy({
+      enabledWorkers: workers,
+      workersAfter: Object.fromEntries(workers.map((w) => [w, 'activating'])),
+    })
+
+    expect(code).not.toBe(0)
+    for (const w of workers) {
+      expect(output).toMatch(new RegExp(`${w} did not come back`))
+      expect(log).toContain(`journalctl --user -u ${w} -n 30 --no-pager`)
+    }
+    // One deadline of two seconds for all four; one each would be eight.
+    expect(seconds).toBeLessThan(7)
+  })
+
+  it('keeps its lock while the build runs, and gives the descriptor to none of the commands that may run long', () => {
+    const { code, log } = deploy({
+      applied: '200',
+      enabledWorkers: ['aifactory-worker@1.service'],
+    })
+
+    expect(code).toBe(0)
+    expect(log).toContain('pnpm build')
+    expect(log).not.toContain('lock free during the build')
+    expect(
+      log.filter((l) => /^descriptor 9 open in (pnpm|curl|docker compose exec)/.test(l)),
+    ).toEqual([])
+  })
+
   it('leaves a unit that was disabled disabled, and one that was enabled enabled', () => {
     // The tunnel and worker 2 were never enabled; the server and worker 1 were.
     const { code, enabled } = deploy({ enabledWorkers: ['aifactory-worker@1.service'] })
@@ -632,43 +719,93 @@ describe('the deploy script', () => {
   })
 })
 
+/** Where this machine keeps a command the install script needs, so a test can offer it without the rest of the PATH. */
+const which = (name) =>
+  spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim()
+
+/**
+ * Runs the real install script from a copy of the repository layout whose path holds sed's special characters,
+ * with a PATH of only the commands it needs, fakes of systemctl and loginctl that write down how they were called,
+ * and the node and cloudflared it is given (in directories whose names hold them too).
+ */
+function install({ node = true, cloudflared = true } = {}) {
+  const base = mkdtempSync(join(tmpdir(), 'install-test-'))
+  homes.push(base)
+  const root = join(base, 'check#out&\\here')
+  mkdirSync(join(root, 'scripts'), { recursive: true })
+  copyFileSync(
+    new URL('./install-services.sh', import.meta.url),
+    join(root, 'scripts', 'install-services.sh'),
+  )
+  mkdirSync(join(root, 'ops', 'systemd'), { recursive: true })
+  writeFileSync(
+    join(root, 'ops', 'systemd', 'aifactory.service'),
+    'ExecStart=@NODE_BIN@/node @ROOT@/run\nEnvironment=HOME=@HOME@\n',
+  )
+  writeFileSync(
+    join(root, 'ops', 'systemd', 'aifactory-tunnel.service'),
+    'ExecStart=@CLOUDFLARED@ run\n',
+  )
+  const home = join(base, 'home&#')
+  const bin = join(base, 'bin')
+  const tools = join(base, 'tools#&')
+  for (const dir of [home, bin, tools]) mkdirSync(dir)
+  const calls = join(base, 'calls.log')
+  const fake = (dir, name, body) => {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`)
+    chmodSync(join(dir, name), 0o755)
+  }
+  for (const name of ['systemctl', 'loginctl']) fake(bin, name, `echo "${name} $*" >> '${calls}'`)
+  for (const name of ['dirname', 'basename', 'mkdir', 'sed', 'seq']) {
+    fake(bin, name, `exec ${which(name)} "$@"`)
+  }
+  if (node) fake(tools, 'node', 'exit 0')
+  if (cloudflared) fake(tools, 'cloudflared', 'exit 0')
+  const run = spawnSync(which('bash'), [join(root, 'scripts', 'install-services.sh')], {
+    env: { HOME: home, USER: 'owner', PATH: `${bin}:${tools}` },
+    encoding: 'utf8',
+  })
+  const units = join(home, '.config', 'systemd', 'user')
+  return {
+    run,
+    root,
+    home,
+    tools,
+    units: existsSync(units) ? readdirSync(units).sort() : [],
+    unit: (name) => readIfThere(join(units, name)),
+    log: readIfThere(calls) ?? '',
+  }
+}
+
 describe('the install script', () => {
-  it('keeps its behaviour with no cloudflared: it writes every unit, reloads and enables', () => {
-    const root = mkdtempSync(join(tmpdir(), 'install-test-'))
-    homes.push(root)
-    mkdirSync(join(root, 'scripts'))
-    copyFileSync(
-      new URL('./install-services.sh', import.meta.url),
-      join(root, 'scripts', 'install-services.sh'),
-    )
-    mkdirSync(join(root, 'ops', 'systemd'), { recursive: true })
-    writeFileSync(join(root, 'ops', 'systemd', 'aifactory.service'), 'ExecStart=@ROOT@/run\n')
-    writeFileSync(
-      join(root, 'ops', 'systemd', 'aifactory-tunnel.service'),
-      'ExecStart=@CLOUDFLARED@ run\n',
-    )
-    const home = join(root, 'home')
-    const bin = join(root, 'bin')
-    mkdirSync(home)
-    mkdirSync(bin)
-    const calls = join(root, 'calls.log')
-    for (const name of ['systemctl', 'loginctl']) {
-      writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${calls}\n`)
-      chmodSync(join(bin, name), 0o755)
-    }
-    const path = process.env.PATH.split(':')
-      .filter((dir) => !existsSync(join(dir, 'cloudflared')))
-      .join(':')
-    const run = spawnSync('bash', [join(root, 'scripts', 'install-services.sh')], {
-      env: { ...process.env, HOME: home, USER: 'owner', PATH: `${bin}:${path}` },
-      encoding: 'utf8',
-    })
-    const units = join(home, '.config', 'systemd', 'user')
+  it('fills in every path as it is, even with sed special characters, then reloads and enables', () => {
+    const { run, root, home, tools, units, unit, log } = install()
 
     expect(run.status).toBe(0)
-    expect(readdirSync(units).sort()).toEqual(['aifactory-tunnel.service', 'aifactory.service'])
-    const log = readFileSync(calls, 'utf8')
+    expect(units).toEqual(['aifactory-tunnel.service', 'aifactory.service'])
+    expect(unit('aifactory.service')).toBe(
+      `ExecStart=${tools}/node ${root}/run\nEnvironment=HOME=${home}\n`,
+    )
+    expect(unit('aifactory-tunnel.service')).toBe(`ExecStart=${tools}/cloudflared run\n`)
     expect(log).toMatch(/daemon-reload/)
     expect(log).toMatch(/enable aifactory.service aifactory-tunnel.service/)
+  })
+
+  it('stops with no cloudflared on the PATH, names it, and writes no unit', () => {
+    const { run, units, log } = install({ cloudflared: false })
+
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toMatch(/cloudflared is not on PATH/)
+    expect(units).toEqual([])
+    expect(log).toBe('')
+  })
+
+  it('stops with no node on the PATH, names it, and writes no unit', () => {
+    const { run, units, log } = install({ node: false })
+
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toMatch(/node is not on PATH/)
+    expect(units).toEqual([])
+    expect(log).toBe('')
   })
 })

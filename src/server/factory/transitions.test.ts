@@ -638,6 +638,15 @@ describe('what a delivery from GitHub is meant to do, once something acts on it'
     ])
   })
 
+  it('does not start again a task whose work was integrated before it was cancelled', () => {
+    expect(acting('issue_labeled', { mergedSha: 'm' })).toEqual({})
+    expect(outcome({ stage: 'cancelled', mergedSha: 'm' }, 'issue_labeled')).toEqual(
+      ignored(
+        'the work of this task is already in the integration branch: open a new issue for more',
+      ),
+    )
+  })
+
   it('takes as integrated only the pull request of a handoff that a person merged', () => {
     expect(acting('merged_by_person')).toEqual({ handoff: 'adopt_merge' })
     expect(elsewhere('merged_by_person')).toEqual([

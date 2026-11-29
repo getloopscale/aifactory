@@ -395,9 +395,14 @@ describe('creating a docker sandbox', () => {
 
   it('keeps a repository downloads in a volume of its own, shared only by its sandboxes', () => {
     const args = sandboxArgs('n', 'net', {}, 'usetheokit/Theokit-SDK')
-    expect(args.join(' ')).toContain('-v aifactory-cache-usetheokit-theokit-sdk:/cache')
+    const volume = cacheVolume('usetheokit/Theokit-SDK')
+    expect(args.join(' ')).toContain(`-v ${volume}:/cache`)
+    expect(volume).toMatch(/^aifactory-cache-usetheokit-theokit-sdk-[0-9a-f]{12}$/)
+    expect(cacheVolume('usetheokit/Theokit-SDK')).toBe(volume)
     expect(cacheVolume('a/b')).not.toBe(cacheVolume('a/c'))
-    expect(cacheVolume('weird name!!')).toBe('aifactory-cache-weird-name-')
+    expect(cacheVolume('org/a-b')).not.toBe(cacheVolume('org-a/b'))
+    expect(cacheVolume('weird name!!')).toMatch(/^aifactory-cache-weird-name--[0-9a-f]{12}$/)
+    expect(cacheVolume('weird name!!')).toMatch(/^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/)
   })
 })
 

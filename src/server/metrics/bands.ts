@@ -34,6 +34,15 @@ export function daysBefore(day: string, days: number): string {
 }
 
 /**
+ * The points of days that have ended by `now`, in UTC. The `measure` cron runs every hour, so the point of the
+ * current day is still partial: it is saved, and the bands read it only from the next UTC midnight.
+ */
+export function completeDays(points: Point[], now: Date): Point[] {
+  const today = now.toISOString().slice(0, 10)
+  return points.filter((p) => p.day < today)
+}
+
+/**
  * The mean and standard deviation of the points inside the window that ends at `latestDay`. Null when there
  * are too few points to say anything, or when they are all equal and no distance can be measured.
  */

@@ -2,11 +2,15 @@ import { CURATOR_INSTRUCTIONS } from '../agents/prompts/curator'
 import { oneShotAssistant, type AssistantSpec, type OneShot } from '../factory/assistant'
 import { coordinatorModel } from '../factory/models'
 
-/** The curator as an assistant: no tools of its own, so only the knowledge base's two read tools. */
+/**
+ * The curator as an assistant: no tools at all. It answers in one round, where a tool's result never comes
+ * back, so the notes it groups are all it reads (#910).
+ */
 export const CURATOR_SPEC: AssistantSpec = {
   system: CURATOR_INSTRUCTIONS,
   tools: {},
   asks: {},
+  knowledge: false,
   maxInput: 60_000,
 }
 

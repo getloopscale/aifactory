@@ -53,7 +53,10 @@ export default function PlansPage() {
   const [busy, setBusy] = useState(false)
 
   const enabled = repos.data?.repositories.filter((r) => r.enabled) ?? []
-  const chosen = repository || enabled[0]?.fullName || ''
+  // A remembered repository that is no longer enabled is not in the select, so it is not what is sent either.
+  const chosen = enabled.some((r) => r.fullName === repository)
+    ? repository
+    : (enabled[0]?.fullName ?? '')
 
   async function submit() {
     setBusy(true)

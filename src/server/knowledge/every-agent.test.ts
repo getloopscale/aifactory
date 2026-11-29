@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { GUIDE_IDS } from '../../shared/guides'
 import { SCOPE_DRAFTER_SPEC } from '../coordinator/draft'
-import { assistantSystem, assistantTools } from '../factory/assistant'
+import { assistantSystem, assistantTools, oneShotAssistant } from '../factory/assistant'
 import { CHAT_SPEC } from '../factory/chat-agent'
 import { guideSpec } from '../factory/guides'
 import { HISTORY_TOOLS } from '../agents/tools/history'
@@ -16,7 +16,8 @@ import { planPrompt } from '../factory/plan'
 import { reviewPrompt } from '../factory/review'
 import { UNBLOCKER_SPEC } from '../coordinator/unblocker'
 import { CURATOR_SPEC } from './curator-agent'
-import { READINESS_JUDGE_SPEC } from '../scheduler/judge'
+import { ACCEPTANCE_DRAFTER_SPEC, READINESS_JUDGE_SPEC } from '../scheduler/judge'
+import { SECURITY_JUDGE_SPEC } from '../coordinator/security-judgement'
 
 import { SANDBOX_KNOWLEDGE_DIR } from './format'
 import { ASSISTANT_KNOWLEDGE_NOTE, knowledgeRules } from './prompt'
@@ -59,6 +60,25 @@ const PUBLIC_UNTRUSTED_ISSUE = [
 /** The files of `PUBLIC_UNTRUSTED_ISSUE` that read the issue's trust themselves, as `run-task.ts` does for `run.ts`. */
 const ASKS_TRUST = ['src/server/factory/conversation.ts', 'src/server/factory/terminal-session.ts']
 
+/** The assistants that answer in one round (`oneShotAssistant`), where the SDK turns tools off (#910). */
+const ONE_ROUND_SPECS = [
+  SCOPE_DRAFTER_SPEC,
+  UNBLOCKER_SPEC,
+  READINESS_JUDGE_SPEC,
+  ACCEPTANCE_DRAFTER_SPEC,
+  CURATOR_SPEC,
+  SECURITY_JUDGE_SPEC,
+]
+
+/** The files that run one, so a new one is added to `ONE_ROUND_SPECS` too. */
+const ONE_ROUND_FILES = [
+  'src/server/coordinator/draft.ts',
+  'src/server/coordinator/security-judgement.ts',
+  'src/server/coordinator/unblocker.ts',
+  'src/server/knowledge/curator-agent.ts',
+  'src/server/scheduler/judge.ts',
+]
+
 /**
  * The knowledge base is part of what an agent is, not something each one may opt into: whatever agent the
  * factory runs, in a sandbox or in the panel, reads the same base. These tests fail when an agent is added
@@ -72,8 +92,8 @@ describe('every agent of the factory reads the knowledge base', () => {
     expect(direct).toEqual(['src/server/factory/assistant.ts'])
   })
 
-  it('in the panel: the chat, every guide and the curator have the two tools of the base, and are told of it', () => {
-    for (const spec of [CHAT_SPEC, CURATOR_SPEC, ...GUIDE_IDS.map((id) => guideSpec(id))]) {
+  it('in the panel: the chat and every guide have the two tools of the base, and are told of it', () => {
+    for (const spec of [CHAT_SPEC, ...GUIDE_IDS.map((id) => guideSpec(id))]) {
       expect(Object.keys(assistantTools(spec))).toEqual(
         expect.arrayContaining(['knowledge_search', 'knowledge_read']),
       )
@@ -81,14 +101,27 @@ describe('every agent of the factory reads the knowledge base', () => {
     }
   })
 
-  it('in the panel: an assistant that reads an issue body in one round states it has no tool of the base, and is told nothing of it (#843)', () => {
-    for (const spec of [SCOPE_DRAFTER_SPEC, UNBLOCKER_SPEC, READINESS_JUDGE_SPEC]) {
+  it('in the panel: an assistant that answers in one round states it has no tool of the base, and is told nothing of it (#843, #910)', () => {
+    for (const spec of ONE_ROUND_SPECS) {
       expect(spec.knowledge).toBe(false)
       const tools = Object.keys(assistantTools(spec))
       expect(tools).not.toContain('knowledge_search')
       expect(tools).not.toContain('knowledge_read')
       expect(assistantSystem(spec)).toBe(spec.system)
+      expect(spec.system).not.toMatch(/knowledge base|knowledge_search|knowledge_read/i)
     }
+  })
+
+  it('in the panel: every one-round assistant is listed, and one that would read the base is refused (#910)', () => {
+    const files = sources()
+      .filter(
+        (f) => f.text.includes('oneShotAssistant(') && f.path !== 'src/server/factory/assistant.ts',
+      )
+      .map((f) => f.path)
+    expect(files.sort()).toEqual(ONE_ROUND_FILES)
+    expect(() =>
+      oneShotAssistant('probe', 'model', { system: 's', tools: {}, asks: {} }, 0.01),
+    ).toThrow(/one round/)
   })
 
   it('in a sandbox: every file that starts one opens the knowledge feed on it', () => {

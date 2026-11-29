@@ -8,6 +8,7 @@ import { AHEAD_OF_RUNS, jobBackend } from './job-backend'
 import type { ActionDeps } from '../panel/actions'
 import type { WorkDeps } from '../panel/work'
 
+import type { InTransactionForResume } from './job-redelivery'
 import type { PollDeps } from './waiting'
 
 /**
@@ -37,6 +38,25 @@ export const inTransaction: PollDeps['inTransaction'] = async (work) => {
           await holdNewJob(drizzle(client, { schema }), taskId)
         },
       ),
+    )
+  } finally {
+    client.release()
+  }
+}
+
+/** The same for a `resume-task` delivered again: the claim it gives back and the resume that replaces it (#947). */
+export const inTransactionForResume: InTransactionForResume = async (work) => {
+  const client = await getPool().connect()
+  try {
+    return await drizzle(client, { schema }).transaction((tx) =>
+      work(tx as never, async ({ taskId, questionId, idempotencyKey }) => {
+        await jobBackend().enqueueInTransaction(client, {
+          name: 'resume-task',
+          input: { taskId, questionId },
+          idempotencyKey,
+          ...AHEAD_OF_RUNS,
+        })
+      }),
     )
   } finally {
     client.release()

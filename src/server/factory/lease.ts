@@ -1,5 +1,3 @@
-import { JobLeaseLostError } from '@getloopscale/loopzero/server/jobs'
-
 /** How long the worker leases a job for, and how often a live run renews that lease. */
 export const LOCK_SECONDS = 120
 export const HEARTBEAT_MS = 40_000
@@ -11,6 +9,9 @@ export const HEARTBEAT_MS = 40_000
  * renewals; any other failure (a dropped connection, a pool timeout) is logged and the next tick tries again,
  * since the lease still holds until it expires. The error is not thrown here, because `work` decides what to
  * do about it.
+ *
+ * The lost lease is told by its `name`, not by `instanceof`: the package bundles `JobLeaseLostError` in two
+ * chunks, and an error made by the other copy is not an instance of the one imported here.
  */
 export async function withLeaseHeartbeat<T>(
   extendLease: (seconds: number) => Promise<void>,
@@ -19,7 +20,7 @@ export async function withLeaseHeartbeat<T>(
 ): Promise<T> {
   const timer = setInterval(() => {
     extendLease(seconds).catch((error: unknown) => {
-      if (error instanceof JobLeaseLostError) {
+      if (leaseLost(error)) {
         clearInterval(timer)
         return
       }
@@ -37,3 +38,7 @@ export async function withLeaseHeartbeat<T>(
     clearInterval(timer)
   }
 }
+
+/** Whether a renewal failed because another worker holds the job, whichever copy of the class made the error. */
+export const leaseLost = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'JobLeaseLostError'

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PgDialect } from 'drizzle-orm/pg-core'
+
 import { coordinatorAction, repository, task } from '../db/schema'
+import { issueTextHash } from '../factory/issue-trust'
 
 const sendBack = vi.hoisted(() => vi.fn())
 vi.mock('../panel/actions', async (original) => ({
@@ -26,9 +29,17 @@ const decision = (d: ScopeDraft): Decision => ({ action: 'scope', reason: 'plate
 const exception = { taskId: 1, kind: 'review_plateau', head: 'abc' } as unknown as TaskException
 
 function setup(
-  opts: { enabled?: boolean; open?: { number: number; title: string }[]; source?: string } = {},
+  opts: {
+    enabled?: boolean
+    open?: { number: number; title: string }[]
+    source?: string
+    stage?: string
+    refuseWrite?: boolean
+  } = {},
 ) {
   const inserted: Record<string, unknown>[] = []
+  const bodies: string[] = []
+  const hashes: { set: unknown; where: unknown }[] = []
   const earlier: { reference: string }[] = []
   const rowsOf = (table: unknown) =>
     table === task
@@ -37,7 +48,7 @@ function setup(
             id: 1,
             repository: 'o/r',
             issueNumber: 5,
-            stage: 'handoff',
+            stage: opts.stage ?? 'handoff',
             headSha: 'abc',
             source: opts.source ?? 'github',
             displayIdentifier: 'ENG-1',
@@ -60,6 +71,13 @@ function setup(
     )
   const db = {
     select: () => ({ from: (table: unknown) => chain(rowsOf(table)) }),
+    update: () => ({
+      set: (set: unknown) => ({
+        where: async (where: unknown) => {
+          hashes.push({ set, where })
+        },
+      }),
+    }),
     insert: () => ({
       values: (v: Record<string, unknown>) => {
         inserted.push(v)
@@ -82,12 +100,22 @@ function setup(
         created.push([repo, issue])
         return { number: 77, url: 'u' }
       },
+      updateIssueBody: async (_r: string, _t: string, _n: number, body: string) => {
+        if (opts.refuseWrite) throw new Error('GitHub answered 502')
+        bodies.push(body)
+      },
     },
     listOpenIssues: async () =>
       (opts.open ?? []).map((i) => ({ ...i, body: '', labels: [], state: 'open' as const })),
-    readIssue: async () => ({ number: 5, title: 't', body: '', labels: [] }),
+    readIssue: async (_r: string, number: number) => ({
+      number,
+      title: 't',
+      body: 'Do it.',
+      labels: [],
+      state: 'open' as const,
+    }),
   } as unknown as ApplyDeps
-  return { deps, inserted, tokens, created, earlier }
+  return { deps, inserted, tokens, created, earlier, bodies, hashes }
 }
 
 beforeEach(() => {
@@ -188,5 +216,44 @@ describe('applying a gap draft', () => {
     expect(created).toHaveLength(0)
     expect(sendBack).not.toHaveBeenCalled()
     expect(inserted[0]).toMatchObject({ outcome: 'trial' })
+  })
+})
+
+describe("an edit of the task's issue body records the text it left (#932)", () => {
+  const before = issueTextHash('t', 'Do it.')
+  const guard = (where: unknown) => new PgDialect().sqlToQuery(where as never).params
+
+  it('records the scoped body, over the hash of the body it read, before the task is sent back', async () => {
+    const { deps, bodies, hashes } = setup({ enabled: true })
+    sendBack.mockImplementation(async () => {
+      expect(hashes).toHaveLength(1)
+    })
+    const scoped = decision(draft({ gap: null }))
+    expect(await applyDecision(deps, exception, scoped, 'auto')).toBe('applied')
+    expect(bodies).toHaveLength(1)
+    expect(hashes[0].set).toEqual({ issueTextHash: issueTextHash('t', bodies[0]) })
+    expect(guard(hashes[0].where)).toEqual([1, before])
+    expect(sendBack).toHaveBeenCalledTimes(1)
+  })
+
+  it('records the body with its `Blocked by` line', async () => {
+    const { deps, bodies, hashes } = setup({ stage: 'handoff' })
+    const blocked: Decision = { action: 'blocked_by', reason: 'waits', blockedBy: 9 }
+    expect(await applyDecision(deps, exception, blocked, 'auto')).toBe('applied')
+    expect(bodies).toEqual(['Do it.\n\nBlocked by #9'])
+    expect(hashes[0].set).toEqual({ issueTextHash: issueTextHash('t', bodies[0]) })
+    expect(guard(hashes[0].where)).toEqual([1, before])
+  })
+
+  it('records nothing when GitHub refuses the write, or in trial', async () => {
+    const refused = setup({ enabled: true, refuseWrite: true })
+    const scoped = decision(draft({ gap: null }))
+    expect(await applyDecision(refused.deps, exception, scoped, 'auto')).toBe('failed')
+    const blocked: Decision = { action: 'blocked_by', reason: 'waits', blockedBy: 9 }
+    expect(await applyDecision(refused.deps, exception, blocked, 'auto')).toBe('failed')
+    const trial = setup({ enabled: true })
+    await applyDecision(trial.deps, exception, scoped, 'trial')
+    expect([...refused.hashes, ...trial.hashes]).toEqual([])
+    expect(sendBack).not.toHaveBeenCalled()
   })
 })

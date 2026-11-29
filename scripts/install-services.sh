@@ -4,10 +4,19 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 dest="$HOME/.config/systemd/user"
+# Both binaries are resolved before anything is written: a command substitution that fails inside the sed
+# arguments would not stop the script, and the unit would name an empty path.
+node="$(command -v node || true)"
+cloudflared="$(command -v cloudflared || true)"
+if [ -z "$node" ]; then echo "node is not on PATH; no unit was written" >&2; exit 1; fi
+if [ -z "$cloudflared" ]; then echo "cloudflared is not on PATH; no unit was written" >&2; exit 1; fi
+# A path is put in a sed replacement as it is: its \, & and # are escaped.
+literal() { printf '%s' "$1" | sed -e 's/[\\&#]/\\&/g'; }
 mkdir -p "$dest"
 for unit in "$root"/ops/systemd/*; do
-  sed -e "s#@ROOT@#$root#g" -e "s#@HOME@#$HOME#g" -e "s#@NODE_BIN@#$(dirname "$(command -v node)")#g" \
-    -e "s#@CLOUDFLARED@#$(command -v cloudflared)#g" "$unit" > "$dest/$(basename "$unit")"
+  sed -e "s#@ROOT@#$(literal "$root")#g" -e "s#@HOME@#$(literal "$HOME")#g" \
+    -e "s#@NODE_BIN@#$(literal "$(dirname "$node")")#g" \
+    -e "s#@CLOUDFLARED@#$(literal "$cloudflared")#g" "$unit" > "$dest/$(basename "$unit")"
 done
 systemctl --user daemon-reload
 loginctl enable-linger "$USER"

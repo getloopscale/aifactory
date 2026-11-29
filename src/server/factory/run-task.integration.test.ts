@@ -55,6 +55,7 @@ import { attachesGithubCredential, githubEgress } from './credential-renewal'
 import { CHANGESET_CHECK_SCRIPT } from './changeset-check'
 import { CHANGESET_CHECK_PATH } from './changesets'
 import { FakeBackend, FakeSandbox, type Reply } from './fake-sandbox'
+import { giveBackStoppedResume, type ReplacementResume } from './job-redelivery'
 import { issueTextHash } from './issue-trust'
 import { eventsOf } from './transcript-store'
 import { parseRecipe } from './recipe'
@@ -84,6 +85,7 @@ import { listTasks } from '../panel/queries'
 import { release } from './deliver'
 import { releaseByMode } from './integration'
 import { pollAnswers } from './waiting'
+import { startOverOnLabel } from '../ingest/restart'
 import { jobBackend } from './job-backend'
 import { pauseOnRefusal, readPause } from './provider-pause-store'
 import { PROOF_DIR, UNPROVEN_TESTS } from './test-proof'
@@ -834,6 +836,43 @@ describe('runTask', () => {
       expect(seen.merges).toEqual([])
       expect(await stageOf(id)).toBe('cancelled')
       expect((await stagesOf(id)).slice(-3)).toEqual(['merge', 'pr', 'cancelled'])
+      // The pull request it had just opened is closed: none is left open that no task owns (#946).
+      expect(githubApi.answered('closePullRequest')).toEqual([[12]])
+      expect(repo().pull(12)?.state).toBe('closed')
+    })
+
+    it('closes the pull request whose auto-merge was turned on when the task was cancelled meanwhile', async () => {
+      repo().required.set('workspace', ['CI'])
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      githubApi.before('enableAutoMerge', () => cancelTask(id))
+
+      const result = await mergeTask(given, id, 'abc123def')
+
+      expect(result).toMatchObject({ status: 'skipped' })
+      expect(seen.merges).toEqual([])
+      expect(await stageOf(id)).toBe('cancelled')
+      expect(repo().pull(12)?.state).toBe('closed')
+      expect(repo().pull(12)?.autoMerge).toBe(false)
+    })
+
+    it('does not build again the work of a task cancelled while it was merged, when it is labelled again', async () => {
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      // The cancel lands after the read before the merge, while GitHub merges.
+      githubApi.before('mergePullRequest', () => cancelTask(id))
+
+      await mergeTask(given, id, 'abc123def')
+
+      expect(seen.merges).toEqual([{ number: 12, sha: 'abc123def' }])
+      const [row] = await getDb().select().from(task).where(eq(task.id, id))
+      expect(row).toMatchObject({ stage: 'cancelled' })
+      expect(row.mergedSha).not.toBeNull()
+      const started = await getDb().transaction((tx) => startOverOnLabel(tx as never, id, 'paulo'))
+      expect(started).toBe(false)
+      expect(await stageOf(id)).toBe('cancelled')
     })
   })
 
@@ -5198,6 +5237,22 @@ const poll = (sandbox: FakeSandbox, over: Partial<Parameters<typeof pollAnswers>
     ...over,
   })
 
+/** The database, with `meanwhile` run before its first transaction: what lands between a read and a write. */
+const racing = (meanwhile: () => PromiseLike<unknown>) => {
+  let first = true
+  return new Proxy(getDb(), {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver) as unknown
+      if (key !== 'transaction' || !first) return value
+      first = false
+      return async (...args: unknown[]) => {
+        await meanwhile()
+        return (value as (...a: unknown[]) => unknown).apply(target, args)
+      }
+    },
+  })
+}
+
 describe('runTask waiting for an answer', () => {
   it('parks the run: snapshots the sandbox, asks on the issue and stores what a resume needs', async () => {
     queued.length = 0
@@ -5355,6 +5410,36 @@ describe('runTask waiting for an answer', () => {
     await expect(resumeTask(deps(sandbox, { harness: builder }), id)).rejects.toThrow(
       /no answered question/,
     )
+  })
+
+  it('resumes an answer a stopped worker claimed once the job delivered again gives it back (#947)', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    const builder = askingBuilder()
+    await runTask(deps(sandbox, { harness: builder }), id)
+    replies(owner())
+    await poll(sandbox)
+    // The worker of the first resume claimed the answer and stopped before the run recorded a stage.
+    const named = await newestQuestion(id)
+    await getDb().update(question).set({ resumedAt: new Date() }).where(eq(question.id, named))
+    await expect(resumeTask(deps(sandbox, { harness: builder }), id)).rejects.toThrow(
+      /no answered question/,
+    )
+
+    const requeued: ReplacementResume[] = []
+    const given = await giveBackStoppedResume(
+      (work) =>
+        getDb().transaction((tx) => work(tx as never, async (job) => void requeued.push(job))),
+      id,
+      named,
+    )
+
+    expect(given.status).toBe('requeued')
+    expect(requeued).toMatchObject([{ taskId: id, questionId: named }])
+    const result = await resumeTask(deps(sandbox, { harness: builder }), id, named)
+    expect(result).toMatchObject({ status: 'done', pullRequestUrl: PR_URL })
+    expect(builder.seen[0]).toContain('Yes, count it.')
+    expect((await stagesOf(id)).slice(2, 4)).toEqual(['waiting', 'sandbox'])
   })
 
   it('keeps the attempt count when the question comes during a rework', async () => {
@@ -5563,6 +5648,57 @@ describe('runTask waiting for an answer', () => {
     )[0]
     expect(failed.detail).toMatchObject({ failedAt: 'waiting' })
     expect((failed.detail as { error: string }).error).toContain('nobody answered in 7 days')
+  })
+
+  it('frees the snapshot of an expired question whose task was cancelled, once (#946)', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    await runTask(deps(sandbox, { harness: askingBuilder() }), id)
+    await getDb().update(task).set({ stage: 'cancelled' }).where(eq(task.id, id))
+    const later = () => new Date(Date.now() + 8 * 86_400_000)
+
+    // Not expired yet: the snapshot stays.
+    await poll(sandbox)
+    expect(sandbox.deleted).toEqual([])
+
+    expect(await poll(sandbox, { now: later })).toEqual({ answered: [], expired: [], waiting: 0 })
+    expect(sandbox.deleted).toEqual(['snap-1'])
+    const [stored] = await getDb().select().from(question).where(eq(question.taskId, id))
+    expect(stored.snapshotId).toBeNull()
+    await poll(sandbox, { now: later })
+    expect(sandbox.deleted).toEqual(['snap-1'])
+    expect(await stagesOf(id)).not.toContain('failed')
+  })
+
+  it('frees the snapshot of an expired question whose task was cancelled after the poll read it (#946)', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    await runTask(deps(sandbox, { harness: askingBuilder() }), id)
+    const later = () => new Date(Date.now() + 8 * 86_400_000)
+    // The cancel lands between the read of the open questions and the expiry's write.
+    const db = racing(() => getDb().update(task).set({ stage: 'cancelled' }).where(eq(task.id, id)))
+
+    const result = await poll(sandbox, { db: db as never, now: later })
+
+    expect(result.expired).toEqual([])
+    expect(await stagesOf(id)).not.toContain('failed')
+    expect(sandbox.deleted).toEqual(['snap-1'])
+  })
+
+  it('leaves the snapshot of an expired question whose task was answered before the expiry wrote', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    await runTask(deps(sandbox, { harness: askingBuilder() }), id)
+    await getDb()
+      .update(question)
+      .set({ askedAt: new Date(Date.now() - 8 * 86_400_000) })
+      .where(eq(question.taskId, id))
+    // The task left `waiting` for its resume after the list was read: the snapshot is the resume's.
+    const db = racing(() => getDb().update(task).set({ stage: 'intake' }).where(eq(task.id, id)))
+
+    await poll(sandbox, { db: db as never })
+
+    expect(sandbox.deleted).toEqual([])
   })
 
   it('does not let an expired question fail the task again once a retry asks a new one (#802)', async () => {

@@ -115,7 +115,7 @@ export default function FloorAttentionPage() {
             <Rows>
               {items.map(({ task, kind, summary, coordinatorReason, at }) => (
                 <Row
-                  key={task.id}
+                  key={`${task.id}:${kind}:${at}`}
                   lead={<RowIcon icon={INBOX_ICON[kind]} tone="warning" />}
                   title={
                     <>

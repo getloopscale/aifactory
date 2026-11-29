@@ -168,6 +168,14 @@ export const WORKING = [
 const SUPERVISED = ['intake', ...WORKING] as const
 
 const START_OVER = act('start_over')
+/**
+ * A task whose work is already in the integration branch (a cancel that came while `merge-task` merged it) is
+ * not built a second time when its issue gets the label again (#946).
+ */
+const ALREADY_IN_INTEGRATION = ignore(
+  'the work of this task is already in the integration branch: open a new issue for more',
+)
+const startOverOnLabel: Rule = (task) => (task.mergedSha ? ALREADY_IN_INTEGRATION : START_OVER)
 
 /** A done task that delivered nothing: its pull request was never merged, and it was not resolved without one. */
 const whenNeverMerged =
@@ -563,9 +571,9 @@ const TRANSITIONS: Record<TransitionEvent, Record<TaskStage, Rule>> = {
       ['intake', ...WORKING, 'waiting', 'done', 'released'],
       ignore('the issue already has a task that is running or delivered'),
     ),
-    handoff: START_OVER,
-    failed: START_OVER,
-    cancelled: START_OVER,
+    handoff: startOverOnLabel,
+    failed: startOverOnLabel,
+    cancelled: startOverOnLabel,
   },
   issue_comment_created: {
     ...each(

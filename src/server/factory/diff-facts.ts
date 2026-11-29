@@ -4,6 +4,7 @@ import { unplannedFiles, type ChangePlan } from './change-plan'
 import { MAX_PATHS, parseNumstat, type ChangeSize } from './change-size'
 import { changesetPackages, isChangesetFile } from './changesets'
 import {
+  changedGateKeys,
   changedGateScripts,
   changedPaths,
   changedInstallScripts,
@@ -36,7 +37,8 @@ export type DiffFacts = {
   size: ChangeSize & { paths: string[] }
   /**
    * The scripts a gate or the install before it can run that the change edits, adds or removes, by manifest
-   * (#831): the root's gate and install scripts, a workspace project's install scripts.
+   * (#831): the root's gate and install scripts, a workspace project's install scripts, and in any manifest the
+   * other keys a gate or the package manager reads (`GATE_KEYS`, #977).
    */
   gateScripts: ScriptChange[]
 }
@@ -131,7 +133,8 @@ const PLAIN_MANIFEST = /^([\w.-]+\/)*package\.json$/
 /**
  * The scripts each manifest the change touches edits, adds or removes: the root's gate and install scripts, and a
  * workspace project's install scripts, which `pnpm install` runs before every gate. Every `package.json` below the
- * root counts, whatever `pnpm-workspace.yaml` lists, since a change can list it there too. A path with any other
+ * root counts, whatever `pnpm-workspace.yaml` lists, since a change can list it there too, and in each the
+ * `GATE_KEYS` it changes count as well (#977). A path with any other
  * character is not handed to a shell, and a manifest git shows on neither side was not compared: both are held
  * unread.
  */
@@ -153,9 +156,11 @@ async function manifestScripts(
       ? await showManifest(backend, git, 'HEAD', manifest)
       : undefined
     const changed = manifest === 'package.json' ? changedGateScripts : changedInstallScripts
-    const scripts = before === undefined && after === undefined ? [] : changed(before, after)
-    if (scripts.length > 0 || (before === undefined && after === undefined)) {
-      found.push({ manifest, scripts })
+    const unread = before === undefined && after === undefined
+    const scripts = unread ? [] : changed(before, after)
+    const keys = unread ? [] : changedGateKeys(before, after)
+    if (scripts.length > 0 || keys.length > 0 || unread) {
+      found.push(keys.length > 0 ? { manifest, scripts, keys } : { manifest, scripts })
     }
   }
   return found

@@ -2,7 +2,7 @@ import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
 
 import { question as questionTable, task } from '../db/schema'
 import { fetchIssue as defaultFetchIssue, type Issue } from '../github/issues'
-import { changedIssueText } from './issue-trust'
+import { appBotUserId, byFactory, changedIssueText } from './issue-trust'
 import { knowledgeAllowed } from './knowledge-allowed'
 import { openBlockersOf } from './blocker-check'
 import { BlockedByOpenIssues } from './blockers'
@@ -119,7 +119,12 @@ async function execute(
       const { token } = await deps.github.installationToken(row.repository)
       const readIssue = deps.fetchIssue ?? defaultFetchIssue
       const issue = await readIssue(row.repository, row.issueNumber, token)
-      const changed = changedIssueText({ recorded: row.issueTextHash, ...issue })
+      const factory = byFactory(issue.authorId, appBotUserId())
+      const changed = changedIssueText({
+        recorded: row.issueTextHash,
+        ...issue,
+        byFactory: factory,
+      })
       if (changed) throw new IssueChanged(changed)
       await refuseWhileBlocked(deps, row.repository, issue, readIssue)
       const saved = await loadRepoConfig(db, row.repository)
@@ -127,7 +132,7 @@ async function execute(
         token,
         issue,
         saved,
-        knowledge: await knowledgeAllowed(deps, row.repository, issue, token),
+        knowledge: await knowledgeAllowed(deps, row.repository, issue, token, factory),
         // Read from GitHub before any sandbox exists, so nothing the agent does can change it.
         recipe: await deps.fetchRecipe?.(row.repository, token),
         clarifications: await clarificationsOf(deps, taskId),
