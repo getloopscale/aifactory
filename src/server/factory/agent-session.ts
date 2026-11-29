@@ -33,18 +33,33 @@ function folderOf(harness: CodingHarness, who: string): string {
   return folder
 }
 
-/** The tar.gz of the harness's session folder, read back as bytes through the backend's download. */
+/** An archive made in the sandbox: its size, measured there, and its bytes only when within the limit. */
+export type Archived = { bytes: number; archive?: Buffer }
+
+/**
+ * The tar.gz of the harness's session folder. Its size is measured in the sandbox with `wc -c`, and only one
+ * within `SESSION_ARCHIVE_MAX_BYTES` is read back through the backend's download, so a huge one never
+ * reaches the process. A size that cannot be read is an error.
+ */
 export async function archiveSession(
   backend: SandboxBackend,
   harness: CodingHarness,
-): Promise<Buffer> {
+): Promise<Archived> {
   const folder = folderOf(harness, 'archive')
   if (!canDownload(backend)) throw new Error('this sandbox cannot download a file')
-  const made = await backend.execute(`tar -czf ${ARCHIVE_FILE} -C "$HOME" ${folder}`, {
-    timeoutMs: COMMAND_MS,
-  })
+  const made = await backend.execute(
+    `tar -czf ${ARCHIVE_FILE} -C "$HOME" ${folder} && wc -c < ${ARCHIVE_FILE}`,
+    { timeoutMs: COMMAND_MS },
+  )
   if (made.exitCode !== 0) throw new Error(`tar failed: ${made.stderr.trim().slice(0, 300)}`)
-  return backend.downloadFile(ARCHIVE_FILE)
+  const size = made.stdout.trim()
+  if (!/^\d+$/.test(size))
+    throw new Error(`cannot measure the session archive: ${size.slice(0, 100)}`)
+  const bytes = Number(size)
+  if (bytes > SESSION_ARCHIVE_MAX_BYTES) return { bytes }
+  // The archive could change between the measure and the download: the caller measures it again.
+  const archive = await backend.downloadFile(ARCHIVE_FILE)
+  return { bytes: archive.length, archive }
 }
 
 export type SessionKey = { taskId: number; role: SessionRole }
@@ -60,12 +75,12 @@ export async function saveSession(
   key: SessionKey & { sessionId: string },
   log: (line: string) => void = (line) => console.warn(line),
 ): Promise<'stored' | 'too_big'> {
-  const archive = await archiveSession(backend, harness)
+  const { bytes, archive } = await archiveSession(backend, harness)
   const where = and(eq(agentSession.taskId, key.taskId), eq(agentSession.role, key.role))
-  if (archive.length > SESSION_ARCHIVE_MAX_BYTES) {
+  if (!archive || bytes > SESSION_ARCHIVE_MAX_BYTES) {
     await db.delete(agentSession).where(where)
     log(
-      `agent_session_too_big task=${key.taskId} role=${key.role} bytes=${archive.length} max=${SESSION_ARCHIVE_MAX_BYTES}`,
+      `agent_session_too_big task=${key.taskId} role=${key.role} bytes=${bytes} max=${SESSION_ARCHIVE_MAX_BYTES}`,
     )
     return 'too_big'
   }
