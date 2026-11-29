@@ -13,7 +13,7 @@ import {
   watch,
 } from '../db/schema'
 
-import { evaluate, TAIL, type Baseline, type Broken, type Point } from './bands'
+import { completeDays, evaluate, TAIL, type Baseline, type Broken, type Point } from './bands'
 import { compareWeek, comparisonWindows, type WeekComparison } from './comparison'
 import {
   BANDS,
@@ -316,12 +316,20 @@ async function failedEarlier(db: Database, sig: Signal) {
   return row
 }
 
-/** Records the rules a series breaks on its latest day, and opens an issue for each new `act`. */
-async function signal(deps: MeasureDeps, s: Series, config: BandConfig, spec: MetricSpec) {
+/** Records the rules a series breaks on its latest complete day, and opens an issue for each new `act`. */
+async function signal(
+  deps: MeasureDeps,
+  s: Series,
+  config: BandConfig,
+  spec: MetricSpec,
+  now: Date,
+) {
   const out = { signals: [] as Signal[], issues: [] as string[] }
-  const state = evaluate(s.points, spec.worse, config)
+  // The bands read the last complete day: the current one is saved, and read once it has ended.
+  const points = completeDays(s.points, now)
+  const state = evaluate(points, spec.worse, config)
   if (state.kind !== 'evaluated') return out
-  const latest = s.points[s.points.length - 1]
+  const latest = points[points.length - 1]
   for (const broken of state.broken) {
     const sig: Signal = { metric: s.metric, repository: s.repository, day: latest.day, ...broken }
     const [row] = await deps.db
@@ -332,7 +340,7 @@ async function signal(deps: MeasureDeps, s: Series, config: BandConfig, spec: Me
     if (row) out.signals.push(sig)
     const pending = row ?? (await failedEarlier(deps.db, sig))
     if (!pending || broken.tier !== 'act') continue
-    const issue = issueFor(sig, spec, state.baseline, s.points, config)
+    const issue = issueFor(sig, spec, state.baseline, points, config)
     const url = await act(deps, pending.id, sig, issue, config)
     if (url) out.issues.push(url)
   }
@@ -375,7 +383,7 @@ export async function measure(deps: MeasureDeps): Promise<MeasureResult> {
     ...series.filter((s) => s.repository === ALL_REPOSITORIES),
   ]
   for (const s of ordered) {
-    const out = await signal(deps, s, config, metrics[s.metric])
+    const out = await signal(deps, s, config, metrics[s.metric], now)
     result.signals.push(...out.signals)
     result.issues.push(...out.issues)
   }
