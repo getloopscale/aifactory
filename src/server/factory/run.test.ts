@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,14 +11,26 @@ import { retryableFailure } from '../../shared/panel'
 import { FACTORY_REPOSITORY, heldForReview } from '../evals/cases'
 import { GET } from '../routes/panel/codex/login'
 
-import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
+import {
+  attachesGithubCredential,
+  CREDENTIAL_RENEWAL_MS,
+  githubEgress,
+  withoutGithubCredential,
+} from './credential-renewal'
 import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
+import { LocalBackend } from '../../test/local-backend'
 import { CONFLICT_NOTE_OPENING } from './merge-base'
 import { budgetsOf, heldFor, Run } from './run'
 import { Asked, MAX_CHECK_REWORKS, StageFailure } from './run-support'
 import { Preparation } from './sandbox-prepared'
 import type { EgressRule } from './sandbox'
+
+const enterMerge = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('./merge-task', async (original) => ({
+  ...(await original<typeof import('./merge-task')>()),
+  enterMerge,
+}))
 
 const stages = vi.hoisted(() => ({ entered: [] as { stage: string; detail?: object }[] }))
 vi.mock('./stages', async (original) => ({
@@ -141,7 +154,9 @@ function reviewerRun(answers: string[], fetchLike: typeof fetch) {
         onEvent,
       } as never),
     )
-  return { settle, rules, c, updates, rows, state, sandbox }
+  const online = (step: () => Promise<void>) =>
+    (run as unknown as { online: (s: () => Promise<void>) => Promise<void> }).online(step)
+  return { settle, rules, c, updates, rows, state, sandbox, online }
 }
 
 const panel = async () =>
@@ -199,17 +214,40 @@ describe('a reviewer pass the provider refused with a 401', () => {
     vi.useFakeTimers()
     try {
       const renewed = access(240)
-      const { settle, updates, c } = reviewerRun([REFUSED], refreshing(renewed))
+      const { settle, c, rules } = reviewerRun([REFUSED], refreshing(renewed))
       await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
       expect(c.token).toBe('github-2')
 
       await settle()
 
-      const last = updates.at(-1)!
-      expect(last).toEqual([
+      expect(rules).toEqual([
         githubEgress('github-2'),
         { domain: 'chatgpt.com', headers: { authorization: `Bearer ${renewed}` } },
       ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('holds no GitHub credential on the firewall during the pass, and attaches the renewed one only for a git step', async () => {
+    vi.useFakeTimers()
+    try {
+      const renewed = access(240)
+      const { settle, updates, online } = reviewerRun([REFUSED], refreshing(renewed))
+      await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
+
+      await settle()
+
+      const codex = { domain: 'chatgpt.com', headers: { authorization: `Bearer ${renewed}` } }
+      expect(updates.at(-1)).toEqual([{ domain: 'github.com' }, codex])
+      expect(updates.some(attachesGithubCredential)).toBe(false)
+
+      let during: EgressRule[] | undefined
+      await online(async () => {
+        during = updates.at(-1)
+      })
+      expect(during).toEqual([githubEgress('github-2'), codex])
+      expect(updates.at(-1)).toEqual([{ domain: 'github.com' }, codex])
     } finally {
       vi.useRealTimers()
     }
@@ -646,6 +684,426 @@ describe('a question the agent asks (#875)', () => {
     expect(inserted[0]).toMatchObject({ snapshotId: 'snap', sessionId: 'session-1' })
     expect(updated).toEqual([{ commentId: 'comment-9' }])
     expect(deleteSnapshot).not.toHaveBeenCalled()
+  })
+})
+
+describe('a run whose issue a stranger wrote on a public repository gets no knowledge base (#843)', () => {
+  type Feed = (c: unknown, backend: FakeBackend) => Promise<{ dir?: string } | undefined>
+  const knowledgeFeed = Run.knowledgeFeed as unknown as Feed
+  const source = () => ({
+    pin: vi.fn(async () => ({ repository: 'me/kb', knowledgeSha: 'k', memorySha: 'm' })),
+    slice: vi.fn(async () => ({ files: [], left: [] })),
+    delivered: vi.fn(async () => {}),
+    keep: vi.fn(async () => {}),
+    keepGaps: vi.fn(async () => {}),
+  })
+  const context = (over: Record<string, unknown>, knowledge = source()) => ({
+    deps: { knowledge },
+    taskId: 1,
+    row: { repository: 'o/r' },
+    ...over,
+  })
+
+  it('opens no feed, reads nothing of the base, and removes the copy a resumed disk holds', async () => {
+    const backend = new FakeBackend(() => ({}))
+    const kb = source()
+    const feed = await knowledgeFeed(
+      context({ knowledge: false, resuming: { snapshotId: 's' } }, kb),
+      backend,
+    )
+    expect(feed).toBeUndefined()
+    expect(kb.pin).not.toHaveBeenCalled()
+    expect(kb.slice).not.toHaveBeenCalled()
+    expect(backend.commands).toEqual(['rm -rf /tmp/knowledge'])
+  })
+
+  it('runs nothing in a new sandbox, which holds no copy', async () => {
+    const backend = new FakeBackend(() => ({}))
+    expect(await knowledgeFeed(context({ knowledge: false }), backend)).toBeUndefined()
+    expect(backend.commands).toEqual([])
+  })
+
+  it('opens the feed for any other run', async () => {
+    const kb = source()
+    const feed = await knowledgeFeed(context({}, kb), new FakeBackend(() => ({})))
+    expect(feed).toBeDefined()
+    expect(kb.pin).toHaveBeenCalled()
+  })
+
+  it('opens none when the session is renewed either', async () => {
+    const backend = new FakeBackend(() => ({}))
+    const restored = { backend, stop: async () => {}, updateEgress: async () => {} }
+    const kb = source()
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      deps: {
+        sandbox: { name: 'fake', create: vi.fn(), restore: vi.fn(async () => restored) },
+        knowledge: kb,
+        github: { installationToken: async () => ({ token: 't2' }) },
+      },
+      taskId: 1,
+      state: { current: 'review' },
+      token: 't',
+      row: { repository: 'o/r' },
+      knowledge: false,
+    }
+    run.spec = { timeoutMs: 1000, cacheKey: 'o/r', egress: [{ domain: 'github.com' }] }
+    run.sessionStartedAt = 0
+    run.sandbox = { snapshot: async () => 'snap' }
+    // No database here: the stage the renewal records last is where it stops.
+    await (run as unknown as { renewSession: () => Promise<void> }).renewSession().catch(() => {})
+    expect(run.feed).toBeUndefined()
+    expect(kb.pin).not.toHaveBeenCalled()
+    expect((run.sandbox as { backend: unknown }).backend).toBe(backend)
+  })
+})
+
+describe('the push of a run', () => {
+  /** A run with only what `commitAndPush` touches, on a fake sandbox wrapped as `Run.open` wraps it. */
+  function pushing(
+    paths: string,
+    over: { remoteHead?: string; known?: boolean; refused?: boolean } = {},
+  ) {
+    const fake = new FakeSandbox((command) => {
+      if (over.refused && command.includes(' push origin ')) {
+        return { exitCode: 1, stderr: 'refused' }
+      }
+      if (command.includes('status --porcelain')) return { stdout: ' M src/a.ts\n' }
+      if (command.includes('log --format= --name-only')) return { stdout: paths }
+      if (command.includes('cat-file -e')) return { exitCode: over.known === false ? 1 : 0 }
+      if (command.endsWith('rev-parse HEAD')) return { stdout: 'abc123\n' }
+      return {}
+    })
+    const rules: EgressRule[] = [githubEgress('plain'), { domain: 'registry.npmjs.org' }]
+    const asked: unknown[] = []
+    const c = {
+      deps: {
+        db: {},
+        author: { name: 'bot', email: 'bot@example.com' },
+        pushRetryDelayMs: 0,
+        github: {
+          installationToken: async (_repo: string, options?: { workflows?: boolean }) => {
+            asked.push(options)
+            return { token: options?.workflows ? 'with-workflows' : 'plain' }
+          },
+        },
+      },
+      row: { repository: 'o/r' },
+      taskId: 1,
+      branch: 'factory/7',
+      state: { current: 'build' },
+      token: 'plain',
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = c
+    run.spec = { egress: rules }
+    run.repoDir = '/work/repo'
+    run.baseSha = 'base000'
+    run.remoteHead = over.remoteHead ?? ''
+    run.summary = ''
+    run.sandbox = (
+      Run as unknown as { withCredentials: (c: unknown, s: unknown, e: EgressRule[]) => unknown }
+    ).withCredentials(
+      c,
+      {
+        backend: fake.backend,
+        stop: async () => {},
+        updateEgress: async (next: EgressRule[]) => {
+          fake.inForce = next
+        },
+      },
+      rules,
+    )
+    fake.inForce = withoutGithubCredential(rules)
+    const push = () =>
+      (
+        run as unknown as { commitAndPush: (m: string, d: object) => Promise<string> }
+      ).commitAndPush('msg', {})
+    const ran = (pattern: RegExp) => fake.ran.filter(({ command }) => pattern.test(command))
+    return { push, asked, ran, fake }
+  }
+
+  it("pushes with the run's token, without workflows, and only the push holds the credential", async () => {
+    const { push, asked, ran, fake } = pushing('src/a.ts\nREADME.md\n')
+    await push()
+    expect(asked).toEqual([])
+    const [sent] = ran(/ push origin /)
+    expect(sent!.egress[0]).toEqual(githubEgress('plain'))
+    for (const step of ran(/ (add|commit|log|diff) /)) {
+      expect(attachesGithubCredential(step.egress)).toBe(false)
+    }
+    expect(attachesGithubCredential(fake.inForce)).toBe(false)
+  })
+
+  it('mints a token with workflows for a push whose commits touch .github/workflows, and only for it', async () => {
+    const { push, asked, ran, fake } = pushing('src/a.ts\n.github/workflows/ci.yml\n')
+    await push()
+    expect(asked).toEqual([{ workflows: true }])
+    expect(ran(/ push origin /)[0]!.egress[0]).toEqual(githubEgress('with-workflows'))
+    expect(attachesGithubCredential(fake.inForce)).toBe(false)
+  })
+
+  it("reads every commit since the head GitHub has, renames with both names, and a merge's own resolution", async () => {
+    const { push, ran } = pushing('src/a.ts\n', { remoteHead: 'remote1' })
+    await push()
+    const [log] = ran(/ log --format= /)
+    expect(log!.command).toContain('--no-renames')
+    expect(log!.command).toContain('--cc')
+    expect(log!.command).toContain('remote1..HEAD')
+  })
+
+  it('reads from the base when the clone does not hold the head GitHub has', async () => {
+    const { push, ran } = pushing('src/a.ts\n', { remoteHead: 'gone1', known: false })
+    await push()
+    expect(ran(/ log --format= /)[0]!.command).toContain('base000..HEAD')
+  })
+
+  it('takes the credential off after a push GitHub refused', async () => {
+    const made = pushing('', { refused: true })
+    await expect(made.push()).rejects.toThrow(/refused/)
+    expect(attachesGithubCredential(made.fake.inForce)).toBe(false)
+  })
+})
+
+describe('the checkout after the checks (#868)', () => {
+  let dir: string
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'verify-'))
+    git('init', '-q')
+    git('config', 'user.email', 't@example.com')
+    git('config', 'user.name', 'T')
+    writeFileSync(join(dir, 'lock.txt'), 'locked\n')
+    writeFileSync(join(dir, '.gitignore'), 'deps/\n')
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const runOn = (commands: string[]) => {
+    const stored: unknown[] = []
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    const chain: Record<string, unknown> = {
+      from: () => chain,
+      where: () => chain,
+      orderBy: async () => [],
+    }
+    run.c = {
+      deps: {
+        db: {
+          insert: () => ({ values: async (row: unknown) => void stored.push(row) }),
+          select: () => chain,
+        },
+        sandbox: {},
+      },
+      taskId: 1,
+      row: { repository: 'o/r' },
+      repo: { checks: commands.map((command, i) => ({ name: `c${i}`, command })) },
+      state: { current: 'build' },
+    }
+    run.sandbox = { backend: new LocalBackend() }
+    run.repoDir = dir
+    run.usesChangesets = false
+    const verify = (sha: string) =>
+      (
+        run as unknown as {
+          verify: (
+            sha: string,
+            attempt: number,
+            o: { publish: boolean },
+          ) => Promise<{ results: { name: string; passed: boolean }[] }>
+        }
+      ).verify(sha, 1, { publish: false })
+    const mergeHead = (head: string) =>
+      (
+        run as unknown as { mergeHead: (h: string, a: number, d: object) => Promise<unknown> }
+      ).mergeHead(head, 1, {})
+    return { verify, mergeHead, stored }
+  }
+
+  it('puts the checkout back at the verified commit after a check that writes', async () => {
+    const sha = git('rev-parse', 'HEAD')
+    const { verify } = runOn([
+      'echo rewritten > lock.txt && echo new > snapshot.txt && mkdir -p deps && echo d > deps/x',
+    ])
+    const checked = await verify(sha)
+    expect(checked.results.map((r) => r.passed)).toEqual([true])
+    expect(git('rev-parse', 'HEAD')).toBe(sha)
+    expect(git('status', '--porcelain')).toBe('')
+    expect(git('show', `${sha}:lock.txt`)).toBe('locked')
+    expect(execFileSync('cat', [join(dir, 'lock.txt')], { encoding: 'utf8' })).toBe('locked\n')
+    // What git ignores (the dependencies) stays for the next step.
+    expect(execFileSync('cat', [join(dir, 'deps/x')], { encoding: 'utf8' })).toBe('d\n')
+  })
+
+  it('puts it back after a failing check too, and keeps the failure', async () => {
+    const sha = git('rev-parse', 'HEAD')
+    const { verify, stored } = runOn(['echo broken > lock.txt && echo junk > new.txt && exit 1'])
+    const checked = await verify(sha)
+    expect(checked.results.map((r) => r.passed)).toEqual([false, false])
+    expect(stored).toHaveLength(2)
+    expect(git('status', '--porcelain')).toBe('')
+  })
+
+  it('fails the verification when the checkout cannot be put back', async () => {
+    const sha = git('rev-parse', 'HEAD')
+    // The check removes the repository, so neither reset nor clean can run.
+    const { verify } = runOn([`rm -rf ${dir}/.git`])
+    await expect(verify(sha)).rejects.toThrow()
+  })
+
+  it('refuses to merge into a checkout with uncommitted changes', async () => {
+    const head = git('rev-parse', 'HEAD')
+    writeFileSync(join(dir, 'lock.txt'), 'leftover\n')
+    const { mergeHead } = runOn([])
+    await expect(mergeHead(head)).rejects.toThrow(StageFailure)
+    await expect(mergeHead(head)).rejects.toThrow(/uncommitted changes.*lock\.txt/)
+  })
+})
+
+describe('the hold over a merge the merge agent resolved (#867)', () => {
+  const WORK = 'a'.repeat(40)
+  const MERGE = 'b'.repeat(40)
+  const APPROVED = { verdict: 'approve' as const, summary: 'fine', findings: [] }
+
+  /** A Run at the approval, whose `mergedBeforeIntegration` does what `merge` says. */
+  function approving(
+    merge: (run: Record<string, unknown>) => string,
+    repository = FACTORY_REPOSITORY,
+  ) {
+    enterMerge.mockClear()
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      deps: {},
+      taskId: 1,
+      row: { repository, issueNumber: 7 },
+      issue: { title: 'T', body: 'B' },
+      repo: {},
+      branch: 'factory/7',
+      state: { current: 'review' },
+    }
+    run.builder = { name: 'builder' }
+    run.reviewer = { name: 'reviewer' }
+    run.cost = 0
+    run.summary = 'did it'
+    run.touched = ['src/server/factory/deliver.ts']
+    run.gateScripts = []
+    run.resolvedMerge = undefined
+    run.resolutionPaths = []
+    run.lensNotes = []
+    run.secured = async () => undefined
+    run.lensed = async () => undefined
+    run.reopenedOrEmpty = async () => undefined
+    run.checksAt = async () => []
+    run.artifactLinksAt = async () => []
+    run.mergedBeforeIntegration = async () => merge(run)
+    const handed: { sha: string; cause?: string; reason?: string }[] = []
+    run.handOver = async (
+      sha: string,
+      _a: number,
+      _h: unknown,
+      _o: unknown,
+      _c: unknown,
+      held?: { cause: string; reason: string },
+    ) => {
+      handed.push({ sha, cause: held?.cause, reason: held?.reason })
+      return { status: 'handoff' }
+    }
+    const approved = () =>
+      (run as unknown as { approved: (...a: unknown[]) => Promise<{ status: string }> }).approved(
+        WORK,
+        1,
+        [],
+        APPROVED,
+      )
+    return { approved, handed }
+  }
+
+  /** What `resolveConflicts` and the review of the resolution leave behind. */
+  const resolved =
+    (paths: string[], touched = ['src/server/factory/deliver.ts'], gateScripts: unknown[] = []) =>
+    (run: Record<string, unknown>) => {
+      run.resolvedMerge = MERGE
+      run.resolutionPaths = paths
+      run.touched = touched
+      run.gateScripts = gateScripts
+      return MERGE
+    }
+
+  it('hands the resolved commit over when the resolution touches a held file', async () => {
+    const { approved, handed } = approving(resolved(['src/server/factory/run.ts']))
+    expect(await approved()).toEqual({ status: 'handoff' })
+    expect(handed).toHaveLength(1)
+    expect(handed[0]).toMatchObject({ sha: MERGE, cause: 'agent_configuration' })
+    expect(handed[0]!.reason).toContain('src/server/factory/run.ts')
+    expect(enterMerge).not.toHaveBeenCalled()
+  })
+
+  it('holds a conflicted file the resolution set to the integration branch version, absent from the diff', async () => {
+    // The diff from the integration branch no longer lists it; the conflict does.
+    const { approved, handed } = approving(
+      resolved(['src/server/factory/guards.ts'], ['src/server/factory/deliver.ts']),
+    )
+    await approved()
+    expect(handed[0]).toMatchObject({ sha: MERGE, cause: 'agent_configuration' })
+    expect(handed[0]!.reason).toContain('src/server/factory/guards.ts')
+  })
+
+  it('holds a protected package script the resolution changed, read by the review of the resolution', async () => {
+    const { approved, handed } = approving(
+      resolved(
+        ['package.json'],
+        ['package.json'],
+        [{ manifest: 'package.json', scripts: ['test'] }],
+      ),
+    )
+    await approved()
+    expect(handed[0]).toMatchObject({ sha: MERGE, cause: 'agent_configuration' })
+    expect(handed[0]!.reason).toContain('package.json ("test" scripts)')
+  })
+
+  it('goes on to merge when the resolution touches no held file', async () => {
+    const { approved, handed } = approving(resolved(['src/server/factory/deliver.ts']))
+    expect(await approved()).toMatchObject({ status: 'merging', sha: MERGE })
+    expect(handed).toEqual([])
+    expect(enterMerge).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not hold a clean merge for the files it brought in from the base', async () => {
+    const { approved, handed } = approving(() => MERGE)
+    expect(await approved()).toMatchObject({ status: 'merging', sha: MERGE })
+    expect(handed).toEqual([])
+  })
+
+  it('holds nothing of the same paths in another repository', async () => {
+    const { approved, handed } = approving(resolved(['src/server/factory/run.ts']), 'o/r')
+    expect(await approved()).toMatchObject({ status: 'merging' })
+    expect(handed).toEqual([])
+  })
+
+  it('reads as resolved the conflicted files and every file the merge leaves unlike both parents', async () => {
+    const backend = new FakeBackend((command) =>
+      command.includes('diff-tree')
+        ? { stdout: 'src/server/factory/run.ts\nREADME.md\n' }
+        : undefined,
+    )
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.sandbox = { backend }
+    run.repoDir = '/work/repo'
+    const paths = await (
+      run as unknown as { resolvedPaths: (f: string[]) => Promise<string[]> }
+    ).resolvedPaths(['README.md', 'src/server/factory/guards.ts'])
+    expect(paths).toEqual([
+      'README.md',
+      'src/server/factory/guards.ts',
+      'src/server/factory/run.ts',
+    ])
+    expect(backend.commands).toHaveLength(1)
+    expect(backend.commands[0]).toMatch(
+      /-C \/work\/repo diff-tree -r -c --no-commit-id --name-only HEAD$/,
+    )
   })
 })
 

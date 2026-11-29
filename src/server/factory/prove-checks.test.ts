@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 
 import type { ChecksProof, ProvenCheck, StoredProof } from '../../shared/panel'
 import { FakeGithub } from '../../test/fake-github'
 
 import { DEFAULT_CHECK_MS } from './agent-time'
-import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
+import { attachesGithubCredential } from './credential-renewal'
 import { DEFAULT_CHECKS, type CheckResult } from './evidence'
 import { FakeSandbox, type Reply } from './fake-sandbox'
 import {
@@ -419,48 +419,31 @@ describe('proveChecks', () => {
     )
   })
 
-  it('renews the token in the firewall while the checks run, and stops renewing with the sandbox', async () => {
-    vi.useFakeTimers()
-    try {
-      const { deps, github, sandbox, repository } = world()
-      let minted = 0
-      const app = github.appClient()
-      const counting: ProveDeps = {
-        ...deps,
-        github: {
-          installationToken: async (repo) => {
-            minted += 1
-            return { ...(await app.installationToken(repo)), token: `token-${minted}` }
-          },
-        },
-      }
-      sandbox.backend.execute = async (command: string) => {
-        sandbox.backend.commands.push(command)
-        if (command.endsWith('npm test')) await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
-        return { stdout: `${SHA}\n`, stderr: '', exitCode: 0, timedOut: false }
-      }
+  it('clones with the token in the firewall and runs every check and setup command with none', async () => {
+    const { deps, sandbox, repository } = world()
 
-      await proveChecks(counting, repository, [TEST])
-      await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS * 3)
+    await proveChecks(deps, repository, [LINT, TEST])
 
-      expect(sandbox.egressUpdates).toHaveLength(1)
-      expect(sandbox.egressUpdates[0].map((rule) => rule.domain)).toEqual([
-        'github.com',
-        'registry.npmjs.org',
-      ])
-      expect(sandbox.egressUpdates[0][0]).toEqual(githubEgress('token-2'))
-      expect(sandbox.stopped).toBe(1)
-    } finally {
-      vi.useRealTimers()
+    const clone = sandbox.ran.filter(({ command }) => / clone /.test(command))
+    expect(clone.length).toBeGreaterThan(0)
+    for (const step of clone) expect(attachesGithubCredential(step.egress)).toBe(true)
+    const checks = sandbox.ran.filter(({ command }) => /npm test|lint/.test(command))
+    expect(checks.length).toBeGreaterThan(0)
+    for (const step of checks) {
+      expect(attachesGithubCredential(step.egress)).toBe(false)
+      expect(step.egress).toContainEqual({ domain: 'github.com' })
     }
+    expect(sandbox.egressUpdates.some(attachesGithubCredential)).toBe(false)
   })
 
-  it('stops a sandbox whose credentials cannot be renewed, and says so', async () => {
+  it('stops a sandbox that cannot take the credential off, before it clones, and says so', async () => {
     const { deps, sandbox, repository } = world()
     const create = sandbox.create.bind(sandbox)
     sandbox.create = async (spec) => ({ ...(await create(spec)), updateEgress: undefined })
 
-    await expect(proveChecks(deps, repository, [TEST])).rejects.toThrow(/cannot renew/)
+    await expect(proveChecks(deps, repository, [TEST])).rejects.toThrow(
+      /cannot change its firewall/,
+    )
 
     expect(sandbox.stopped).toBe(1)
     expect(sandbox.backend.commands).toEqual([])

@@ -93,7 +93,6 @@ import {
   type IsolatedSandboxProvider,
   type SandboxSpec,
 } from '../factory/sandbox'
-import { parseQuestion } from '../factory/waiting'
 import { KnowledgeFeed } from '../knowledge/feed'
 import type { KnowledgeSource } from '../knowledge/source'
 
@@ -196,8 +195,8 @@ export class CaseClock {
  *   merge agent, `mergeBase`), no `reviewBase` (the change is measured from the case's base), no `approvalKept`.
  * - The plan: a case has no `planFirst` and always plans when a planner apart from the builder is given, even for a
  *   builder that cannot resume, where `Run.planChange` plans nothing (and refuses a planner apart that cannot resume).
- * - A question is read only after the build, never after a rework (`Run.rework` parses one there too), and it ends
- *   the case.
+ * - No question is asked: its prompt says nobody answers (`askQuestions: false`), so, like a `Run` in a repository
+ *   with questions off, a summary that ends with a question is only a summary and the case goes on (#871).
  * - No change: `Run.resolvedAlready` (the claim that the issue is already resolved, its review, and the build after
  *   a refuted claim) and `refuseWhenBlocked` are not mirrored; a case that changes nothing ends as stopped, after
  *   the fixes on the first pass.
@@ -349,7 +348,6 @@ class CaseRun {
     })
     this.settle(result, 'the agent did not finish')
     this.summary = result.summary
-    if (parseQuestion(result.summary)) throw new Stopped('the agent asked a question')
   }
 
   /** Writes the plan and answers whether the planning turn left edits, which are thrown away. */
@@ -549,7 +547,11 @@ class CaseRun {
       this.repoDir,
       this.c.checks,
       this.limits.checkMs ?? DEFAULT_CHECK_MS,
-    )
+    ).finally(async () => {
+      // As `Run.verify`: what a check wrote never reaches the next commit (#868).
+      await must(this.backend, `git -C ${this.repoDir} reset -q --hard ${sha}`)
+      await must(this.backend, `git -C ${this.repoDir} clean -fdq`)
+    })
     this.checkRuns.push(...results.map((result) => ({ ...result, sha })))
     return failingChecks(results)
   }

@@ -87,7 +87,11 @@ reads that file, not a convention.
   with a row), never a queue of our own. List each job in `types/jobs.d.ts`.
 - **Sandboxes are LoopZero `SandboxBackend`s.** An agent runs only in a sandbox built from an
   explicit domain allowlist (`createIsolatedSandbox`). Credentials are attached by the firewall and
-  never written to a command, a file or an env var inside the sandbox. Text that came from an issue
+  never written to a command, a file or an env var inside the sandbox. The GitHub credential is on the firewall
+  only for the factory's own clone, fetch and push (`GithubGate` and `dropGithubCredential` in
+  `factory/credential-renewal.ts`), never during an agent pass or a round of checks, and a token carries
+  `workflows` only for a push whose commits touch `.github/workflows`; `every-agent.test.ts` lists how each file
+  that starts a sandbox keeps it off (`CREDENTIAL_BOUNDARY`). Text that came from an issue
   reaches git by file, never through a shell.
 - **A run waits in the queue for the sandbox provider, never fails for it.** Before its first stage a run waits
   while the account has `maxSandboxes` up (`untilSlotFree` in `factory/sandbox-slot.ts`). A refusal for credit or
@@ -130,7 +134,13 @@ reads that file, not a convention.
   owner's branch. `src/server/knowledge/every-agent.test.ts` fails for an agent without it. One exception, listed there as
   `PUBLIC_UNTRUSTED`: the review of a pull request the factory did not open (`factory/external-review.ts`) reads a stranger's
   diff and its answer is a public comment, so it gets no knowledge (no feed, no tool), and `plain()` makes what it
-  posts inert text, with no image, link, autolink or HTML.
+  posts inert text, with no image, link, autolink or HTML. The same holds for a task's run on an issue whose author is not `OWNER`,
+  `MEMBER` or `COLLABORATOR` in a public repository (`publicUntrusted` in `factory/issue-trust.ts`, listed as
+  `PUBLIC_UNTRUSTED_ISSUE`): it opens no feed, at the start or at a renewal. A builder's question goes on the issue
+  through `plain()` (`questionComment`). An assistant that reads an issue body in its one round (the readiness judge,
+  the unblocker, the scope drafter) states `knowledge: false` in its spec, so it gets neither the tools nor the note.
+  A task records the hash of the title and body it was labelled with (`task.issue_text_hash`); a run that finds them
+  changed on an issue whose author cannot write hands it to the owner (`cause: issue_changed`) before any sandbox.
 - **The curator groups notes and never writes.** `knowledge-curator` (`FACTORY_KNOWLEDGE_CURATOR_MODE`: `off`,
   `trial` by default, `auto`) asks an assistant built by `buildAssistant` (`knowledge/curator-agent.ts`) to group a
   project's notes; `curator-answer.ts` parses a closed set (`merge`, `promote`, `keep`) and an answer that does not

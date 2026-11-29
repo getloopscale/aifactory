@@ -41,11 +41,15 @@ export type DraftDeps = {
   drafter: ScopeDrafter
 }
 
-/** The drafter as an assistant: no tools of its own, so only the knowledge base's two read tools. */
+/**
+ * The drafter as an assistant: no tools at all. It reads an issue body anybody may have written and answers in
+ * one round, where a tool's result never comes back, so it gets no knowledge tool either (#843).
+ */
 export const SCOPE_DRAFTER_SPEC: AssistantSpec = {
   system: SCOPE_INSTRUCTIONS,
   tools: {},
   asks: {},
+  knowledge: false,
 }
 
 /** The most one draft may spend. */

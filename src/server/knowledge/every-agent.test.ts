@@ -5,11 +5,12 @@ import { describe, expect, it } from 'vitest'
 
 import { GUIDE_IDS } from '../../shared/guides'
 import { SCOPE_DRAFTER_SPEC } from '../coordinator/draft'
-import { assistantTools } from '../factory/assistant'
+import { assistantSystem, assistantTools } from '../factory/assistant'
 import { CHAT_SPEC } from '../factory/chat-agent'
 import { guideSpec } from '../factory/guides'
 import { HISTORY_TOOLS } from '../agents/tools/history'
 import { buildPrompt } from '../factory/harness'
+import { publicUntrusted } from '../factory/issue-trust'
 import { improverPrompt } from '../agents/prompts/improver'
 import { planPrompt } from '../factory/plan'
 import { reviewPrompt } from '../factory/review'
@@ -18,7 +19,7 @@ import { CURATOR_SPEC } from './curator-agent'
 import { READINESS_JUDGE_SPEC } from '../scheduler/judge'
 
 import { SANDBOX_KNOWLEDGE_DIR } from './format'
-import { knowledgeRules } from './prompt'
+import { ASSISTANT_KNOWLEDGE_NOTE, knowledgeRules } from './prompt'
 
 /** Every source file of the server, without the tests. */
 function sources(dir = 'src/server'): { path: string; text: string }[] {
@@ -45,6 +46,14 @@ const NO_AGENT = ['src/server/factory/prove-checks.ts']
 const PUBLIC_UNTRUSTED = ['src/server/factory/external-review.ts']
 
 /**
+ * Runs whose input may be a stranger's and whose output is public on some issues only: a task's run reads the
+ * issue, and its builder's question and pull request are public. When the issue's author cannot write to a public
+ * repository (`publicUntrusted`, #843), `run-task.ts` says so and the run opens no feed, at the start or at a
+ * renewal; for every other issue it opens one. Every `KnowledgeFeed.open(` of these files is behind that choice.
+ */
+const PUBLIC_UNTRUSTED_ISSUE = ['src/server/factory/run.ts']
+
+/**
  * The knowledge base is part of what an agent is, not something each one may opt into: whatever agent the
  * factory runs, in a sandbox or in the panel, reads the same base. These tests fail when an agent is added
  * that would not.
@@ -57,18 +66,22 @@ describe('every agent of the factory reads the knowledge base', () => {
     expect(direct).toEqual(['src/server/factory/assistant.ts'])
   })
 
-  it('in the panel: the chat, every guide, the scope drafter, the readiness judge and the curator have the two tools of the base', () => {
-    for (const spec of [
-      CHAT_SPEC,
-      SCOPE_DRAFTER_SPEC,
-      UNBLOCKER_SPEC,
-      READINESS_JUDGE_SPEC,
-      CURATOR_SPEC,
-      ...GUIDE_IDS.map((id) => guideSpec(id)),
-    ]) {
+  it('in the panel: the chat, every guide and the curator have the two tools of the base, and are told of it', () => {
+    for (const spec of [CHAT_SPEC, CURATOR_SPEC, ...GUIDE_IDS.map((id) => guideSpec(id))]) {
       expect(Object.keys(assistantTools(spec))).toEqual(
         expect.arrayContaining(['knowledge_search', 'knowledge_read']),
       )
+      expect(assistantSystem(spec)).toContain(ASSISTANT_KNOWLEDGE_NOTE)
+    }
+  })
+
+  it('in the panel: an assistant that reads an issue body in one round states it has no tool of the base, and is told nothing of it (#843)', () => {
+    for (const spec of [SCOPE_DRAFTER_SPEC, UNBLOCKER_SPEC, READINESS_JUDGE_SPEC]) {
+      expect(spec.knowledge).toBe(false)
+      const tools = Object.keys(assistantTools(spec))
+      expect(tools).not.toContain('knowledge_search')
+      expect(tools).not.toContain('knowledge_read')
+      expect(assistantSystem(spec)).toBe(spec.system)
     }
   })
 
@@ -123,6 +136,31 @@ describe('every agent of the factory reads the knowledge base', () => {
     }
   })
 
+  it("in a sandbox: a run on a stranger's issue of a public repository opens no feed, by a stated choice (#843)", () => {
+    expect(publicUntrusted('NONE', false)).toBe(true)
+    expect(publicUntrusted('NONE', undefined)).toBe(true)
+    expect(publicUntrusted('NONE', true)).toBe(false)
+    expect(publicUntrusted('COLLABORATOR', false)).toBe(false)
+    const listed = sources().filter((f) => PUBLIC_UNTRUSTED_ISSUE.includes(f.path))
+    expect(listed.map((f) => f.path)).toEqual(PUBLIC_UNTRUSTED_ISSUE)
+    for (const file of listed) {
+      const lines = file.text.split('\n')
+      const opens = lines.flatMap((line, at) => (line.includes('KnowledgeFeed.open(') ? [at] : []))
+      expect(opens.length).toBeGreaterThan(0)
+      for (const at of opens) {
+        const before = lines.slice(Math.max(0, at - 5), at).join('\n')
+        expect({
+          file: file.path,
+          line: at + 1,
+          guarded: /knowledge [!=]== false/.test(before),
+        }).toEqual({ file: file.path, line: at + 1, guarded: true })
+      }
+    }
+    const runTask = readFileSync('src/server/factory/run-task.ts', 'utf8')
+    expect(runTask).toContain('publicUntrusted(')
+    expect(runTask).toContain('knowledge: read.knowledge')
+  })
+
   it('in a sandbox: the builder, the reviewer and the planner are told the same about it', () => {
     const rules = knowledgeRules(SANDBOX_KNOWLEDGE_DIR)
     const issue = { repo: 'o/r', issueNumber: 1, title: 't', body: 'b', branch: 'factory/1' }
@@ -171,5 +209,113 @@ describe('only the assistants that answer the owner read the history', () => {
       'src/server/factory/chat-agent.ts',
       'src/server/factory/guides.ts',
     ])
+  })
+})
+
+/**
+ * How each file that starts a sandbox keeps the GitHub credential off the firewall while code the factory did not
+ * write runs there (GHSA-frpp-5gq6-h37x): the call in the file that does it. A new file that starts a sandbox is
+ * not here until someone has read how it handles the credential, so the test below fails for it.
+ */
+const CREDENTIAL_BOUNDARY: Record<string, { how: string; calls: string[] }> = {
+  'src/server/factory/run.ts': {
+    how: 'created and restored without it; `GithubGate` attaches it around the clone, fetch and push only',
+    calls: ['withoutCredential(spec)', 'gateOf(', 'githubGate('],
+  },
+  'src/server/factory/plan.ts': {
+    how: 'taken off after the clone, before the planner is prepared',
+    calls: ['dropGithubCredential('],
+  },
+  'src/server/factory/conversation.ts': {
+    how: 'taken off after the clone, before the agent is prepared',
+    calls: ['dropGithubCredential('],
+  },
+  'src/server/factory/terminal-session.ts': {
+    how: 'taken off after the clone, before the agent is prepared',
+    calls: ['dropGithubCredential('],
+  },
+  'src/server/code/workspace.ts': {
+    how: 'restored and reconnected without it, taken off after a new clone; the push attaches it for itself',
+    calls: ['dropGithubCredential(', 'withoutGithubCredential('],
+  },
+  'src/server/factory/external-review.ts': {
+    how: 'GitHub leaves the firewall after the checkout, before any code of the pull request runs',
+    calls: ['updateEgress(extra)'],
+  },
+  'src/server/evals/run-case.ts': {
+    how: 'never attached: the case clones over GitHub without a credential',
+    calls: ["{ domain: 'github.com' }"],
+  },
+  'src/server/factory/prove-checks.ts': {
+    how: "taken off after the clone, before the owner's setup and check commands run",
+    calls: ['dropGithubCredential('],
+  },
+}
+
+describe('no agent runs with the GitHub credential on the firewall', () => {
+  const starters = () =>
+    sources()
+      .filter(
+        (f) =>
+          !f.path.endsWith('factory/sandbox.ts') &&
+          /\b(createIsolatedSandbox|restoreIsolatedSandbox)\(/.test(f.text),
+      )
+      .map((f) => f.path)
+      .sort()
+
+  it('every file that starts a sandbox has had its handling of the credential read', () => {
+    expect(starters()).toEqual(Object.keys(CREDENTIAL_BOUNDARY).sort())
+  })
+
+  it('every such file names at least one call that keeps the credential off, so none is waved through', () => {
+    for (const [file, { calls }] of Object.entries(CREDENTIAL_BOUNDARY)) {
+      expect({ file, calls: calls.length > 0 }).toEqual({ file, calls: true })
+    }
+  })
+
+  it('the run creates and restores every sandbox without the credential', () => {
+    const text = readFileSync('src/server/factory/run.ts', 'utf8')
+    const starts = [
+      ...text.matchAll(/\b(?:createIsolatedSandbox|restoreIsolatedSandbox)\(([^)]*)\)/g),
+    ]
+    expect(starts.length).toBeGreaterThan(0)
+    for (const [call] of starts) expect(call).toContain('withoutCredential(')
+  })
+
+  it('every such file still makes the call that keeps the credential off', () => {
+    for (const { path, text } of sources().filter((f) => f.path in CREDENTIAL_BOUNDARY)) {
+      for (const call of CREDENTIAL_BOUNDARY[path]!.calls) {
+        expect({ file: path, call, made: text.includes(call) }).toEqual({
+          file: path,
+          call,
+          made: true,
+        })
+      }
+    }
+  })
+
+  it('a file that clones with the credential takes it off before any code it did not write runs there', () => {
+    // The first call that runs an agent or the repository's own commands, in each file that drops the credential.
+    const firstUntrusted: Record<string, string> = {
+      'src/server/factory/plan.ts': '.prepare?.(',
+      'src/server/factory/conversation.ts': '.prepare?.(',
+      'src/server/factory/terminal-session.ts': '.prepare?.(',
+      'src/server/code/workspace.ts': '.prepare?.(',
+      'src/server/factory/prove-checks.ts': 'prepareDeclaredPackageManager(sandbox',
+    }
+    const dropping = Object.entries(CREDENTIAL_BOUNDARY)
+      .filter(([, { calls }]) => calls.includes('dropGithubCredential('))
+      .map(([file]) => file)
+      .sort()
+    expect(dropping).toEqual(Object.keys(firstUntrusted).sort())
+    for (const [path, untrusted] of Object.entries(firstUntrusted)) {
+      const text = readFileSync(path, 'utf8')
+      const dropped = text.lastIndexOf('dropGithubCredential(')
+      const runs = text.indexOf(untrusted)
+      expect({ file: path, before: dropped >= 0 && runs > 0 && dropped < runs }).toEqual({
+        file: path,
+        before: true,
+      })
+    }
   })
 })

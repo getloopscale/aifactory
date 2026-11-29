@@ -18,7 +18,7 @@ import type { Issue } from '../github/issues'
 import { NEEDS_A_PERSON, type GithubApi } from '../github/pulls'
 import { KnowledgeFeed } from '../knowledge/feed'
 import { mergerPrompt } from '../agents/prompts/merger'
-import { parseGaps, parseLearned, withoutLearned } from '../knowledge/format'
+import { parseGaps, parseLearned, SANDBOX_KNOWLEDGE_DIR, withoutLearned } from '../knowledge/format'
 
 import { cloneRepository } from './clone'
 import {
@@ -44,7 +44,14 @@ import { ensureBranches, integrationBranch } from './branches'
 import { prepareDeclaredPackageManager } from './package-manager'
 import { uploadChangesetCheck } from './changeset-check'
 import { withChangesetCheck } from './changesets'
-import { freshGithubCredential, githubEgress, renewGithubCredential } from './credential-renewal'
+import {
+  freshGithubCredential,
+  githubEgress,
+  githubGate,
+  renewGithubCredential,
+  withoutGithubCredential,
+  type GithubGate,
+} from './credential-renewal'
 import { deliverPreRelease, describeDelivery, type Handed } from './integration'
 import type { ChangeFacts, ChangeSize } from './change-size'
 import { enterMerge } from './merge-task'
@@ -198,6 +205,11 @@ export type RunContext = {
   clarifications?: Clarification[]
   /** Times the steps of `Run.open` for the `sandbox_prepared` log line; untimed when absent. */
   preparation?: Preparation
+  /**
+   * False when the run's agents get no knowledge base: a stranger wrote the issue of a public repository (#843,
+   * `publicUntrusted`). No feed is opened, at the start or at a renewal, and a restored disk loses its copy.
+   */
+  knowledge?: boolean
 }
 
 type Timeouts = NonNullable<RunTaskDeps['timeouts']>
@@ -258,6 +270,25 @@ type Checked = { results: CheckResult[]; here: StoredCheck[]; verdict: Verdict }
 
 /** Per run, keyed by its egress rules: puts one rule in the firewall through the run's queue of changes. */
 const refreshers = new WeakMap<EgressRule[], (rule: EgressRule) => Promise<void>>()
+
+/** Per run, keyed by its egress rules: attaches the GitHub credential only around the factory's own git steps. */
+const gates = new WeakMap<EgressRule[], GithubGate>()
+
+/** The run's gate over its GitHub credential; a sandbox the run did not wrap has none, and its git never gets one. */
+function gateOf(egress: EgressRule[]): GithubGate {
+  const gate = gates.get(egress)
+  if (!gate) throw new Error('this sandbox has no gate over its GitHub credential')
+  return gate
+}
+
+/**
+ * The spec a sandbox is created or restored with: the run's rules with no GitHub credential, which the factory's
+ * own git steps attach for as long as they take (`GithubGate`).
+ */
+const withoutCredential = (spec: SandboxSpec): SandboxSpec => ({
+  ...spec,
+  egress: withoutGithubCredential(spec.egress),
+})
 
 /**
  * One run of a task, from the sandbox to the approval. It holds what changes as the run goes
@@ -325,6 +356,12 @@ export class Run {
 
   /** The merge commit the merge agent resolved: the review reads only that resolution (#227). */
   private resolvedMerge: string | undefined
+  /**
+   * The paths that resolution decided (#867): the conflicted files, whichever side it kept, and every file it left
+   * unlike both parents. The hold is asked again over them, since a diff from the integration branch omits a file
+   * resolved to the integration branch's version.
+   */
+  private resolutionPaths: string[] = []
 
   /** The agent that resolves a conflict of merging the integration branch into approved work: the builder's unless chosen. */
   private merger: CodingHarness | undefined
@@ -417,7 +454,7 @@ export class Run {
     const snapshotId = await this.sandbox.snapshot!()
     let restored: IsolatedSandbox
     try {
-      restored = await restoreIsolatedSandbox(deps.sandbox, snapshotId, spec, {
+      restored = await restoreIsolatedSandbox(deps.sandbox, snapshotId, withoutCredential(spec), {
         limitMs: Infinity,
         signal: this.c.signal,
       })
@@ -436,10 +473,15 @@ export class Run {
       await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
     }
     state.sandbox = sandbox
-    this.feed = await KnowledgeFeed.open(deps.knowledge, sandbox.backend, this.c.row.repository, {
-      taskId,
-    })
-    this.sandbox = this.feed.attachTo(sandbox)
+    if (this.c.knowledge === false) {
+      this.feed = undefined
+      this.sandbox = sandbox
+    } else {
+      this.feed = await KnowledgeFeed.open(deps.knowledge, sandbox.backend, this.c.row.repository, {
+        taskId,
+      })
+      this.sandbox = this.feed.attachTo(sandbox)
+    }
     state.sandbox = this.sandbox
     await enterRunStage(deps.db, taskId, 'sandbox', {
       provider: deps.sandbox.name,
@@ -493,6 +535,9 @@ export class Run {
       if (i >= 0) egress[i] = rule
     }
     const update = started.updateEgress?.bind(started)
+    // Every change is sent as what the gate lets the firewall hold, so a renewal or a Codex login that lands
+    // during an agent pass never puts the GitHub credential back.
+    const gate = githubGate(egress, (rules) => serial(() => update!(rules())))
     const serialized: IsolatedSandbox = update
       ? {
           ...started,
@@ -500,15 +545,16 @@ export class Run {
             serial(async () => {
               const github = rules.find((rule) => rule.domain === 'github.com')
               if (github) put(github)
-              await update([...egress])
+              await update(gate.inForce())
             }),
         }
       : started
     if (update) {
+      gates.set(egress, gate)
       refreshers.set(egress, (rule) =>
         serial(async () => {
           put(rule)
-          await update([...egress])
+          await update(gate.inForce())
         }),
       )
     }
@@ -561,8 +607,8 @@ export class Run {
     const slot = { limitMs: Infinity, signal: c.signal }
     const started = await prep.step('sandbox', () =>
       resuming
-        ? restoreIsolatedSandbox(deps.sandbox, resuming.snapshotId, spec, slot)
-        : createIsolatedSandbox(deps.sandbox, spec, slot),
+        ? restoreIsolatedSandbox(deps.sandbox, resuming.snapshotId, withoutCredential(spec), slot)
+        : createIsolatedSandbox(deps.sandbox, withoutCredential(spec), slot),
     )
     return { started, startedAt: Date.now() }
   }
@@ -630,16 +676,17 @@ export class Run {
       once: true,
     })
 
-    const { repoDir, baseSha } = await prep.step('clone', () => Run.checkout(c, sandbox.backend))
+    // The clone and the fetch of the branch are the factory's own git: the credential is on only for them.
+    const { repoDir, baseSha } = await prep.step('clone', () =>
+      gateOf(spec.egress).during(() => Run.checkout(c, sandbox.backend)),
+    )
     await prepareDeclaredPackageManager(sandbox.backend, repoDir)
     await prep.step('harness', async () => {
       for (const agent of agents) await agent.prepare?.(sandbox.backend)
     })
-    const feed = await prep.step('knowledge', () =>
-      KnowledgeFeed.open(deps.knowledge, sandbox.backend, c.row.repository, { taskId: c.taskId }),
-    )
+    const feed = await prep.step('knowledge', () => Run.knowledgeFeed(c, sandbox.backend))
     // Stopping the sandbox stops the feed first, so no copy goes into a sandbox that is gone.
-    const attached = feed.attachTo(sandbox)
+    const attached = feed ? feed.attachTo(sandbox) : sandbox
     c.state.sandbox = attached
     return prep.step('repository_facts', async () => {
       const told = await Run.withConflictFiles(c, sandbox.backend, repoDir, baseSha)
@@ -651,12 +698,29 @@ export class Run {
       run.lens = lens
       run.feed = feed
       run.preparation = prep
-      run.remoteHead = await Run.remoteHeadOf(sandbox.backend, repoDir, c.branch)
+      run.remoteHead = await gateOf(spec.egress).during(() =>
+        Run.remoteHeadOf(sandbox.backend, repoDir, c.branch),
+      )
       run.usesChangesets = await Run.publishesWithChangesets(sandbox.backend, repoDir)
       // Before the builder's first pass, so it can run the check it is told to run.
       await uploadChangesetCheck(sandbox.backend, run.checks)
       return run
     })
+  }
+
+  /**
+   * The run's knowledge feed, or none when the run gets no base (`knowledge: false`, #843): then a copy that a
+   * restored disk still holds, from a run that had one, is removed before any agent starts.
+   */
+  static async knowledgeFeed(
+    c: RunContext,
+    backend: SandboxBackend,
+  ): Promise<KnowledgeFeed | undefined> {
+    if (c.knowledge !== false) {
+      return KnowledgeFeed.open(c.deps.knowledge, backend, c.row.repository, { taskId: c.taskId })
+    }
+    if (c.resuming) await must(backend, `rm -rf ${SANDBOX_KNOWLEDGE_DIR}`)
+    return undefined
   }
 
   /**
@@ -878,6 +942,17 @@ export class Run {
   }
 
   /**
+   * Parks the run on the question the builder's summary ends with, if it ends with one. A fact the agent
+   * left is not part of its question, wherever it put it. In a repository whose owner turned questions
+   * off, nobody is there to answer, so the summary is only a summary and the run goes on (#871).
+   */
+  private async askIfAsked(summary: string, attempt: number): Promise<void> {
+    if (this.c.repo.askQuestions === false) return
+    const asked = parseQuestion(withoutLearned(summary))
+    if (asked) await this.ask(asked, attempt)
+  }
+
+  /**
    * Parks the run. The disk is saved to a snapshot (which stops the sandbox), the question goes to the
    * issue, and everything a resume needs is stored. Never returns: the run ends here.
    */
@@ -1080,6 +1155,47 @@ export class Run {
     return Number(counted.stdout.trim()) > 0
   }
 
+  /**
+   * Runs one of the factory's own git steps that reaches GitHub (a fetch, a push) with the GitHub credential on
+   * the firewall, with `token` when given, and takes it off after. Everything else, every agent pass and every
+   * round of checks, runs with no credential to GitHub.
+   */
+  private online<T>(step: () => Promise<T>, token?: string): Promise<T> {
+    return gateOf(this.spec.egress).during(step, token)
+  }
+
+  /**
+   * The paths the commits about to be pushed touch: those since the head GitHub has for the branch, or since the
+   * base when the clone does not hold that head. Renames count both names, and a merge counts the files its own
+   * resolution changed (`--cc`), not what it brought in.
+   */
+  private async outgoingPaths(): Promise<string[]> {
+    const known =
+      this.remoteHead !== '' &&
+      (await this.backend.execute(`${this.git} cat-file -e ${this.remoteHead}^{commit}`))
+        .exitCode === 0
+    const since = known ? this.remoteHead : this.baseSha
+    const listed = await must(
+      this.backend,
+      `${this.git} log --format= --name-only --no-renames --cc ${since}..HEAD`,
+    )
+    return listed.stdout
+      .split('\n')
+      .map((path) => path.trim())
+      .filter(Boolean)
+  }
+
+  /**
+   * A token with `workflows` for a push whose commits touch `.github/workflows`, which GitHub refuses from any
+   * other; undefined for every other push, which goes with the run's own token, without it.
+   */
+  private async pushToken(): Promise<string | undefined> {
+    const paths = await this.outgoingPaths()
+    if (!paths.some((path) => path.startsWith('.github/workflows/'))) return undefined
+    const { deps, row } = this.c
+    return (await deps.github.installationToken(row.repository, { workflows: true })).token
+  }
+
   /** Commits whatever the agent left in the checkout and pushes it. Returns the new head. */
   private async commitAndPush(message: string, detail: Record<string, unknown>): Promise<string> {
     const { deps, taskId, branch, state } = this.c
@@ -1117,10 +1233,15 @@ export class Run {
       const lease = `--force-with-lease=refs/heads/${branch}:${this.remoteHead}`
       // HEAD, not the local branch: an agent that ran `git checkout <sha> --` left HEAD detached, and pushing
       // the branch name then sent nothing, exited 0 and let the run verify a commit GitHub never had.
-      await pushWithRetry(
-        backend,
-        `${git} push origin HEAD:refs/heads/${branch} ${lease}`,
-        deps.pushRetryDelayMs ?? 5_000,
+      const token = await this.pushToken()
+      await this.online(
+        () =>
+          pushWithRetry(
+            backend,
+            `${git} push origin HEAD:refs/heads/${branch} ${lease}`,
+            deps.pushRetryDelayMs ?? 5_000,
+          ),
+        token,
       )
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -1729,8 +1850,7 @@ export class Run {
     await this.keepLearned(result.summary)
     await this.keepGaps(result.summary)
     this.sessionId = result.sessionId ?? this.sessionId
-    const asked = parseQuestion(withoutLearned(result.summary))
-    if (asked) await this.ask(asked, 1)
+    await this.askIfAsked(result.summary, 1)
     this.summary = result.summary
     return { changed: !(await this.hasNothingToCommit()), summary: result.summary }
   }
@@ -1808,10 +1928,8 @@ export class Run {
     if (!first.ok) await this.failUnfinished(first, 'the agent did not finish')
     await this.keepLearned(first.summary)
     await this.keepGaps(first.summary)
-    // A fact the agent left is not part of its question, wherever it put it.
-    const asked = parseQuestion(withoutLearned(first.summary))
     this.sessionId = first.sessionId ?? this.sessionId
-    if (asked) await this.ask(asked, this.c.resuming?.attempt ?? 1)
+    await this.askIfAsked(first.summary, this.c.resuming?.attempt ?? 1)
     this.summary = first.summary
 
     // Work a review never approved is not left as it is: it goes on to the checks and the review.
@@ -1868,6 +1986,13 @@ export class Run {
   ): Promise<{ sha: string; resolved: boolean } | { upToDate: true }> {
     const { backend, git } = this
     const message = `Merge ${integrationBranch(this.c.repo)} at ${head.slice(0, 7)} into ${this.c.branch}`
+    // The merge commit takes everything uncommitted with it, so a leftover would enter it unreviewed (#868).
+    const dirty = (await must(backend, `git -C ${this.repoDir} status --porcelain`)).stdout.trim()
+    if (dirty !== '') {
+      throw new StageFailure(
+        `the checkout has uncommitted changes before merging ${head.slice(0, 7)}: ${dirty.split('\n').slice(0, 5).join(', ')}`,
+      )
+    }
     await backend.uploadFile(GITCONFIG, gitConfig(this.c.deps.author))
     const merged = await mergeIntegration(backend, git, head)
     if ('upToDate' in merged) return merged
@@ -1945,7 +2070,27 @@ export class Run {
       files: files.slice(0, 50),
     })
     this.resolvedMerge = pushed
+    this.resolutionPaths = await this.resolvedPaths(files)
     return pushed
+  }
+
+  /** The conflicted `files` and every file the checked-out merge commit leaves unlike each of its parents. */
+  private async resolvedPaths(files: string[]): Promise<string[]> {
+    const { stdout } = await must(
+      this.backend,
+      `${this.git} diff-tree -r -c --no-commit-id --name-only HEAD`,
+    )
+    const edited = stdout.split('\n').map((line) => line.trim())
+    return [...new Set([...files, ...edited])].filter((path) => path !== '')
+  }
+
+  /** The hold of approved work over `paths` in this task's repository (#139), or nothing. */
+  private heldOver(paths: string[]): Held | undefined {
+    const { row, deps } = this.c
+    return heldFor(
+      heldForEvaluation(row.repository, paths, deps.ownRepository),
+      heldForReview(row.repository, paths, deps.ownRepository, this.gateScripts),
+    )
   }
 
   /** The stored results of the checks on `sha`. */
@@ -1964,7 +2109,9 @@ export class Run {
   private async mergedBeforeIntegration(sha: string, attempt: number): Promise<string> {
     const { backend } = this
     const extra = this.c.repo.integrationChecks ?? []
-    await must(backend, `git -C ${this.repoDir} fetch origin ${integrationBranch(this.c.repo)}`)
+    await this.online(() =>
+      must(backend, `git -C ${this.repoDir} fetch origin ${integrationBranch(this.c.repo)}`),
+    )
     const head = (await must(backend, `git -C ${this.repoDir} rev-parse FETCH_HEAD`)).stdout.trim()
     const held = await backend.execute(
       `git -C ${this.repoDir} merge-base --is-ancestor ${head} ${sha}`,
@@ -2122,8 +2269,7 @@ export class Run {
     )
     if (!result.ok) await this.failUnfinished(result, 'the agent did not finish the rework')
     this.sessionId = result.sessionId ?? this.sessionId
-    const asked = parseQuestion(result.summary)
-    if (asked) await this.ask(asked, attempt)
+    await this.askIfAsked(result.summary, attempt)
     this.summary = result.summary
     if (findings.length > 0) this.reviewAnswer = result.summary
     if (await this.hasNothingToCommit()) return undefined
@@ -2194,12 +2340,14 @@ export class Run {
     // --ignore-scripts left a node_modules without its native binaries, and the install check took it as done.
     await must(this.backend, `git -C ${this.repoDir} clean -fdxq`)
     await uploadChangesetCheck(this.backend, this.checks)
+    // A check that writes (an install that rewrites the lockfile, a formatter, a snapshot) must not leave it for
+    // the next commit, which would carry content nobody reviewed under an approval for other content (#868).
     const results = await runChecks(
       this.backend,
       this.repoDir,
       this.checks,
       this.timeouts.checkMs ?? DEFAULT_CHECK_MS,
-    )
+    ).finally(() => this.restoreVerified(sha))
     for (const check of results) await storeEvidence(db, taskId, sha, check)
     const rows = await this.checkRuns()
     const verdict = gate({ headSha: sha, required: this.checks.map((c) => c.name), evidence: rows })
@@ -2214,6 +2362,15 @@ export class Run {
       summary: checkSummary(here, row.repository),
     })
     return { results, here, verdict }
+  }
+
+  /**
+   * Puts the checkout back at the verified commit: tracked files as `sha` has them, and untracked files git does
+   * not ignore removed. What git ignores (the dependencies the checks installed) stays.
+   */
+  private async restoreVerified(sha: string): Promise<void> {
+    await must(this.backend, `git -C ${this.repoDir} reset -q --hard ${sha}`)
+    await must(this.backend, `git -C ${this.repoDir} clean -fdq`)
   }
 
   /** Every result of the factory's checks on this task, oldest first. */
@@ -2236,10 +2393,12 @@ export class Run {
       ...reviewerFacts(this.reviewer),
     })
     // The integration branch as it is now: a merge of it into the work is not the work's change (#348).
-    const base = await reviewBase(this.backend, this.repoDir, {
-      baseSha: this.baseSha,
-      integration: integrationBranch(this.c.repo),
-    })
+    const base = await this.online(() =>
+      reviewBase(this.backend, this.repoDir, {
+        baseSha: this.baseSha,
+        integration: integrationBranch(this.c.repo),
+      }),
+    )
     this.reviewedFrom = base
     const { guards, unplanned, required, touched, size, gateScripts } = await diffFacts(
       this.backend,
@@ -2439,16 +2598,20 @@ export class Run {
       .limit(1)
     if (last?.verdict !== 'approve' || last.sha === sha) return undefined
     const integration = integrationBranch(this.c.repo)
-    const same = await samePatch(this.backend, this.repoDir, {
-      integration,
-      approved: last.sha,
-      head: sha,
-    })
+    const same = await this.online(() =>
+      samePatch(this.backend, this.repoDir, {
+        integration,
+        approved: last.sha,
+        head: sha,
+      }),
+    )
     if (!same) return undefined
-    const base = await reviewBase(this.backend, this.repoDir, {
-      baseSha: this.baseSha,
-      integration,
-    })
+    const base = await this.online(() =>
+      reviewBase(this.backend, this.repoDir, {
+        baseSha: this.baseSha,
+        integration,
+      }),
+    )
     // The checks of this task too, as `review` passes them, so the kept commit is rated as a reviewed one is.
     const { guards, touched, size, unplanned, gateScripts } = await diffFacts(
       this.backend,
@@ -2516,15 +2679,12 @@ export class Run {
     here: StoredCheck[],
     outcome: ReviewVerdict,
   ): Promise<RunResult | Reworked> {
-    const { deps, taskId, row, branch, state } = this.c
+    const { taskId, row, branch, state } = this.c
     const secured = await this.secured(sha, attempt, here)
     if (secured) return secured
     const lensed = await this.lensed(sha, attempt)
     if (lensed) return lensed
-    const held = heldFor(
-      heldForEvaluation(row.repository, this.touched, deps.ownRepository),
-      heldForReview(row.repository, this.touched, deps.ownRepository, this.gateScripts),
-    )
+    const held = this.heldOver(this.touched)
     if (held) return this.handOver(sha, attempt, here, outcome, [], held)
     const empty = await this.reopenedOrEmpty(sha)
     if (empty) return empty
@@ -2533,6 +2693,10 @@ export class Run {
       here = await this.checksAt(merged)
       sha = merged
     }
+    // What the merge agent wrote is held like the work (#867): the review of the resolution refreshed the facts.
+    const resolved =
+      this.resolvedMerge === sha && this.heldOver([...this.touched, ...this.resolutionPaths])
+    if (resolved) return this.handOver(sha, attempt, here, outcome, [], resolved)
     state.current = 'merge'
     await enterMerge(taskId, {
       branch,
@@ -2586,10 +2750,12 @@ export class Run {
       attempt,
       ...(agent ? agentFacts(agent) : {}),
     })
-    const base = await reviewBase(this.backend, this.repoDir, {
-      baseSha: this.baseSha,
-      integration: integrationBranch(this.c.repo),
-    })
+    const base = await this.online(() =>
+      reviewBase(this.backend, this.repoDir, {
+        baseSha: this.baseSha,
+        integration: integrationBranch(this.c.repo),
+      }),
+    )
     const floor = await securityFloor(this.backend, this.repoDir, base)
     const stopped = (summary: string): ReviewVerdict => ({
       verdict: 'invalid',
@@ -2689,10 +2855,12 @@ export class Run {
       let documents: string[] = []
       let verdict: ReviewVerdict
       try {
-        const base = await reviewBase(this.backend, this.repoDir, {
-          baseSha: this.baseSha,
-          integration: integrationBranch(this.c.repo),
-        })
+        const base = await this.online(() =>
+          reviewBase(this.backend, this.repoDir, {
+            baseSha: this.baseSha,
+            integration: integrationBranch(this.c.repo),
+          }),
+        )
         documents = await documentPaths(this.backend, this.repoDir)
         if (documents.length === 0) continue
         this.c.state.current = 'review'
