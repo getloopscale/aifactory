@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { promotionFinding, repository, task } from '../db/schema'
@@ -100,8 +100,33 @@ export function passLog(result: PromotionWatchResult): { level: 'log' | 'error';
 /** A failed check with its evidence, and what became of its rerun. */
 type Seen = SeenCheck
 
-/** A failure no finding knows yet, with the signature its finding will carry. */
-type Fresh = { check: Seen; signature: string }
+/**
+ * A failure no finding knows yet, with the signature its finding will carry, or one whose claim never got
+ * its issue (`stale`, the finding to take over).
+ */
+type Fresh = { check: Seen; signature: string; stale?: Finding }
+
+/**
+ * How long a claim may wait for its issue. Older, the pass that took it stopped between the claim and the
+ * issue, so a later pass takes it over and files it (#883).
+ */
+export const CLAIM_STALE_MS = 5 * 60_000
+
+/** Whether a finding was claimed and never got its issue, long enough ago that nobody is still filing it. */
+const isStaleClaim = (
+  finding: { issueNumber: number | null; updatedAt: Date },
+  now: Date,
+): boolean =>
+  finding.issueNumber === null && now.getTime() - finding.updatedAt.getTime() > CLAIM_STALE_MS
+
+/** How many times the issue just created is written to its findings before the pass gives up. */
+const LINK_ATTEMPTS = 3
+
+/**
+ * The issue was created but its number could not be stored. The claim is kept, so the next pass does not
+ * open a second issue for the same failure at once.
+ */
+class LinkFailed extends Error {}
 
 type Where = { head: string; base: string }
 
@@ -176,7 +201,8 @@ async function watchRepository(
       if (lineTook && !needsPerson(check.name)) continue
       const signature = findingSignature(check.name, check.evidence)
       const known = await knownFinding(pass, check.name, signature)
-      if (!known && !needsPerson(check.name)) fresh.push({ check, signature })
+      const unfiled = !known || isStaleClaim(known, new Date())
+      if (unfiled && !needsPerson(check.name)) fresh.push({ check, signature, stale: known })
       else await report(pass, check, at(pull, promotion, check.rerun), signature, known)
     }
     await fileTogether(pass, fresh, pull, promotion)
@@ -326,7 +352,8 @@ async function report(
   signature: string,
   known: Finding | undefined,
 ) {
-  if (!known) return fileNew(pass, check, where, signature)
+  if (!known || isStaleClaim(known, new Date()))
+    return fileNew(pass, check, where, signature, known)
   if (known.issueNumber === null || known.issueUrl === null || known.lastSha === where.sha) return
   const previous: IssueLink = { number: known.issueNumber, url: known.issueUrl }
   const issueOpen = await pass.deps.api.issueOpen(pass.repo, pass.token, previous.number)
@@ -358,27 +385,67 @@ const capReached = (pass: Pass) => {
   return true
 }
 
-async function fileNew(pass: Pass, check: FailedCheck, where: FailureAt, signature: string) {
+async function fileNew(
+  pass: Pass,
+  check: FailedCheck,
+  where: FailureAt,
+  signature: string,
+  stale?: Finding,
+) {
   if (capReached(pass)) return
-  // Taken before the issue is opened, so that two passes cannot open two.
-  const [claim] = await pass.deps.db
-    .insert(promotionFinding)
-    .values({
-      repository: pass.repo,
-      checkName: check.name,
-      signature,
-      forFactory: !needsPerson(check.name),
-      lastSha: where.sha,
-    })
-    .onConflictDoNothing()
-    .returning({ id: promotionFinding.id })
+  const claim = await claimOne(
+    pass,
+    { check, signature, stale },
+    !needsPerson(check.name),
+    where.sha,
+  )
   if (!claim) return
   try {
     await openIssue(pass, check, where, claim.id)
   } catch (error) {
-    await pass.deps.db.delete(promotionFinding).where(eq(promotionFinding.id, claim.id))
+    await dropClaims(pass, [claim.id], error)
     throw error
   }
+}
+
+/**
+ * Taken before the issue is opened, so that two passes cannot open two: a new finding is inserted, and a
+ * stale one is taken over only while it is still stale and has no issue, so two passes cannot both take it.
+ */
+async function claimOne(
+  pass: Pass,
+  { check, signature, stale }: { check: FailedCheck; signature: string; stale?: Finding },
+  forFactory: boolean,
+  sha: string,
+) {
+  const { db } = pass.deps
+  if (stale) {
+    const now = new Date()
+    const [taken] = await db
+      .update(promotionFinding)
+      .set({ lastSha: sha, updatedAt: now })
+      .where(
+        and(
+          eq(promotionFinding.id, stale.id),
+          isNull(promotionFinding.issueNumber),
+          lt(promotionFinding.updatedAt, new Date(now.getTime() - CLAIM_STALE_MS)),
+        ),
+      )
+      .returning({ id: promotionFinding.id })
+    return taken
+  }
+  const [claim] = await db
+    .insert(promotionFinding)
+    .values({ repository: pass.repo, checkName: check.name, signature, forFactory, lastSha: sha })
+    .onConflictDoNothing()
+    .returning({ id: promotionFinding.id })
+  return claim
+}
+
+/** Gives the claims back after a failure before the issue existed; one whose issue exists is kept. */
+async function dropClaims(pass: Pass, ids: number[], error: unknown) {
+  if (error instanceof LinkFailed) return
+  await pass.deps.db.delete(promotionFinding).where(inArray(promotionFinding.id, ids))
 }
 
 /**
@@ -389,8 +456,8 @@ async function fileNew(pass: Pass, check: FailedCheck, where: FailureAt, signatu
  */
 async function fileTogether(pass: Pass, fresh: Fresh[], pull: PromotionPull, promotion: Where) {
   if (fresh.length === 1) {
-    const [{ check, signature }] = fresh
-    return fileNew(pass, check, at(pull, promotion, check.rerun), signature)
+    const [{ check, signature, stale }] = fresh
+    return fileNew(pass, check, at(pull, promotion, check.rerun), signature, stale)
   }
   if (fresh.length === 0 || capReached(pass)) return
   const claimed = await claimAll(pass, fresh, pull.headSha)
@@ -399,7 +466,7 @@ async function fileTogether(pass: Pass, fresh: Fresh[], pull: PromotionPull, pro
   try {
     await createAndLink(pass, issueText(claimed, pull, promotion), true, ids)
   } catch (error) {
-    await pass.deps.db.delete(promotionFinding).where(inArray(promotionFinding.id, ids))
+    await dropClaims(pass, ids, error)
     throw error
   }
 }
@@ -407,19 +474,9 @@ async function fileTogether(pass: Pass, fresh: Fresh[], pull: PromotionPull, pro
 /** Claims each failure before the issue is opened, so that two passes cannot open two. */
 async function claimAll(pass: Pass, fresh: Fresh[], sha: string) {
   const claimed: { id: number; check: Seen }[] = []
-  for (const { check, signature } of fresh) {
-    const [claim] = await pass.deps.db
-      .insert(promotionFinding)
-      .values({
-        repository: pass.repo,
-        checkName: check.name,
-        signature,
-        forFactory: true,
-        lastSha: sha,
-      })
-      .onConflictDoNothing()
-      .returning({ id: promotionFinding.id })
-    if (claim) claimed.push({ id: claim.id, check })
+  for (const one of fresh) {
+    const claim = await claimOne(pass, one, true, sha)
+    if (claim) claimed.push({ id: claim.id, check: one.check })
   }
   return claimed
 }
@@ -494,7 +551,8 @@ async function fileAgain(
   try {
     await openIssue(pass, check, where, known.id, previous)
   } catch (error) {
-    await giveCommitBack(pass, known)
+    // The new issue exists: giving the commit back would open another one on the next pass.
+    if (!(error instanceof LinkFailed)) await giveCommitBack(pass, known)
     throw error
   }
 }
@@ -533,10 +591,24 @@ async function createAndLink(
     // A red promotion holds every release of the repository, so its fix goes ahead of the queue.
     labels: forFactory ? [FACTORY_LABEL, FIRST.name] : [],
   })
-  await deps.db
-    .update(promotionFinding)
-    .set({ issueNumber: issue.number, issueUrl: issue.url, updatedAt: new Date() })
-    .where(inArray(promotionFinding.id, findingIds))
   pass.opened++
   pass.result.opened.push(issue.url)
+  await link(pass, issue, findingIds)
+}
+
+/** Points the findings at their issue, again on a failure, since the issue already exists. */
+async function link(pass: Pass, issue: IssueLink, findingIds: number[]) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await pass.deps.db
+        .update(promotionFinding)
+        .set({ issueNumber: issue.number, issueUrl: issue.url, updatedAt: new Date() })
+        .where(inArray(promotionFinding.id, findingIds))
+      return
+    } catch (error) {
+      if (attempt < LINK_ATTEMPTS) continue
+      const why = error instanceof Error ? error.message : String(error)
+      throw new LinkFailed(`opened ${issue.url} but could not record it on its finding: ${why}`)
+    }
+  }
 }
