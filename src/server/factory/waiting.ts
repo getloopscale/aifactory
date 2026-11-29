@@ -15,18 +15,21 @@ export const QUESTION_MARKER = '<!-- aifactory:question -->'
 /** Hidden in the comment the factory answers a question of the builder with: it names the question it answers. */
 export const answerMarker = (questionId: number) => `<!-- aifactory:answer:${questionId} -->`
 
-const QUESTION_LINE = /^QUESTION:[ \t]*/im
+const QUESTION_LINE = /^QUESTION:[ \t]*/gm
 const QUESTION_MAX = 1_500
 
 /**
  * The question an agent left at the end of its answer, if it left one. The protocol is a line that
- * starts with `QUESTION:`; whatever follows, to the end, is the question.
+ * starts with `QUESTION:`, in capitals, at the start of a line; everything from the last such line to the end
+ * of the answer is the question, blank lines included, since a question may set its options apart. A
+ * `Question:` heading in a list of notes is not one (#871).
  */
 export function parseQuestion(text: string): string | undefined {
-  const found = [...text.matchAll(new RegExp(QUESTION_LINE, 'gim'))].at(-1)
+  const found = [...text.matchAll(new RegExp(QUESTION_LINE))].at(-1)
   if (found?.index === undefined) return undefined
   const body = text.slice(found.index + found[0].length).trim()
-  return body === '' ? undefined : body.slice(0, QUESTION_MAX)
+  if (body === '') return undefined
+  return body.slice(0, QUESTION_MAX)
 }
 
 export function questionComment(taskId: number, body: string): string {

@@ -919,6 +919,17 @@ export class Run {
   }
 
   /**
+   * Parks the run on the question the builder's summary ends with, if it ends with one. A fact the agent
+   * left is not part of its question, wherever it put it. In a repository whose owner turned questions
+   * off, nobody is there to answer, so the summary is only a summary and the run goes on (#871).
+   */
+  private async askIfAsked(summary: string, attempt: number): Promise<void> {
+    if (this.c.repo.askQuestions === false) return
+    const asked = parseQuestion(withoutLearned(summary))
+    if (asked) await this.ask(asked, attempt)
+  }
+
+  /**
    * Parks the run. The disk is saved to a snapshot (which stops the sandbox), the question goes to the
    * issue, and everything a resume needs is stored. Never returns: the run ends here.
    */
@@ -1816,8 +1827,7 @@ export class Run {
     await this.keepLearned(result.summary)
     await this.keepGaps(result.summary)
     this.sessionId = result.sessionId ?? this.sessionId
-    const asked = parseQuestion(withoutLearned(result.summary))
-    if (asked) await this.ask(asked, 1)
+    await this.askIfAsked(result.summary, 1)
     this.summary = result.summary
     return { changed: !(await this.hasNothingToCommit()), summary: result.summary }
   }
@@ -1895,10 +1905,8 @@ export class Run {
     if (!first.ok) await this.failUnfinished(first, 'the agent did not finish')
     await this.keepLearned(first.summary)
     await this.keepGaps(first.summary)
-    // A fact the agent left is not part of its question, wherever it put it.
-    const asked = parseQuestion(withoutLearned(first.summary))
     this.sessionId = first.sessionId ?? this.sessionId
-    if (asked) await this.ask(asked, this.c.resuming?.attempt ?? 1)
+    await this.askIfAsked(first.summary, this.c.resuming?.attempt ?? 1)
     this.summary = first.summary
 
     // Work a review never approved is not left as it is: it goes on to the checks and the review.
@@ -2238,8 +2246,7 @@ export class Run {
     )
     if (!result.ok) await this.failUnfinished(result, 'the agent did not finish the rework')
     this.sessionId = result.sessionId ?? this.sessionId
-    const asked = parseQuestion(result.summary)
-    if (asked) await this.ask(asked, attempt)
+    await this.askIfAsked(result.summary, attempt)
     this.summary = result.summary
     if (findings.length > 0) this.reviewAnswer = result.summary
     if (await this.hasNothingToCommit()) return undefined
