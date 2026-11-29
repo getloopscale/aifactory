@@ -30,6 +30,21 @@ export function classify(checks: CommitChecks): MainState {
   return { state: 'green', failing: [] }
 }
 
+/**
+ * `classify` for a decision to merge, publish or release: green only when at least one check run or the
+ * commit statuses succeeded. A cancelled run is pending, since it may be run again and nothing said the
+ * commit is fine; checks that were all skipped or neutral are `none`. The release watch keeps `classify`,
+ * where a cancelled run saying nothing is the right reading for a revert.
+ */
+export function releaseState(checks: CommitChecks): MainState {
+  const seen = classify(checks)
+  if (seen.state !== 'green') return seen
+  const ran = checks.checkRuns.filter((r) => r.status === 'completed')
+  if (ran.some((r) => r.conclusion === 'cancelled')) return { state: 'pending', failing: [] }
+  const succeeded = ran.some((r) => r.conclusion === 'success') || checks.statuses === 'success'
+  return succeeded ? seen : { state: 'none', failing: [] }
+}
+
 /** The names of the checks that failed, each commit status by its own context when it is known. */
 function failedNames(checks: CommitChecks): string[] {
   const names = checks.checkRuns

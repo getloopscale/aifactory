@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { CommitChecks } from '../github/pulls'
 
-import { blameRelease, classify } from './watch'
+import { blameRelease, classify, releaseState } from './watch'
 
 const run = (name: string, status: string, conclusion: string | null) => ({
   name,
@@ -64,6 +64,42 @@ describe('classify', () => {
 
   it('is none, not green, when nothing reported at all', () => {
     expect(classify(checks([]))).toEqual({ state: 'none', failing: [] })
+  })
+})
+
+describe('classify, for the release watch', () => {
+  it('reads checks that were all cancelled or skipped as green: they say nothing against a revert', () => {
+    expect(classify(checks([run('ci', 'completed', 'cancelled')])).state).toBe('green')
+    expect(classify(checks([run('ci', 'completed', 'skipped')])).state).toBe('green')
+  })
+})
+
+describe('releaseState', () => {
+  it('is green only when a check succeeded', () => {
+    expect(
+      releaseState(checks([run('ci', 'completed', 'success'), run('o', 'completed', 'skipped')])),
+    ).toEqual({ state: 'green', failing: [] })
+    expect(releaseState(checks([], 'success')).state).toBe('green')
+  })
+
+  it('is pending, not green, for a cancelled run, alone or beside a success', () => {
+    expect(releaseState(checks([run('ci', 'completed', 'cancelled')])).state).toBe('pending')
+    expect(
+      releaseState(checks([run('ci', 'completed', 'success'), run('x', 'completed', 'cancelled')]))
+        .state,
+    ).toBe('pending')
+  })
+
+  it('is none when every check was skipped or neutral', () => {
+    expect(
+      releaseState(checks([run('a', 'completed', 'skipped'), run('b', 'completed', 'neutral')])),
+    ).toEqual({ state: 'none', failing: [] })
+  })
+
+  it('keeps what classify says of a red, running or empty commit', () => {
+    expect(releaseState(checks([run('ci', 'completed', 'failure')])).state).toBe('red')
+    expect(releaseState(checks([run('ci', 'queued', null)])).state).toBe('pending')
+    expect(releaseState(checks([])).state).toBe('none')
   })
 })
 
