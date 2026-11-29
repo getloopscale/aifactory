@@ -14,6 +14,8 @@ export type Issue = {
   closedAt?: Date
   /** GitHub's `author_association` of the issue's author (`OWNER`, `NONE`, ...); a reader that does not say leaves it out. */
   authorAssociation?: string
+  /** GitHub's numeric id of the issue's author, which tells the factory's own App from a login that looks like it. */
+  authorId?: number
 }
 
 /** Reads an issue with an installation token. Runs on the factory host, never in the sandbox. */
@@ -54,6 +56,7 @@ export async function fetchIssue(
     state?: string
     closed_at?: string | null
     author_association?: string
+    user?: { id?: unknown } | null
   }
   return {
     number: data.number,
@@ -65,6 +68,7 @@ export async function fetchIssue(
     ...(typeof data.author_association === 'string'
       ? { authorAssociation: data.author_association }
       : {}),
+    ...(typeof data.user?.id === 'number' ? { authorId: data.user.id } : {}),
   }
 }
 

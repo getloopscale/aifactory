@@ -8,6 +8,8 @@ import {
   type AskDeps,
   type DraftDeps,
 } from './apply'
+import { issueTextHash } from '../factory/issue-trust'
+
 import { ACCEPTANCE_HEADING, bodyHash } from './readiness'
 
 const run = { taskId: 1, jobId: 'job-1', repository: 'o/r', issueNumber: 7 }
@@ -18,13 +20,22 @@ function fixture(over: {
   stage?: string
   queued?: boolean
   reads: { title: string; body: string }[]
+  refuseWrite?: boolean
 }) {
   const recorded: { head: string; detail: unknown }[] = []
+  const hashes: unknown[] = []
   const written: string[] = []
   const reads = [...over.reads]
   const db = {
     select: () => ({ from: () => ({ where: async () => [{ stage: over.stage ?? 'intake' }] }) }),
     execute: async () => ({ rowCount: over.queued === false ? 0 : 1 }),
+    update: () => ({
+      set: (set: { issueTextHash: string }) => ({
+        where: async () => {
+          hashes.push(set.issueTextHash)
+        },
+      }),
+    }),
     insert: () => ({
       values: (row: { head: string; detail: unknown }) => ({
         onConflictDoNothing: () => ({
@@ -41,12 +52,13 @@ function fixture(over: {
     github: { installationToken: async () => ({ token: 't', expiresAt: new Date() }) },
     issues: {
       updateIssueBody: async (_r: string, _t: string, _n: number, body: string) => {
+        if (over.refuseWrite) throw new Error('GitHub answered 502')
         written.push(body)
       },
     },
     readIssue: async () => (reads.length > 1 ? reads.shift()! : reads[0]),
   } as unknown as DraftDeps
-  return { deps, recorded, written }
+  return { deps, recorded, written, hashes }
 }
 
 describe('writing the drafted acceptance into the issue', () => {
@@ -83,6 +95,32 @@ describe('writing the drafted acceptance into the issue', () => {
     expect(await applyAcceptance(f.deps, run, judged, CRITERIA)).toEqual({ drafted: true })
     expect(f.written).toEqual([])
     expect(f.recorded[0].head).toBe(bodyHash('T', held.body))
+  })
+
+  it("records the text it wrote as the task's, so the next run does not hand it over (#932)", async () => {
+    const stored = { title: 'T', body: `Do it.\r\n\r\n${ACCEPTANCE_HEADING}\r\n- x` }
+    const f = fixture({ reads: [judged, stored] })
+    await applyAcceptance(f.deps, run, judged, CRITERIA)
+    // The read-back is not the same text as the one sent, so the hash is of what was sent.
+    expect(f.hashes).toEqual([issueTextHash('T', f.written[0])])
+    const same = fixture({ reads: [judged, judged] })
+    same.deps.readIssue = (() => {
+      const reads = [judged]
+      return async () =>
+        reads.shift() ?? { title: 'T', body: same.written[0].replace(/\n/g, '\r\n') }
+    })()
+    await applyAcceptance(same.deps, run, judged, CRITERIA)
+    expect(same.hashes).toEqual([issueTextHash('T', same.written[0].replace(/\n/g, '\r\n'))])
+  })
+
+  it('records no hash when it wrote nothing or GitHub refused the write', async () => {
+    const held = fixture({ reads: [{ title: 'T', body: `Do it.\n\n${ACCEPTANCE_HEADING}` }] })
+    await applyAcceptance(held.deps, run, judged, CRITERIA)
+    const stale = fixture({ reads: [{ title: 'T', body: 'Do it, differently.' }] })
+    await applyAcceptance(stale.deps, run, judged, CRITERIA)
+    const refused = fixture({ reads: [judged], refuseWrite: true })
+    await expect(applyAcceptance(refused.deps, run, judged, CRITERIA)).rejects.toThrow('502')
+    expect([...held.hashes, ...stale.hashes, ...refused.hashes]).toEqual([])
   })
 
   it('writes nothing for a task that left intake or whose run was taken', async () => {
