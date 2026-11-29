@@ -870,10 +870,6 @@ export class Run {
   }
 
   /**
-   * Parks the run. The disk is saved to a snapshot (which stops the sandbox), the question goes to the
-   * issue, and everything a resume needs is stored. Never returns: the run ends here.
-   */
-  /**
    * Parks the run on the question the builder's summary ends with, if it ends with one. A fact the agent
    * left is not part of its question, wherever it put it. In a repository whose owner turned questions
    * off, nobody is there to answer, so the summary is only a summary and the run goes on (#871).
@@ -884,6 +880,10 @@ export class Run {
     if (asked) await this.ask(asked, attempt)
   }
 
+  /**
+   * Parks the run. The disk is saved to a snapshot (which stops the sandbox), the question goes to the
+   * issue, and everything a resume needs is stored. Never returns: the run ends here.
+   */
   private async ask(text: string, attempt: number): Promise<never> {
     const { deps, taskId, row, api, state } = this.c
     if (!this.sandbox.snapshot || !deps.sandbox.restore) {

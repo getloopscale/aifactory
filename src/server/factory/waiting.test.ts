@@ -35,6 +35,16 @@ describe('parseQuestion', () => {
     )
   })
 
+  it('reads the marker only in the last block of the answer (#871)', () => {
+    expect(parseQuestion('QUESTION: notes heading\n\n- a\n- b\n\nAll done.')).toBeUndefined()
+    expect(parseQuestion('I did it.\n\nQUESTION: A or B?\nA) yes\nB) no\n\n')).toBe(
+      'A or B?\nA) yes\nB) no',
+    )
+    expect(parseQuestion('I did it.\nQUESTION: A or B?')).toBe('A or B?')
+    expect(parseQuestion('QUESTION: first?\n\nQUESTION: second?')).toBe('second?')
+    expect(parseQuestion('QUESTION: A?\n  \t\nDone.')).toBeUndefined()
+  })
+
   it('is nothing for an empty question, and cuts a very long one', () => {
     expect(parseQuestion('done\nQUESTION:   ')).toBeUndefined()
     expect(parseQuestion(`QUESTION: ${'x'.repeat(5000)}`)).toHaveLength(1500)

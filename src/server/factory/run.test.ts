@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -539,38 +539,65 @@ describe('a run waits for a sandbox slot (#405)', () => {
   })
 })
 
-describe('a question at the end of a summary (#871)', () => {
-  const asking = (askQuestions: boolean | undefined) => {
-    const run = Object.create(Run.prototype) as Record<string, unknown>
-    const asked: [string, number][] = []
-    run.c = { repo: { egress: [], ...(askQuestions === undefined ? {} : { askQuestions }) } }
-    run.ask = async (text: string, attempt: number) => void asked.push([text, attempt])
-    const askIfAsked = (summary: string, attempt: number) =>
-      (run as unknown as { askIfAsked: (s: string, a: number) => Promise<void> }).askIfAsked(
-        summary,
-        attempt,
-      )
-    return { asked, askIfAsked }
-  }
+describe('a question at the end of a builder summary (#871)', () => {
   const SUMMARY = 'I did half.\nQUESTION: A or B?\nLEARNED: tests run with vitest'
 
-  it('asks without the LEARNED: lines when the repository lets the agent ask', async () => {
-    for (const setting of [true, undefined]) {
-      const { asked, askIfAsked } = asking(setting)
-      await askIfAsked(SUMMARY, 2)
-      expect(asked).toEqual([['A or B?', 2]])
+  /** A Run with only what the builder's rework and its continuation after a refuted claim touch. */
+  const builderRun = (askQuestions: boolean | undefined) => {
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    const asked: [string, number][] = []
+    run.c = {
+      deps: { db: {}, checks: [] },
+      taskId: 1,
+      state: { current: 'review' },
+      repo: { egress: [], ...(askQuestions === undefined ? {} : { askQuestions }) },
     }
-  })
+    run.builder = { name: 'claude', resume: async () => ({ ok: true, summary: SUMMARY }) }
+    run.sessionId = 'sess'
+    run.sandbox = { backend: {} }
+    run.usesChangesets = false
+    run.agentTimeout = async () => 1_000
+    run.settle = async (_h: unknown, _r: unknown, _a: unknown, go: () => unknown) =>
+      Promise.resolve(go()).then(() => ({ ok: true, summary: SUMMARY, sessionId: 'sess' }))
+    run.keepLearned = async () => {}
+    run.keepGaps = async () => {}
+    run.hasNothingToCommit = async () => true
+    run.ask = async (text: string, attempt: number) => {
+      asked.push([text, attempt])
+      throw new Error('parked')
+    }
+    const call = (name: string, ...args: unknown[]) =>
+      (run as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name]!(...args)
+    return {
+      asked,
+      rework: () => call('rework', 3, [], []),
+      refuted: () => call('buildAfterRefutedClaim', { summary: 'not resolved', findings: [] }),
+    }
+  }
 
-  it('asks nothing when the repository turned questions off', async () => {
-    const { asked, askIfAsked } = asking(false)
-    await askIfAsked(SUMMARY, 1)
-    expect(asked).toEqual([])
-  })
+  for (const path of ['rework', 'refuted'] as const) {
+    it(`parks ${path} on the question, without the LEARNED: lines, when the agent may ask`, async () => {
+      for (const setting of [true, undefined]) {
+        const run = builderRun(setting)
+        await expect(run[path]()).rejects.toThrow('parked')
+        expect(run.asked).toEqual([['A or B?', path === 'rework' ? 3 : 1]])
+      }
+    })
 
-  it('asks nothing for a summary with no question', async () => {
-    const { asked, askIfAsked } = asking(true)
-    await askIfAsked('Done.\nquestion: a heading', 1)
-    expect(asked).toEqual([])
+    it(`goes on in ${path} with the question as a summary when questions are off`, async () => {
+      const run = builderRun(false)
+      const result = await run[path]()
+      expect(run.asked).toEqual([])
+      expect(result).toEqual(path === 'rework' ? undefined : { changed: false, summary: SUMMARY })
+    })
+  }
+
+  it('asks only through askIfAsked, from the first pass, the refuted claim and the rework', () => {
+    const source = readFileSync(join(__dirname, 'run.ts'), 'utf8')
+    expect(source.match(/this\.askIfAsked\(/g)).toHaveLength(3)
+    expect(source).toContain('await this.askIfAsked(first.summary,')
+    // The only call of parseQuestion and of ask are inside askIfAsked, behind the repository's setting.
+    expect(source.match(/parseQuestion\(/g)).toHaveLength(1)
+    expect(source.match(/this\.ask\(/g)).toHaveLength(1)
   })
 })

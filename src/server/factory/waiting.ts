@@ -17,17 +17,21 @@ export const answerMarker = (questionId: number) => `<!-- aifactory:answer:${que
 
 const QUESTION_LINE = /^QUESTION:[ \t]*/gm
 const QUESTION_MAX = 1_500
+const BLANK_LINE = /\n[ \t]*\r?\n/
 
 /**
  * The question an agent left at the end of its answer, if it left one. The protocol is a line that
- * starts with `QUESTION:`, in capitals; whatever follows, to the end, is the question. A `Question:`
- * heading in a list of notes is not one (#871).
+ * starts with `QUESTION:`, in capitals, in the last block of the answer (no blank line after it); whatever
+ * follows, to the end, is the question. A `Question:` heading in a list of notes is not one, and neither
+ * is a `QUESTION:` heading followed by more blocks (#871).
  */
 export function parseQuestion(text: string): string | undefined {
   const found = [...text.matchAll(new RegExp(QUESTION_LINE))].at(-1)
   if (found?.index === undefined) return undefined
   const body = text.slice(found.index + found[0].length).trim()
-  return body === '' ? undefined : body.slice(0, QUESTION_MAX)
+  // A blank line after the marker means it heads an earlier block, not the end of the answer.
+  if (body === '' || BLANK_LINE.test(body)) return undefined
+  return body.slice(0, QUESTION_MAX)
 }
 
 export function questionComment(taskId: number, body: string): string {
