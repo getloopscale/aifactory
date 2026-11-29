@@ -351,6 +351,12 @@ export class Run {
 
   /** The merge commit the merge agent resolved: the review reads only that resolution (#227). */
   private resolvedMerge: string | undefined
+  /**
+   * The paths that resolution decided (#867): the conflicted files, whichever side it kept, and every file it left
+   * unlike both parents. The hold is asked again over them, since a diff from the integration branch omits a file
+   * resolved to the integration branch's version.
+   */
+  private resolutionPaths: string[] = []
 
   /** The agent that resolves a conflict of merging the integration branch into approved work: the builder's unless chosen. */
   private merger: CodingHarness | undefined
@@ -2033,7 +2039,27 @@ export class Run {
       files: files.slice(0, 50),
     })
     this.resolvedMerge = pushed
+    this.resolutionPaths = await this.resolvedPaths(files)
     return pushed
+  }
+
+  /** The conflicted `files` and every file the checked-out merge commit leaves unlike each of its parents. */
+  private async resolvedPaths(files: string[]): Promise<string[]> {
+    const { stdout } = await must(
+      this.backend,
+      `${this.git} diff-tree -r -c --no-commit-id --name-only HEAD`,
+    )
+    const edited = stdout.split('\n').map((line) => line.trim())
+    return [...new Set([...files, ...edited])].filter((path) => path !== '')
+  }
+
+  /** The hold of approved work over `paths` in this task's repository (#139), or nothing. */
+  private heldOver(paths: string[]): Held | undefined {
+    const { row, deps } = this.c
+    return heldFor(
+      heldForEvaluation(row.repository, paths, deps.ownRepository),
+      heldForReview(row.repository, paths, deps.ownRepository, this.gateScripts),
+    )
   }
 
   /** The stored results of the checks on `sha`. */
@@ -2623,15 +2649,12 @@ export class Run {
     here: StoredCheck[],
     outcome: ReviewVerdict,
   ): Promise<RunResult | Reworked> {
-    const { deps, taskId, row, branch, state } = this.c
+    const { taskId, row, branch, state } = this.c
     const secured = await this.secured(sha, attempt, here)
     if (secured) return secured
     const lensed = await this.lensed(sha, attempt)
     if (lensed) return lensed
-    const held = heldFor(
-      heldForEvaluation(row.repository, this.touched, deps.ownRepository),
-      heldForReview(row.repository, this.touched, deps.ownRepository, this.gateScripts),
-    )
+    const held = this.heldOver(this.touched)
     if (held) return this.handOver(sha, attempt, here, outcome, [], held)
     const empty = await this.reopenedOrEmpty(sha)
     if (empty) return empty
@@ -2640,6 +2663,10 @@ export class Run {
       here = await this.checksAt(merged)
       sha = merged
     }
+    // What the merge agent wrote is held like the work (#867): the review of the resolution refreshed the facts.
+    const resolved =
+      this.resolvedMerge === sha && this.heldOver([...this.touched, ...this.resolutionPaths])
+    if (resolved) return this.handOver(sha, attempt, here, outcome, [], resolved)
     state.current = 'merge'
     await enterMerge(taskId, {
       branch,
