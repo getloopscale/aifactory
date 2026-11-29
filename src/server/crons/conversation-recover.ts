@@ -8,6 +8,7 @@ import { mainProcessOnly } from '../factory/worker-only'
 /** Queues the `conversation` job again for a task whose oldest message waits and no worker holds it. */
 export default defineCron('conversation-recover', {
   schedule: '*/5 * * * *',
+  concurrency: 'forbid',
   handler: mainProcessOnly(async () => {
     for (const stuck of await stuckConversations(getDb())) {
       await jobBackend().enqueue({

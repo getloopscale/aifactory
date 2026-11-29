@@ -13,6 +13,7 @@ import { githubPass } from '../github/budget-pass'
  */
 export default defineCron('watch-main', {
   schedule: '* * * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(
     githubPass(
