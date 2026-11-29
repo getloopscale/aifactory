@@ -222,6 +222,15 @@ describe('networkGit', () => {
     expect(sh(prepare).status).toBe(0)
     expect(sh(`${git} config --get remote.origin.pushurl`).stdout).toBe('')
   })
+
+  it('turns the hooks off in the plain form the push is checked for, and quotes a URL a shell would split', () => {
+    const { git } = networkGit('/w', 'https://github.com/o/r.git')
+    expect(git).toContain('-c core.hooksPath=/dev/null ')
+    expect(git).toContain('-c remote.origin.url=https://github.com/o/r.git')
+
+    const odd = networkGit('/w', '/tmp/a b;c').git
+    expect(odd).toContain("-c 'remote.origin.url=/tmp/a b;c'")
+  })
 })
 
 describe('resolvedComment', () => {

@@ -853,9 +853,9 @@ describe('the push of a run', () => {
     const { push, ran } = pushing('src/a.ts\n')
     await push()
     const [sent] = ran(/ push origin /)
-    expect(sent!.command).toContain("-c 'remote.origin.url=https://github.com/o/r.git'")
+    expect(sent!.command).toContain('-c remote.origin.url=https://github.com/o/r.git')
     expect(sent!.command).toContain('GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null')
-    expect(sent!.command).toContain("-c 'core.hooksPath=/dev/null'")
+    expect(sent!.command).toContain('-c core.hooksPath=/dev/null')
     expect(sent!.command).not.toContain('-C /work/repo')
   })
 

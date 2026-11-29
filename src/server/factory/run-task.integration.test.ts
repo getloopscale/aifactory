@@ -1365,8 +1365,8 @@ describe('runTask', () => {
     expect(network.some((command) => command.includes(' push origin '))).toBe(true)
     for (const command of network) {
       expect(factoryNetworkStep(command)).toBe(true)
-      expect(command).toContain("-c 'remote.origin.url=https://github.com/paulo/app.git'")
-      expect(command).toContain("-c 'core.hooksPath=/dev/null'")
+      expect(command).toContain('-c remote.origin.url=https://github.com/paulo/app.git')
+      expect(command).toContain('-c core.hooksPath=/dev/null')
       expect(command).not.toContain(' -C ')
     }
   })

@@ -119,7 +119,7 @@ describe('openSessionPullRequest', () => {
     const network = backend.commands.filter((c) => / (fetch|push) /.test(c))
     expect(network).toHaveLength(2)
     for (const command of network) {
-      expect(command).toContain("-c 'remote.origin.url=https://github.com/acme/app.git'")
+      expect(command).toContain('-c remote.origin.url=https://github.com/acme/app.git')
       expect(command).toContain('GIT_CONFIG_GLOBAL=/dev/null')
       expect(command).not.toContain(' -C ')
     }

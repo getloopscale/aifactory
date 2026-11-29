@@ -141,10 +141,13 @@ export function networkGit(repoDir: string, url: string): { prepare: string; git
     `remote.origin.url=${url}`,
   ]
   const git = `GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_DIR=${net} git ${settings
-    .map((setting) => `-c ${shellEscapePosix(setting)}`)
+    .map((setting) => `-c ${shellWord(setting)}`)
     .join(' ')}`
   return { prepare, git }
 }
+
+/** A word as the shell reads it: as it is when it holds nothing a shell treats specially, quoted otherwise. */
+const shellWord = (word: string) => (/^[\w.,/:=@+-]+$/.test(word) ? word : shellEscapePosix(word))
 
 /** The URL the factory's own git uses for `repository` on GitHub. */
 export const githubUrl = (repository: string) => `https://github.com/${repository}.git`
