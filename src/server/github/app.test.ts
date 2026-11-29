@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { CREDENTIAL_RENEWAL_MS } from '../factory/credential-renewal'
 
-import { createGithubApp, TOKEN_LIFE_LEFT_MS, type FetchLike } from './app'
+import { createGithubApp, DELIVERY_PAGE_CEILING, TOKEN_LIFE_LEFT_MS, type FetchLike } from './app'
 import { RateLimited } from './rate-limit'
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', {
@@ -309,6 +309,75 @@ describe('the delivery log', () => {
     }
     expect(await app(fetch).hookDeliveries({ pages: 2 })).toHaveLength(2)
     expect(served).toBe(2)
+  })
+
+  describe('back to a time', () => {
+    const since = new Date('2026-11-04T00:00:00Z')
+    const at = (iso: string, n: number) => ({ ...row(n, `g${n}`, 200), delivered_at: iso })
+    const paged = (pages: (n: number) => object[], last = Infinity) => {
+      let served = 0
+      const fetch: FetchLike = async () => {
+        served += 1
+        return Response.json(pages(served), {
+          headers:
+            served < last
+              ? { link: '<https://api.github.com/app/hook/deliveries?cursor=x>; rel="next"' }
+              : {},
+        })
+      }
+      return { fetch, served: () => served }
+    }
+
+    it('reads past three pages, and stops after the page that holds an older delivery', async () => {
+      const lines: string[] = []
+      const github = paged((n) =>
+        n < 5
+          ? [at('2026-11-04T06:00:00Z', n)]
+          : [at('2026-11-04T00:00:00Z', n), at('2026-11-03T23:59:59Z', 99)],
+      )
+      const found = await app(github.fetch, { log: (l: string) => lines.push(l) }).hookDeliveries({
+        since,
+      })
+      expect(github.served()).toBe(5)
+      expect(found.map((d) => d.guid)).toEqual(['g1', 'g2', 'g3', 'g4', 'g5', 'g99'])
+      expect(lines).toEqual([])
+    })
+
+    it('stops at the last page GitHub has', async () => {
+      const lines: string[] = []
+      const github = paged((n) => [at('2026-11-04T06:00:00Z', n)], 4)
+      const found = await app(github.fetch, { log: (l: string) => lines.push(l) }).hookDeliveries({
+        since,
+      })
+      expect(found).toHaveLength(4)
+      expect(github.served()).toBe(4)
+      expect(lines).toEqual([])
+    })
+
+    it('stops at the ceiling and says how many deliveries it read', async () => {
+      const lines: string[] = []
+      const github = paged((n) => [at('2026-11-04T06:00:00Z', n), at('2026-11-04T06:00:00Z', n)])
+      const found = await app(github.fetch, { log: (l: string) => lines.push(l) }).hookDeliveries({
+        since,
+      })
+      expect(github.served()).toBe(DELIVERY_PAGE_CEILING)
+      expect(found).toHaveLength(2 * DELIVERY_PAGE_CEILING)
+      expect(lines.map((l) => JSON.parse(l))).toEqual([
+        {
+          event: 'hook_deliveries_ceiling',
+          pages: DELIVERY_PAGE_CEILING,
+          deliveries: 2 * DELIVERY_PAGE_CEILING,
+          since: since.toISOString(),
+        },
+      ])
+    })
+
+    it('keeps an explicit page limit', async () => {
+      const github = paged((n) => [at('2026-11-04T06:00:00Z', n)])
+      const found = await app(github.fetch, { log: () => {} }).hookDeliveries({ pages: 1, since })
+      expect(found).toHaveLength(1)
+      expect(github.served()).toBe(1)
+    })
   })
 
   it('says what GitHub answered when it cannot list', async () => {

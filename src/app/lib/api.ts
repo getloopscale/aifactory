@@ -22,8 +22,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     },
   })
   const text = await response.text()
-  const data = text ? (JSON.parse(text) as unknown) : undefined
   if (!response.ok) {
+    const data = parseError(text)
     const error = data as { message?: string; error?: { message?: string } | string } | undefined
     const message =
       error?.message ??
@@ -35,7 +35,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       typeof error?.error === 'string' ? error.error : undefined,
     )
   }
-  return data as T
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+/** The body of an error, or undefined when it is empty or not JSON (a proxy's HTML page, plain text). */
+function parseError(text: string): unknown {
+  if (!text) return undefined
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
 }
 
 export const get = <T>(path: string) => request<T>(path)

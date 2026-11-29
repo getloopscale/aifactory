@@ -113,7 +113,8 @@ describe('filing a failure that repeats', () => {
     expect(repository).toBe(EVOLVE.repository)
     expect(issue.labels).toEqual(['factory'])
     expect(issue.body).toContain('push of <sha> rejected after <n> attempts')
-    expect(issue.body).toContain('paulo/app#1')
+    expect(issue.body).not.toContain('paulo/app')
+    expect(issue.body).toMatch(/^- Task \d+, failed at /m)
     expect(await rows()).toMatchObject([
       {
         signature: 'push of <sha> rejected after <n> attempts',

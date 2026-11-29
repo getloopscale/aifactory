@@ -102,7 +102,7 @@ async function mergeDetailOf(
 }
 
 /** Where a merge is, so a failure is recorded at the stage it happened in. */
-type MergeState = { current: 'merge' | 'pr' }
+type MergeState = { current: 'merge' | 'pr'; pullRequestUrl?: string }
 
 /** The stages a merge job writes from: anything else (a cancel, above all) was written by someone else since. */
 const MERGING = ['merge', 'pr'] as const
@@ -145,6 +145,11 @@ export async function mergeTask(
     return await openAndIntegrate(deps, row, detail, state)
   } catch (error) {
     const message = errorMessage(error)
+    const mergedSha = await mergedBeforeError(deps.db, taskId, row.mergedSha)
+    if (mergedSha) {
+      const pullRequestUrl = state.pullRequestUrl ?? ''
+      return mergedDespite(deps.db, taskId, detail, { mergedSha, pullRequestUrl }, message)
+    }
     const recorded = await enterStageFrom(deps.db, taskId, MERGING, 'failed', {
       failedAt: state.current,
       error: message,
@@ -152,6 +157,54 @@ export async function mergeTask(
     if (!recorded) return leftWhileMerging(taskId, state.current)
     return { status: 'failed', stage: state.current, error: message }
   }
+}
+
+/**
+ * The merge this job made before it failed, read again from the task: the work is in the integration branch,
+ * so it is not failed and run again (#797). A task already done (the error came after its delivery) has none.
+ */
+async function mergedBeforeError(
+  db: RunTaskDeps['db'],
+  taskId: number,
+  before: string | null,
+): Promise<string | undefined> {
+  const [now] = await db
+    .select({ stage: task.stage, mergedSha: task.mergedSha })
+    .from(task)
+    .where(eq(task.id, taskId))
+  if (!now?.mergedSha || now.mergedSha === before || now.stage === 'done') return undefined
+  return now.mergedSha
+}
+
+/** Integrated work whose delivery failed after the merge is done, with the error that interrupted it. */
+async function mergedDespite(
+  db: RunTaskDeps['db'],
+  taskId: number,
+  detail: MergeDetail,
+  integrated: { mergedSha: string; pullRequestUrl: string },
+  error: string,
+): Promise<MergeResult> {
+  const { branch, sha } = detail
+  const { mergedSha, pullRequestUrl } = integrated
+  const recorded = await enterStageFrom(
+    db,
+    taskId,
+    MERGING,
+    'done',
+    {
+      branch,
+      sha,
+      pullRequestUrl,
+      costUsd: detail.costUsd,
+      attempts: detail.attempts,
+      ...changeOf(detail),
+      mergedSha,
+      deliveryError: error,
+    },
+    { pullRequestUrl },
+  )
+  if (!recorded) return leftWhileMerging(taskId, 'pr')
+  return { status: 'done', branch, sha, pullRequestUrl, summary: detail.agentSummary }
 }
 
 /** Opens the pull request of the approved commit, integrates it, and delivers it or leaves it waiting. */
@@ -187,6 +240,7 @@ async function openAndIntegrate(
     title: detail.title,
     body: detail.pullRequestBody,
   })
+  state.pullRequestUrl = pull.url
   // Opening the pull request took a call to GitHub; a cancel that came in meanwhile keeps it from being merged.
   if ((await stageNow(deps.db, row.id)) !== 'pr') return leftWhileMerging(row.id, 'pr')
   const integrated = await integrate(work, detail.sha, pull)

@@ -117,7 +117,7 @@ describe('pollWatches while a revert is being opened', () => {
     await getDb().update(watch).set({ status: 'reverting' }).where(eq(watch.id, id))
     checked(run('ci', 'completed', 'failure'))
 
-    expect(await poll()).toEqual({ green: [], red: [], silent: [], waiting: 0 })
+    expect(await poll()).toEqual({ green: [], red: [], silent: [], waiting: 0, errors: [] })
     expect(reverts()).toEqual([])
   })
 })
@@ -127,7 +127,7 @@ describe('pollWatches', () => {
     const id = await watching()
     checked(run('ci', 'completed', 'success'))
 
-    expect(await poll()).toEqual({ green: [id], red: [], silent: [], waiting: 0 })
+    expect(await poll()).toEqual({ green: [id], red: [], silent: [], waiting: 0, errors: [] })
 
     expect(await row(id)).toMatchObject({ status: 'green', revertUrl: null })
     expect((await row(id)).endedAt).not.toBeNull()
@@ -142,7 +142,7 @@ describe('pollWatches', () => {
     const second = await poll()
 
     expect(first.red).toEqual([id])
-    expect(second).toEqual({ green: [], red: [], silent: [], waiting: 0 })
+    expect(second).toEqual({ green: [], red: [], silent: [], waiting: 0, errors: [] })
     expect(reverts()).toHaveLength(1)
     expect(reverts()[0].number).toBe(12)
     expect(reverts()[0].title).toMatch(/^Revert: Add truncate \(#\d+\)$/)
@@ -247,9 +247,31 @@ describe('pollWatches', () => {
     checked(run('ci', 'completed', 'failure'))
     api.fail('firstParent', new Error('GitHub answered 502'))
 
-    await expect(poll()).rejects.toThrow('502')
+    expect((await poll()).errors).toEqual([
+      { id, repository: 'paulo/app', error: 'GitHub answered 502' },
+    ])
 
     expect((await row(id)).status).toBe('watching')
+    expect(reverts()).toEqual([])
+  })
+
+  it('ends a watch silent, with the error, when its checks could not be read for the whole window', async () => {
+    const stuck = await watching(new Date('2026-11-04T10:00:00Z'))
+    api.fail('commitChecks', new Error('No commit found for SHA'))
+
+    const result = await poll({
+      now: () => new Date('2026-11-04T11:30:00Z'),
+      windowMs: 60 * 60_000,
+    })
+
+    expect(result.silent).toEqual([stuck])
+    expect(result.errors).toEqual([
+      { id: stuck, repository: 'paulo/app', error: 'No commit found for SHA' },
+    ])
+    expect(await row(stuck)).toMatchObject({
+      status: 'silent',
+      detail: 'the checks could not be read after 60 minutes: No commit found for SHA',
+    })
     expect(reverts()).toEqual([])
   })
 
@@ -257,7 +279,7 @@ describe('pollWatches', () => {
     const id = await watching()
     await getDb().update(watch).set({ status: 'green' }).where(eq(watch.id, id))
     checked(run('ci', 'completed', 'failure'))
-    expect(await poll()).toEqual({ green: [], red: [], silent: [], waiting: 0 })
+    expect(await poll()).toEqual({ green: [], red: [], silent: [], waiting: 0, errors: [] })
     expect(reverts()).toEqual([])
   })
 

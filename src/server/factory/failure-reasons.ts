@@ -15,3 +15,10 @@ export const BLOCKED_NO_CHANGE =
 
 /** The agent left the repository as it found it. */
 export const NO_CHANGE = 'the agent made no change to the repository'
+
+/**
+ * How the handover of approved work that changes the agents' configuration or the quality gates starts its
+ * reason (`heldFor`). The work passed its checks and its review, so it is a wait the factory was designed to
+ * have, never a failure: the coordinator reads it from here.
+ */
+export const HELD_FOR_A_PERSON = 'it changes what the factory never integrates on its own'
