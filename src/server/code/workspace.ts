@@ -110,7 +110,14 @@ export function liveWorkspace(sessionId: string) {
 type Opening = Pick<CodeSession, 'id' | 'repository' | 'baseBranch' | 'workBranch' | 'snapshotId'> &
   Partial<Pick<CodeSession, 'sandboxId'>>
 
-async function refuseUnlessAllowed(deps: WorkspaceDeps, session: Opening): Promise<void> {
+/**
+ * Throws `WorkspaceRefused` unless the factory may write to the session's repository and branches: a repository
+ * name, two branch names, not the knowledge repository, enabled by the owner.
+ */
+export async function refuseUnlessAllowed(
+  deps: Pick<WorkspaceDeps, 'store'>,
+  session: Pick<Opening, 'repository' | 'baseBranch' | 'workBranch'>,
+): Promise<void> {
   const name = session.repository
   if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(name)) {
     throw new WorkspaceRefused(name, 'not a repository name')
@@ -162,7 +169,8 @@ export async function openWorkspace(deps: WorkspaceDeps, session: Opening): Prom
     open.set(session.id, { workspace, baseBranch: session.baseBranch })
     return workspace
   } catch (error) {
-    await created.stop().catch(() => undefined)
+    // Nothing replaced the snapshot this sandbox was restored from, so it is still the session's work.
+    await created.stop({ keepOrigin: true }).catch(() => undefined)
     throw error
   }
 }
@@ -228,7 +236,8 @@ async function captureDiff(
 /**
  * Saves the disk, keeps the snapshot id on the session and stops the sandbox. A provider's snapshot stops the
  * sandbox itself, so a stop that fails after a saved snapshot is not an error. When the snapshot cannot be kept
- * the sandbox is stopped anyway, the error is thrown and the session is not marked saved.
+ * the sandbox is stopped anyway, keeping the snapshot it was restored from, the error is thrown and the session is
+ * not marked saved.
  */
 export async function closeWorkspace(
   deps: Pick<WorkspaceDeps, 'store'>,
@@ -240,14 +249,15 @@ export async function closeWorkspace(
   open.delete(session.id)
   workspace.feed.stop()
   if (!sandbox.snapshot) {
-    await sandbox.stop().catch(() => undefined)
+    await sandbox.stop({ keepOrigin: true }).catch(() => undefined)
     throw new Error('this sandbox provider cannot snapshot, so the workspace was not saved')
   }
   let snapshotId: string
   try {
     snapshotId = await sandbox.snapshot()
   } catch (error) {
-    await sandbox.stop().catch(() => undefined)
+    // The session still names the snapshot this sandbox was restored from, so it must outlive the sandbox.
+    await sandbox.stop({ keepOrigin: true }).catch(() => undefined)
     throw new Error(`the workspace was not saved: ${errorMessage(error)}`)
   }
   try {

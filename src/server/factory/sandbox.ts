@@ -99,6 +99,9 @@ export function terminalOutput() {
 /** A file to write into a sandbox: its absolute path there and what it holds. */
 export type SandboxFile = { path: string; content: string | Buffer }
 
+/** How a sandbox stops: `keepOrigin` keeps the snapshot it was restored from, which a stop otherwise frees. */
+export type StopOptions = { keepOrigin?: boolean }
+
 /**
  * A running sandbox: the LoopZero `SandboxBackend` the agent tools and the factory talk to, plus the
  * way to stop it. `SandboxBackend` has no lifecycle and no network policy, so both live here.
@@ -107,7 +110,11 @@ export type IsolatedSandbox = {
   backend: SandboxBackend
   /** The provider's id of the sandbox, when it has one a later `reconnect` can use. */
   id?: string
-  stop(): Promise<void>
+  /**
+   * Stops the sandbox. A sandbox restored from a snapshot frees that snapshot once it stops, unless `keepOrigin`
+   * says the snapshot is still the only copy of the work: a stop on an error path, where nothing replaced it.
+   */
+  stop(options?: StopOptions): Promise<void>
   /**
    * Saves the disk and stops the sandbox, and returns what `restore` needs. The sandbox is gone
    * afterwards. A provider that cannot do this leaves it out, and a task that asks a question

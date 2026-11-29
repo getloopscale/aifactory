@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { ActionRefused, conflictNote, rerunChecksOf, type RerunApi } from './actions'
+import {
+  ActionRefused,
+  conflictNote,
+  rerunChecksOf,
+  retry,
+  type ActionDeps,
+  type RerunApi,
+} from './actions'
 import { bareSha } from '../coordinator/apply'
 
 describe('conflictNote', () => {
@@ -97,5 +104,63 @@ describe('the follow-up of a pull request review', () => {
     expect(linear.title + linear.body).not.toContain('-3')
     expect(followUpText({ ...base, issueNumber: -3 }).body).not.toContain('-3')
     expect(followUpText({ ...base, issueNumber: 7 }).title).toContain('#7')
+  })
+})
+
+describe('retry', () => {
+  /** A query of any shape that ends in `rows`: every step returns the chain, and awaiting it gives the rows. */
+  const chain = (rows: () => unknown[]): unknown =>
+    new Proxy(() => undefined, {
+      get: (_t, key) =>
+        key === 'then'
+          ? (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
+              Promise.resolve().then(rows).then(resolve, reject)
+          : () => chain(rows),
+    })
+
+  const setup = (opts: { claimed: boolean; deleteFails?: boolean }) => {
+    const seen: string[] = []
+    const row = { id: 7, stage: 'failed', repository: 'o/r', issueNumber: 42, headSha: 'abc' }
+    const tx = {
+      update: () => {
+        seen.push('claim')
+        return chain(() => (opts.claimed ? [{ id: 7 }] : []))
+      },
+      insert: () => chain(() => [{ id: 3 }]),
+      select: () => chain(() => []),
+    }
+    const deps = {
+      db: { select: () => chain(() => [row]) },
+      github: { installationToken: async () => ({ token: 't' }) },
+      api: {
+        deleteBranch: async (_r: string, _t: string, branch: string) => {
+          seen.push(`delete ${branch}`)
+          if (opts.deleteFails) throw new Error('GitHub refused')
+        },
+      },
+      inTransaction: async (work: (tx: never, enqueue: unknown) => Promise<unknown>) =>
+        work(tx as never, async () => {
+          seen.push('queue')
+        }),
+    } as unknown as ActionDeps
+    return { deps, seen }
+  }
+
+  it('refuses a stale stage without deleting the branch', async () => {
+    const { deps, seen } = setup({ claimed: false })
+    await expect(retry(deps, 7)).rejects.toThrow(ActionRefused)
+    expect(seen).toEqual(['claim'])
+  })
+
+  it('claims the stage before deleting the branch and queueing the run', async () => {
+    const { deps, seen } = setup({ claimed: true })
+    await expect(retry(deps, 7)).resolves.toEqual({ decisionId: 3 })
+    expect(seen).toEqual(['claim', 'delete factory/42', 'queue'])
+  })
+
+  it('does not queue a run when the branch cannot be deleted', async () => {
+    const { deps, seen } = setup({ claimed: true, deleteFails: true })
+    await expect(retry(deps, 7)).rejects.toThrow('GitHub refused')
+    expect(seen).toEqual(['claim', 'delete factory/42'])
   })
 })

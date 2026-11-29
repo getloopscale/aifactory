@@ -8292,7 +8292,12 @@ describe('runTask merging the integration branch before integrating (#227)', () 
 
   /** The work approved at `abc123def`, behind the integration branch, which is at `base`. */
   function behind(
-    options: { conflict?: boolean; integrationExit?: number; baseExit?: number } = {},
+    options: {
+      conflict?: boolean
+      integrationExit?: number
+      baseExit?: number
+      documents?: boolean
+    } = {},
   ) {
     let merged = false
     let agentRan = false
@@ -8303,6 +8308,9 @@ describe('runTask merging the integration branch before integrating (#227)', () 
       sandbox: new FakeSandbox(
         changed((command) => {
           if (command.includes('rev-parse FETCH_HEAD')) return { stdout: `${base}\n` }
+          if (options.documents && command.includes('ls-files -z')) {
+            return { stdout: 'AGENTS.md\0src/truncate.js\0' }
+          }
           if (command.includes('merge-base --is-ancestor')) return { exitCode: 1 }
           if (command.includes('merge --no-edit')) {
             if (options.conflict) return { exitCode: 1, stdout: 'CONFLICT' }
@@ -8348,6 +8356,29 @@ describe('runTask merging the integration branch before integrating (#227)', () 
     const approvals = await getDb().select().from(review).where(eq(review.taskId, id))
     expect(approvals.at(-1)).toMatchObject({ sha: merge, verdict: 'approve' })
     expect(approvals.at(-1)!.summary).toContain('was clean')
+  })
+
+  it('keeps the approval, not the lens row stored after it, for the merge commit (#870)', async () => {
+    vi.stubEnv('FACTORY_LENS_MODE', 'trial')
+    await configured()
+    const id = await seedTask()
+    const world = behind({ documents: true })
+    const reviewer = reviewerSaying(
+      verdictJson('approve'),
+      verdictJson('changes', [{ severity: 'major', file: 'AGENTS.md', issue: 'stale table' }]),
+    )
+
+    const result = await runTask(deps(world.sandbox, { reviewer }), id)
+    vi.unstubAllEnvs()
+
+    expect(result).toMatchObject({ status: 'done', sha: merge })
+    const rows = await getDb().select().from(review).where(eq(review.taskId, id))
+    const approval = rows.find((r) => r.sha !== merge && !r.reviewer.startsWith('lens:'))!
+    expect(rows.some((r) => r.reviewer.startsWith('lens:'))).toBe(true)
+    const kept = rows.at(-1)!
+    expect(kept).toMatchObject({ sha: merge, verdict: 'approve', reviewer: approval.reviewer })
+    expect(kept.summary).toContain(approval.summary)
+    expect(kept.findings).toEqual(approval.findings)
   })
 
   it('fails the run, naming the check, when an integration check fails on the merge and passes on the base', async () => {
