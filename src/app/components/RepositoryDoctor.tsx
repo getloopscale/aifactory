@@ -126,11 +126,11 @@ export function RepositoryDoctor({
     }
   }
 
+  // The read ends the wait however it ends: an error equal to the one shown, or a 401, changes no state.
   function again() {
     setLoading(true)
-    resource.reload()
+    void resource.reload().finally(() => setLoading(false))
   }
-  useEffect(() => setLoading(false), [resource.data, resource.error])
 
   const rows = report?.items.filter((i) => i.status !== 'ok') ?? []
   // A report stored before families existed has none: its items are the operation ones.
