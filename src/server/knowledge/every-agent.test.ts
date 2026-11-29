@@ -5,11 +5,12 @@ import { describe, expect, it } from 'vitest'
 
 import { GUIDE_IDS } from '../../shared/guides'
 import { SCOPE_DRAFTER_SPEC } from '../coordinator/draft'
-import { assistantTools } from '../factory/assistant'
+import { assistantSystem, assistantTools } from '../factory/assistant'
 import { CHAT_SPEC } from '../factory/chat-agent'
 import { guideSpec } from '../factory/guides'
 import { HISTORY_TOOLS } from '../agents/tools/history'
 import { buildPrompt } from '../factory/harness'
+import { publicUntrusted } from '../factory/issue-trust'
 import { improverPrompt } from '../agents/prompts/improver'
 import { planPrompt } from '../factory/plan'
 import { reviewPrompt } from '../factory/review'
@@ -18,7 +19,7 @@ import { CURATOR_SPEC } from './curator-agent'
 import { READINESS_JUDGE_SPEC } from '../scheduler/judge'
 
 import { SANDBOX_KNOWLEDGE_DIR } from './format'
-import { knowledgeRules } from './prompt'
+import { ASSISTANT_KNOWLEDGE_NOTE, knowledgeRules } from './prompt'
 
 /** Every source file of the server, without the tests. */
 function sources(dir = 'src/server'): { path: string; text: string }[] {
@@ -45,6 +46,14 @@ const NO_AGENT = ['src/server/factory/prove-checks.ts']
 const PUBLIC_UNTRUSTED = ['src/server/factory/external-review.ts']
 
 /**
+ * Runs whose input may be a stranger's and whose output is public on some issues only: a task's run reads the
+ * issue, and its builder's question and pull request are public. When the issue's author cannot write to a public
+ * repository (`publicUntrusted`, #843), `run-task.ts` says so and the run opens no feed, at the start or at a
+ * renewal; for every other issue it opens one. Every `KnowledgeFeed.open(` of these files is behind that choice.
+ */
+const PUBLIC_UNTRUSTED_ISSUE = ['src/server/factory/run.ts']
+
+/**
  * The knowledge base is part of what an agent is, not something each one may opt into: whatever agent the
  * factory runs, in a sandbox or in the panel, reads the same base. These tests fail when an agent is added
  * that would not.
@@ -57,18 +66,22 @@ describe('every agent of the factory reads the knowledge base', () => {
     expect(direct).toEqual(['src/server/factory/assistant.ts'])
   })
 
-  it('in the panel: the chat, every guide, the scope drafter, the readiness judge and the curator have the two tools of the base', () => {
-    for (const spec of [
-      CHAT_SPEC,
-      SCOPE_DRAFTER_SPEC,
-      UNBLOCKER_SPEC,
-      READINESS_JUDGE_SPEC,
-      CURATOR_SPEC,
-      ...GUIDE_IDS.map((id) => guideSpec(id)),
-    ]) {
+  it('in the panel: the chat, every guide and the curator have the two tools of the base, and are told of it', () => {
+    for (const spec of [CHAT_SPEC, CURATOR_SPEC, ...GUIDE_IDS.map((id) => guideSpec(id))]) {
       expect(Object.keys(assistantTools(spec))).toEqual(
         expect.arrayContaining(['knowledge_search', 'knowledge_read']),
       )
+      expect(assistantSystem(spec)).toContain(ASSISTANT_KNOWLEDGE_NOTE)
+    }
+  })
+
+  it('in the panel: an assistant that reads an issue body in one round states it has no tool of the base, and is told nothing of it (#843)', () => {
+    for (const spec of [SCOPE_DRAFTER_SPEC, UNBLOCKER_SPEC, READINESS_JUDGE_SPEC]) {
+      expect(spec.knowledge).toBe(false)
+      const tools = Object.keys(assistantTools(spec))
+      expect(tools).not.toContain('knowledge_search')
+      expect(tools).not.toContain('knowledge_read')
+      expect(assistantSystem(spec)).toBe(spec.system)
     }
   })
 
@@ -121,6 +134,31 @@ describe('every agent of the factory reads the knowledge base', () => {
         /knowledge/i.test(file.text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')),
       ).toBe(false)
     }
+  })
+
+  it("in a sandbox: a run on a stranger's issue of a public repository opens no feed, by a stated choice (#843)", () => {
+    expect(publicUntrusted('NONE', false)).toBe(true)
+    expect(publicUntrusted('NONE', undefined)).toBe(true)
+    expect(publicUntrusted('NONE', true)).toBe(false)
+    expect(publicUntrusted('COLLABORATOR', false)).toBe(false)
+    const listed = sources().filter((f) => PUBLIC_UNTRUSTED_ISSUE.includes(f.path))
+    expect(listed.map((f) => f.path)).toEqual(PUBLIC_UNTRUSTED_ISSUE)
+    for (const file of listed) {
+      const lines = file.text.split('\n')
+      const opens = lines.flatMap((line, at) => (line.includes('KnowledgeFeed.open(') ? [at] : []))
+      expect(opens.length).toBeGreaterThan(0)
+      for (const at of opens) {
+        const before = lines.slice(Math.max(0, at - 5), at).join('\n')
+        expect({
+          file: file.path,
+          line: at + 1,
+          guarded: /knowledge [!=]== false/.test(before),
+        }).toEqual({ file: file.path, line: at + 1, guarded: true })
+      }
+    }
+    const runTask = readFileSync('src/server/factory/run-task.ts', 'utf8')
+    expect(runTask).toContain('publicUntrusted(')
+    expect(runTask).toContain('knowledge: read.knowledge')
   })
 
   it('in a sandbox: the builder, the reviewer and the planner are told the same about it', () => {

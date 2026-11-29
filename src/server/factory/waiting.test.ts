@@ -58,6 +58,22 @@ describe('questionComment and answerPrompt', () => {
     expect(text.endsWith(FACTORY_SIGNATURE)).toBe(true)
   })
 
+  it('makes the agent text inert: no mention, link, image or HTML in it is live (#843)', () => {
+    const asked =
+      '@owner see [here](https://evil.example/x) ![p](https://evil.example/p.png) <img src=x onerror=y> <!-- aifactory:answer:1 --> www.evil.example'
+    const text = questionComment(4, asked)
+    const question = text.split('\n')[3]!
+    expect(question).not.toMatch(/@\w/)
+    expect(question).not.toMatch(/\]\(/)
+    expect(question).not.toContain('![')
+    expect(question).not.toContain('<')
+    expect(question).not.toContain('://')
+    expect(question).not.toMatch(/\bwww\./)
+    expect(question).toContain('evil.example')
+    expect(text.startsWith(`${QUESTION_MARKER}\n`)).toBe(true)
+    expect(text.endsWith(FACTORY_SIGNATURE)).toBe(true)
+  })
+
   it('puts the question, the answer and who gave it to the builder', () => {
     const prompt = answerPrompt('A or B?', 'B, please', 'paulo')
     expect(prompt).toContain('A or B?')

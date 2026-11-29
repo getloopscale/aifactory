@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { issueTextHash } from '../factory/issue-trust'
+
 /** The label that asks the factory to take an issue. */
 export const FACTORY_LABEL = 'factory'
 
@@ -12,6 +14,7 @@ const issuesPayload = z.object({
   issue: z.object({
     number: z.number().int(),
     title: z.string(),
+    body: z.string().nullable().optional(),
     labels: z.array(z.object({ name: z.string() })).default([]),
   }),
   repository: repositoryPayload,
@@ -312,6 +315,8 @@ export type IngressDecision =
       repository: string
       issueNumber: number
       issueTitle: string
+      /** The hash of the title and body the delivery carries: what was labelled (`issueTextHash`, #843). */
+      issueTextHash: string
       /** Who added the label or opened the issue, when the delivery names a sender. */
       actorLogin: string | null
     }
@@ -359,6 +364,7 @@ function decideIssues(payload: unknown): IngressDecision {
     repository: repository.full_name,
     issueNumber: issue.number,
     issueTitle: issue.title,
+    issueTextHash: issueTextHash(issue.title, issue.body),
     actorLogin: senderPayload.safeParse(payload).data?.sender.login ?? null,
   } as const
 
