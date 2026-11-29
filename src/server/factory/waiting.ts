@@ -183,7 +183,7 @@ export async function pollAnswers(deps: PollDeps): Promise<PollResult> {
         questionId: q.id,
       })
       if (failed) {
-        if (q.snapshotId) await deps.deleteSnapshot?.(q.snapshotId).catch(() => {})
+        await dropSnapshot(deps, q)
         result.expired.push(q.id)
       } else if ((await stageOf(deps.db, q.taskId)) === 'cancelled') {
         await freeSnapshot(deps, q, now)
@@ -214,6 +214,32 @@ export async function pollAnswers(deps: PollDeps): Promise<PollResult> {
 async function stageOf(db: Database, taskId: number): Promise<string | undefined> {
   const [row] = await db.select({ stage: task.stage }).from(task).where(eq(task.id, taskId))
   return row?.stage
+}
+
+/**
+ * Deletes the snapshot of a task that just failed: nothing resumes it. A delete that fails does not fail the pass,
+ * and is logged with the task and the snapshot, since nothing tries it again (#1070).
+ */
+export async function dropSnapshot(
+  deps: Pick<PollDeps, 'deleteSnapshot'>,
+  q: Pick<typeof question.$inferSelect, 'id' | 'taskId' | 'snapshotId'>,
+  log: (line: string) => void = (line) => console.warn(line),
+): Promise<void> {
+  const { snapshotId } = q
+  if (!snapshotId || !deps.deleteSnapshot) return
+  try {
+    await deps.deleteSnapshot(snapshotId)
+  } catch (error) {
+    log(
+      JSON.stringify({
+        event: 'snapshot_delete_failed',
+        taskId: q.taskId,
+        questionId: q.id,
+        snapshotId,
+        error: String(error),
+      }),
+    )
+  }
 }
 
 /** How long after its question expired a cancelled task's snapshot is still tried, once per pass, before it is forgotten. */
