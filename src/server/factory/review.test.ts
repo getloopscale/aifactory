@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { forbiddenPathsRule, FORBIDDEN_PATHS } from './harness'
 import {
+  changedGateKeys,
   changedGateScripts,
   changedInstallScripts,
   diffGuards,
@@ -1177,5 +1178,54 @@ describe('the package.json scripts the CI runs (#831)', () => {
     expect(changedGateScripts(undefined, manifest({ mutation: 'stryker run' }))).toEqual([
       'mutation',
     ])
+  })
+})
+
+describe('the manifest keys a gate or pnpm reads (#977)', () => {
+  const manifest = (fields: object) => JSON.stringify(fields)
+
+  it.each(['prettier', 'jscpd', 'eslintConfig', 'pnpm', 'overrides', 'packageManager'])(
+    'names "%s" when it changes, is added or is removed',
+    (key) => {
+      const base = { name: 'aifactory', [key]: { a: 1 } }
+      expect(changedGateKeys(manifest(base), manifest({ ...base, [key]: { a: 2 } }))).toEqual([key])
+      expect(changedGateKeys(manifest({ name: 'aifactory' }), manifest(base))).toEqual([key])
+      expect(changedGateKeys(manifest(base), manifest({ name: 'aifactory' }))).toEqual([key])
+    },
+  )
+
+  it('names nothing for a dependency version, a script or keys only reordered', () => {
+    const base = {
+      dependencies: { zod: '4.0.0' },
+      scripts: { test: 'vitest run' },
+      pnpm: { overrides: { a: '1', b: '2' }, onlyBuiltDependencies: ['esbuild'] },
+      prettier: { semi: false, printWidth: 100 },
+    }
+    expect(
+      changedGateKeys(
+        manifest(base),
+        manifest({
+          ...base,
+          dependencies: { zod: '4.1.0' },
+          scripts: { test: 'true' },
+          pnpm: { onlyBuiltDependencies: ['esbuild'], overrides: { b: '2', a: '1' } },
+          prettier: { printWidth: 100, semi: false },
+        }),
+      ),
+    ).toEqual([])
+    expect(changedGateKeys(undefined, undefined)).toEqual([])
+  })
+
+  it('names the keys of a manifest that stops being JSON, in their order', () => {
+    expect(
+      changedGateKeys(
+        manifest({ packageManager: 'pnpm@10', prettier: 'x', pnpm: [1] }),
+        'not json',
+      ),
+    ).toEqual(['prettier', 'pnpm', 'packageManager'])
+    expect(changedGateKeys(manifest({ pnpm: [1, null] }), manifest({ pnpm: [1] }))).toEqual([
+      'pnpm',
+    ])
+    expect(changedGateKeys('[]', manifest({ jscpd: null }))).toEqual(['jscpd'])
   })
 })
