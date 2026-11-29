@@ -43,7 +43,7 @@ const stamp = (line: string) => `2026-11-11T17:30:19.5575638Z ${line}`
 
 describe('promotionPullRequests', () => {
   it('watches workspace into develop, develop into the release branch, and the version pull request', () => {
-    expect(promotionPullRequests('main')).toEqual([
+    expect(promotionPullRequests('workspace', 'main')).toEqual([
       { head: 'workspace', base: 'develop' },
       { head: 'develop', base: 'main' },
       { head: 'changeset-release/main', base: 'main' },
@@ -51,11 +51,15 @@ describe('promotionPullRequests', () => {
   })
 
   it('follows a release branch that is not main', () => {
-    expect(promotionPullRequests('release').map((p) => p.base)).toEqual([
+    expect(promotionPullRequests('workspace', 'release').map((p) => p.base)).toEqual([
       'develop',
       'release',
       'release',
     ])
+  })
+
+  it('watches the integration branch the repository chose into develop', () => {
+    expect(promotionPullRequests('trunk', 'main')[0]).toEqual({ head: 'trunk', base: 'develop' })
   })
 })
 
