@@ -1312,6 +1312,7 @@ export const ptBR: Copy = {
       revert: 'Uma reversão nunca foi confirmada',
       back_merge: 'Um back-merge tem conflito e nada vai fazer o merge dele',
       handoff_merge: 'Um trabalho reservado para uma pessoa foi mergeado, e não por uma pessoa',
+      review_send_back: 'Uma revisão pediu mudanças, e o GitHub impediu que a tarefa voltasse',
     },
     openOnGithub: 'Abrir no GitHub',
     assistProvider: {

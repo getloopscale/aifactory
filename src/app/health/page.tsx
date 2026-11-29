@@ -27,8 +27,8 @@ import { useResource } from '../lib/live'
 type Action = 'retry' | 'resume' | 'delete_snapshot' | 'mark_revert_unknown' | 'accept_merge'
 
 /** The kinds of finding that link to GitHub, and those a person resolves from the panel. */
-type Linked = 'back_merge' | 'handoff_merge'
-type Actionable = Exclude<FindingView['subject'], 'back_merge' | 'queue'>
+type Linked = 'back_merge' | 'handoff_merge' | 'review_send_back'
+type Actionable = Exclude<FindingView['subject'], 'back_merge' | 'review_send_back' | 'queue'>
 
 /**
  * What a person does about each kind of finding; the words come from the dictionary. A stalled queue has
@@ -36,6 +36,8 @@ type Actionable = Exclude<FindingView['subject'], 'back_merge' | 'queue'>
  * conflicts is resolved on GitHub, so its finding links there and has no button: the factory clears it once
  * the conflict is gone. Work held for a person that GitHub merged on someone else's account is read there too:
  * its finding links to the pull request, and its button accepts the merge, which integrates the task from it.
+ * A review GitHub kept from being sent back links to its pull request as well: the send-back is made from the
+ * task's page, and it ends the finding.
  */
 const ACTION: Record<Actionable, Action> = {
   run: 'retry',
@@ -47,10 +49,10 @@ const ACTION: Record<Actionable, Action> = {
 }
 
 const linked = (subject: FindingView['subject']): subject is Linked =>
-  subject === 'back_merge' || subject === 'handoff_merge'
+  subject === 'back_merge' || subject === 'handoff_merge' || subject === 'review_send_back'
 
 const actionable = (subject: FindingView['subject']): subject is Actionable =>
-  subject !== 'back_merge' && subject !== 'queue'
+  subject !== 'back_merge' && subject !== 'review_send_back' && subject !== 'queue'
 
 function FindingRow({ finding, onDone }: { finding: FindingView; onDone: () => void }) {
   const { t } = useCopy()

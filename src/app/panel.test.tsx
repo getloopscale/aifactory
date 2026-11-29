@@ -1192,6 +1192,44 @@ describe('health', () => {
     confirm.mockRestore()
   })
 
+  it('shows a review GitHub kept from being sent back with its pull request and no button (#1083)', async () => {
+    serve({
+      'GET /api/panel/health': report({
+        findings: [
+          found({
+            id: 8,
+            kind: 'orphaned',
+            subject: 'review_send_back',
+            taskId: 5,
+            taskTitle: 'Hold the gates',
+            ref: 'https://github.com/o/r/pull/12',
+            detail: 'alice asked for changes on the pull request, and the task was not sent back',
+          }),
+        ],
+      }),
+    })
+    render(
+      <MemoryRouter>
+        <HealthPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          'A review asked for changes, and GitHub kept the task from being sent back',
+        ),
+      ).toBeDefined(),
+    )
+    expect(screen.getByRole('link', { name: 'Open it on GitHub' }).getAttribute('href')).toBe(
+      'https://github.com/o/r/pull/12',
+    )
+    expect(screen.getByRole('link', { name: 'Hold the gates' }).getAttribute('href')).toBe(
+      '/tasks/5',
+    )
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
   it('does not act when the person declines the confirmation', async () => {
     const calls = serve({
       'GET /api/panel/health': report({
