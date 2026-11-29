@@ -1,5 +1,5 @@
 import { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
-import { Sandbox, Snapshot, type NetworkPolicy } from '@vercel/sandbox'
+import { APIError, Sandbox, Snapshot, type NetworkPolicy } from '@vercel/sandbox'
 
 import type { IsolatedSandbox, IsolatedSandboxProvider, SandboxSpec } from './sandbox'
 import { assertIsolated, ImageRefused } from './sandbox'
@@ -130,7 +130,17 @@ export function vercelSandboxProvider(): IsolatedSandboxProvider {
         .map((s) => ({ id: s.id, createdAt: new Date(s.createdAt), sizeBytes: s.sizeBytes }))
     },
     async deleteSnapshot(snapshotId) {
-      await (await Snapshot.get({ snapshotId, ...vercelCredentials() })).delete()
+      try {
+        await (await Snapshot.get({ snapshotId, ...vercelCredentials() })).delete()
+      } catch (error) {
+        // A snapshot that no longer exists (it expired, or was deleted) is what the caller asked for.
+        if (!snapshotGone(error)) throw error
+      }
     },
   }
+}
+
+/** Whether the Vercel API refused a call because the snapshot does not exist. */
+export function snapshotGone(error: unknown): boolean {
+  return error instanceof APIError && error.response.status === 404
 }

@@ -1145,6 +1145,39 @@ describe('health', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
+  it('shows held work the App merged with its pull request on GitHub and no button (#1073)', async () => {
+    serve({
+      'GET /api/panel/health': report({
+        findings: [
+          found({
+            id: 7,
+            subject: 'handoff_merge',
+            taskId: 5,
+            taskTitle: 'Hold the gates',
+            ref: 'https://github.com/o/r/pull/12',
+            detail:
+              "This work was held for a person to read and merge, and the factory's own App merged it",
+          }),
+        ],
+      }),
+    })
+    render(
+      <MemoryRouter>
+        <HealthPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() =>
+      expect(
+        screen.getByText('Work held for a person was merged, and not by a person'),
+      ).toBeDefined(),
+    )
+    expect(screen.getByRole('link', { name: 'Open it on GitHub' }).getAttribute('href')).toBe(
+      'https://github.com/o/r/pull/12',
+    )
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
   it('does not act when the person declines the confirmation', async () => {
     const calls = serve({
       'GET /api/panel/health': report({

@@ -18,6 +18,7 @@ import { CONFLICT_NOTE_OPENING, withConflictFiles } from '../factory/merge-base'
 import { release as promote, ReleaseRefused } from '../factory/deliver'
 import type { PromotionApi } from '../github/promotion-api'
 import type { GithubApi } from '../github/pulls'
+import { holdPullRequest, pullRequestNumber } from '../factory/pull-request-hold'
 import type { Bump } from '../factory/release'
 import { answerMarker } from '../factory/waiting'
 import { latestSendBackDecision, pendingSendBack } from '../factory/send-back'
@@ -79,7 +80,7 @@ const NOTE_MAX = 4_000
  * cannot queue two runs. A task that runs again is not resolved any more: what the new run finds decides.
  */
 async function requeue(
-  deps: Pick<ActionDeps, 'inTransaction'>,
+  deps: Pick<ActionDeps, 'inTransaction'> & Partial<Pick<ActionDeps, 'github' | 'api'>>,
   taskId: number,
   from: string[],
   kind: 'request_changes' | 'retry' | 'automatic_retry' | 'automatic_changes',
@@ -126,6 +127,18 @@ async function requeue(
     const before = locked
       ? { resolvedSha: locked.resolvedSha, awaitingCiSha: locked.awaitingCiSha }
       : undefined
+    // Read under the lock the stage change takes anyway, so the wait seen is the one the send-back ends.
+    const [waiting] = locked
+      ? [locked]
+      : await tx
+          .select({
+            repository: task.repository,
+            awaitingCiSha: task.awaitingCiSha,
+            pullRequestUrl: task.pullRequestUrl,
+          })
+          .from(task)
+          .where(eq(task.id, taskId))
+          .for('update')
     // A new run ends any wait for the repository's checks: its pull request is not the one that merges.
     const moved = await tx
       .update(task)
@@ -143,6 +156,9 @@ async function requeue(
         `this task cannot be ${kind.endsWith('changes') ? 'sent back' : 'retried'} now`,
       )
     }
+    // Before the run is queued, in this transaction: a run that starts with auto-merge still on pushes a commit
+    // GitHub merges once its checks pass, before the factory verifies or holds it (#1073).
+    const stopped = waiting?.awaitingCiSha ? await stopAutoMerge(deps, waiting) : false
     if (afterClaim) await afterClaim()
     if (kind === 'automatic_retry' || kind === 'automatic_changes') {
       // Nobody decided this one, so no decision is recorded in anybody's name: the intake says it was the
@@ -178,7 +194,9 @@ async function requeue(
       detail: {
         decision: kind,
         note,
-        ...(kind === 'request_changes' ? { decisionId: made.id, restore: before } : {}),
+        ...(kind === 'request_changes'
+          ? { decisionId: made.id, restore: { ...before, autoMerge: stopped } }
+          : {}),
       },
     })
     if (conversation) {
@@ -201,6 +219,70 @@ async function requeue(
     )
     return made.id
   })
+}
+
+/**
+ * Turns off the auto-merge of the pull request a task waits on, before the task runs again (#1073). A pull request
+ * GitHub merged meanwhile refuses the send-back: the work is integrated, and a run would start on it. Says whether
+ * auto-merge was on, so withdrawing the send-back turns it on again (#1082).
+ */
+async function stopAutoMerge(
+  deps: Partial<Pick<ActionDeps, 'github' | 'api'>>,
+  waiting: { repository: string; pullRequestUrl: string | null },
+): Promise<boolean> {
+  const number = pullRequestNumber(waiting.pullRequestUrl)
+  if (number === undefined) return false
+  if (!deps.github || !deps.api) {
+    throw new Error(
+      'a task that waits for its checks is sent back only with GitHub to turn auto-merge off',
+    )
+  }
+  const { token } = await deps.github.installationToken(waiting.repository)
+  // A pull request that is gone (404) has no auto-merge left to stop.
+  const pull = await holdPullRequest(deps.api, waiting.repository, token, number, {
+    draft: false,
+  }).catch((error: unknown) => {
+    if (/^GitHub answered 404\b/.test(error instanceof Error ? error.message : '')) return undefined
+    throw error
+  })
+  if (pull?.merged) {
+    throw new ActionRefused(
+      `this work is already integrated: GitHub merged ${pull.url}, so it is not sent back`,
+    )
+  }
+  return pull?.autoMerge === true
+}
+
+/**
+ * Turns auto-merge on again, pinned to the commit the task waited on, for the withdrawal of a send-back that turned
+ * it off (#1082): without it, `integrate-after-ci` reads a wait nothing will merge and hands the task to a person.
+ * A pull request that is not open, or that GitHub will not put on auto-merge, refuses the withdrawal, so the
+ * transaction gives nothing back and the send-back's run stays queued. It never merges anything itself.
+ */
+async function resumeAutoMerge(
+  deps: Pick<ActionDeps, 'github' | 'api'>,
+  repo: string,
+  pullRequestUrl: string | null,
+  sha: string,
+) {
+  const number = pullRequestNumber(pullRequestUrl)
+  if (number === undefined) return
+  const { token } = await deps.github.installationToken(repo)
+  const pull = await deps.api.readPullRequest(repo, token, number)
+  if (pull.merged || pull.state !== 'open') {
+    throw new ActionRefused(
+      `the pull request ${pull.url} is no longer open, so the wait cannot be given back`,
+    )
+  }
+  if (pull.autoMerge) return
+  try {
+    await deps.api.enableAutoMerge(repo, token, number, sha)
+  } catch (error) {
+    const why = error instanceof Error ? error.message : String(error)
+    throw new ActionRefused(
+      `GitHub would not turn auto-merge on again for ${pull.url}, so the send-back stays: ${why}`,
+    )
+  }
 }
 
 /** Work a failed run left on its branch: what to change, and the decision it came from when a person asked. */
@@ -374,7 +456,8 @@ export async function withdrawSendBack(deps: ActionDeps, taskId: number) {
   const pending = await pendingSendBack(deps.db, taskId)
   const facts: Facts = { ...row, sendBackPending: pending !== undefined }
   mustAllow(facts, 'withdraw_send_back')
-  const { decisionId, back, restore, previous } = pending!
+  const { decisionId, back, previous } = pending!
+  const { autoMerge, ...restore } = pending!.restore
   return deps.inTransaction(async (tx, _enqueueRun, dequeueRun) => {
     const moved = await tx
       .update(task)
@@ -412,6 +495,11 @@ export async function withdrawSendBack(deps: ActionDeps, taskId: number) {
       detail: { ...kept, withdrawnDecisionId: decisionId },
       at: previous.at,
     })
+    // Last, once the run is withdrawn: a refusal of GitHub rolls all of it back. An intake written before it said
+    // whether auto-merge was on was sent back with it turned off, as every send-back of a wait since #1073 was.
+    if (restore.awaitingCiSha && autoMerge !== false) {
+      await resumeAutoMerge(deps, row.repository, row.pullRequestUrl, restore.awaitingCiSha)
+    }
     return { decisionId: made.id, stage: back }
   })
 }

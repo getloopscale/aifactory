@@ -570,6 +570,20 @@ describe('a sandbox restored from a snapshot', () => {
   })
 })
 
+describe('the delete of a snapshot', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('takes a snapshot E2B no longer has as deleted, and passes any other failure on', async () => {
+    const deleted = vi.spyOn(Sandbox, 'deleteSnapshot').mockResolvedValueOnce(false)
+    const provider = e2bSandboxProvider({ E2B_API_KEY: 'k' })
+    await expect(provider.deleteSnapshot!('snap-gone')).resolves.toBeUndefined()
+    expect(deleted).toHaveBeenCalledWith('snap-gone', { apiKey: 'k' })
+
+    deleted.mockRejectedValueOnce(new SandboxError('server error'))
+    await expect(provider.deleteSnapshot!('snap-x')).rejects.toBeInstanceOf(SandboxError)
+  })
+})
+
 describe('the snapshots E2B lists', () => {
   afterEach(() => vi.restoreAllMocks())
 

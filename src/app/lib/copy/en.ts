@@ -1012,6 +1012,7 @@ export const en = {
       snapshot: 'A snapshot nothing needs',
       revert: 'A revert was never confirmed',
       back_merge: 'A back-merge conflicts and nothing will merge it',
+      handoff_merge: 'Work held for a person was merged, and not by a person',
     },
     openOnGithub: 'Open it on GitHub',
     assistProvider: {

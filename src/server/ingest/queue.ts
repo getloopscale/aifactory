@@ -9,6 +9,7 @@ import { openFollowUpIssue, requestChanges } from '../panel/actions'
 import { githubAppFromEnv } from '../factory/deps'
 import { fetchIssue } from '../github/issues'
 import { createIssuesApi } from '../github/issues-api'
+import { createGithubApi } from '../github/pulls'
 
 import { currentIssueOf, type IssueReader } from './current-issue'
 
@@ -41,7 +42,15 @@ export async function recordAndQueue(
       {
         sendBack: (tx, taskId, note) =>
           requestChanges(
-            { db: tx, inTransaction: (work) => work(tx, (input, key) => enqueue(input, key)) },
+            {
+              db: tx,
+              inTransaction: (work) => work(tx, (input, key) => enqueue(input, key)),
+              // A task waiting for its checks has its auto-merge turned off first (#1073); only it reads the App.
+              get github() {
+                return githubAppFromEnv()
+              },
+              api: createGithubApi(),
+            },
             taskId,
             note,
           ),

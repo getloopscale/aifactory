@@ -5,13 +5,16 @@ import { describe, expect, it } from 'vitest'
 import {
   ActionRefused,
   conflictNote,
+  requestChanges,
   rerunChecksOf,
   resolveFinding,
   retry,
+  withdrawSendBack,
   type ActionDeps,
   type RerunApi,
 } from './actions'
 import { bareSha } from '../coordinator/apply'
+import { FakeGithub, githubAnswered } from '../../test/fake-github'
 
 describe('conflictNote', () => {
   it('is the same note when no file is given', () => {
@@ -271,5 +274,262 @@ describe('retry', () => {
     const { deps, seen } = setup({ claimed: true, deleteFails: true })
     await expect(retry(deps, 7)).rejects.toThrow('GitHub refused')
     expect(seen).toEqual(['claim', 'delete factory/42'])
+  })
+})
+
+describe('a send-back of a task that waits for its checks (#1073)', () => {
+  const chain = (rows: () => unknown[]): unknown =>
+    new Proxy(() => undefined, {
+      get: (_t, key) =>
+        key === 'then'
+          ? (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
+              Promise.resolve().then(rows).then(resolve, reject)
+          : () => chain(rows),
+    })
+
+  const setup = () => {
+    const seen: string[] = []
+    const row = {
+      id: 7,
+      stage: 'done',
+      repository: 'paulo/app',
+      issueNumber: 42,
+      headSha: 'abc123',
+      awaitingCiSha: 'abc123',
+      mergedSha: null,
+      resolvedSha: null,
+      pullRequestUrl: 'https://github.com/paulo/app/pull/12',
+    }
+    const api = new FakeGithub()
+    const repo = api.repo('paulo/app').prepare()
+    repo.heads.set('factory/42', 'abc123')
+    const pull = repo.pullRequest({
+      number: 12,
+      headRef: 'factory/42',
+      baseRef: 'workspace',
+      autoMerge: true,
+      autoMergeSha: 'abc123',
+    })
+    api.before('disableAutoMerge', () => void seen.push('auto-merge off'))
+    const inserted: unknown[] = []
+    const tx = {
+      select: () => chain(() => [row]),
+      update: () => {
+        seen.push('claim')
+        return chain(() => [{ id: 7 }])
+      },
+      insert: () => ({
+        values: (values: unknown) => {
+          inserted.push(values)
+          return chain(() => [{ id: 3 }])
+        },
+      }),
+    }
+    const deps = {
+      db: { select: () => chain(() => [row]) },
+      github: { installationToken: async () => ({ token: 't' }) },
+      api,
+      inTransaction: async (work: (tx: never, enqueue: unknown) => Promise<unknown>) =>
+        work(tx as never, async () => {
+          seen.push('queue')
+        }),
+    } as unknown as ActionDeps
+    return { deps, seen, pull, api, inserted }
+  }
+
+  it('turns auto-merge off on its pull request before the run is queued', async () => {
+    const { deps, seen, pull, inserted } = setup()
+
+    await requestChanges(deps, 7, 'Rename it.')
+
+    expect(seen).toEqual(['claim', 'auto-merge off', 'queue'])
+    expect(pull).toMatchObject({ autoMerge: false, autoMergeSha: undefined })
+    // The intake says so, for a withdrawal to turn it on again (#1082).
+    expect(inserted).toContainEqual(
+      expect.objectContaining({
+        stage: 'intake',
+        detail: expect.objectContaining({
+          restore: { resolvedSha: null, awaitingCiSha: 'abc123', autoMerge: true },
+        }),
+      }),
+    )
+  })
+
+  it('queues no run when GitHub will not turn auto-merge off', async () => {
+    const { deps, seen, api, pull } = setup()
+    api.fail('disableAutoMerge', githubAnswered(502, 'changing paulo/app#12'))
+
+    await expect(requestChanges(deps, 7, 'Rename it.')).rejects.toThrow(/502/)
+
+    expect(seen).not.toContain('queue')
+    expect(pull.autoMerge).toBe(true)
+  })
+
+  it('refuses when GitHub merged the pull request meanwhile', async () => {
+    const { deps, seen, pull } = setup()
+    Object.assign(pull, { state: 'closed', merged: true, mergeCommitSha: 'm1', autoMerge: false })
+
+    await expect(requestChanges(deps, 7, 'Rename it.')).rejects.toThrow(
+      /already integrated: GitHub merged https:\/\/github.com\/paulo\/app\/pull\/12/,
+    )
+    expect(seen).toEqual(['claim'])
+  })
+
+  it('goes on when the pull request is gone: nothing is left to merge it', async () => {
+    const { deps, seen, api } = setup()
+    api.repo('paulo/app').pulls.length = 0
+
+    await requestChanges(deps, 7, 'Rename it.')
+
+    expect(seen).toEqual(['claim', 'queue'])
+  })
+
+  it('refuses rather than queue a run with auto-merge unchecked when it has no GitHub', async () => {
+    const { deps, seen } = setup()
+    const withoutGithub = { ...deps, github: undefined, api: undefined }
+
+    await expect(requestChanges(withoutGithub, 7, 'Rename it.')).rejects.toThrow(
+      /only with GitHub to turn auto-merge off/,
+    )
+    expect(seen).toEqual(['claim'])
+  })
+})
+
+describe('withdrawing a send-back of a task that waited for its checks (#1082)', () => {
+  const chain = (rows: () => unknown[]): unknown =>
+    new Proxy(() => undefined, {
+      get: (_t, key) =>
+        key === 'then'
+          ? (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
+              Promise.resolve().then(rows).then(resolve, reject)
+          : () => chain(rows),
+    })
+
+  const setup = ({
+    taken = false,
+    autoMerge,
+  }: { taken?: boolean; autoMerge?: boolean | undefined } = {}) => {
+    const seen: string[] = []
+    const row = {
+      id: 7,
+      stage: 'intake',
+      repository: 'paulo/app',
+      issueNumber: 42,
+      headSha: 'abc123',
+      awaitingCiSha: null,
+      mergedSha: null,
+      resolvedSha: null,
+      pullRequestUrl: 'https://github.com/paulo/app/pull/12',
+    }
+    const intake = {
+      stage: 'intake',
+      at: new Date(),
+      detail: {
+        decision: 'request_changes',
+        note: 'Rename it.',
+        decisionId: 5,
+        restore: {
+          resolvedSha: null,
+          awaitingCiSha: 'abc123',
+          ...(autoMerge === undefined ? {} : { autoMerge }),
+        },
+      },
+    }
+    const waited = { stage: 'done', at: new Date(), detail: { awaitingChecks: ['ci'] } }
+    const reads = [[row], [intake, waited]]
+    const api = new FakeGithub()
+    const repo = api.repo('paulo/app').prepare()
+    repo.heads.set('factory/42', 'abc123')
+    const pull = repo.pullRequest({
+      number: 12,
+      headRef: 'factory/42',
+      baseRef: 'workspace',
+      mergeableState: 'blocked',
+    })
+    api.before('enableAutoMerge', () => void seen.push('auto-merge on'))
+    const restored: unknown[] = []
+    const tx = {
+      update: () => ({
+        set: (values: unknown) => {
+          restored.push(values)
+          return chain(() => [{ id: 7 }])
+        },
+      }),
+      insert: () => chain(() => [{ id: 9 }]),
+    }
+    const deps = {
+      db: { select: () => chain(() => reads.shift() ?? []) },
+      github: { installationToken: async () => ({ token: 't' }) },
+      api,
+      inTransaction: async (
+        work: (tx: never, enqueue: unknown, dequeue: unknown) => Promise<unknown>,
+      ) => {
+        try {
+          const done = await work(tx as never, undefined, async () => {
+            seen.push('dequeue')
+            return !taken
+          })
+          seen.push('commit')
+          return done
+        } catch (error) {
+          seen.push('rollback')
+          throw error
+        }
+      },
+    } as unknown as ActionDeps
+    return { deps, seen, pull, api, restored }
+  }
+
+  it('turns auto-merge on again, pinned to the commit that was waiting, and the task keeps waiting', async () => {
+    const { deps, seen, pull, restored } = setup({ autoMerge: true })
+
+    await expect(withdrawSendBack(deps, 7)).resolves.toEqual({ decisionId: 9, stage: 'done' })
+
+    expect(seen).toEqual(['dequeue', 'auto-merge on', 'commit'])
+    expect(pull).toMatchObject({ autoMerge: true, autoMergeSha: 'abc123' })
+    expect(restored[0]).toEqual({ stage: 'done', resolvedSha: null, awaitingCiSha: 'abc123' })
+  })
+
+  it('turns it on for an intake that does not say whether the send-back turned it off', async () => {
+    const { deps, pull } = setup()
+
+    await withdrawSendBack(deps, 7)
+
+    expect(pull).toMatchObject({ autoMerge: true, autoMergeSha: 'abc123' })
+  })
+
+  it('leaves it off when the send-back found it off', async () => {
+    const { deps, seen, pull } = setup({ autoMerge: false })
+
+    await withdrawSendBack(deps, 7)
+
+    expect(seen).toEqual(['dequeue', 'commit'])
+    expect(pull.autoMerge).toBeFalsy()
+  })
+
+  it('refuses, giving nothing back, when GitHub will not turn auto-merge on', async () => {
+    const { deps, seen, api, pull } = setup({ autoMerge: true })
+    api.fail('enableAutoMerge', githubAnswered(502, 'changing paulo/app#12'))
+
+    await expect(withdrawSendBack(deps, 7)).rejects.toThrow(ActionRefused)
+
+    expect(seen).toEqual(['dequeue', 'auto-merge on', 'rollback'])
+    expect(pull.autoMerge).toBeFalsy()
+  })
+
+  it('refuses when the pull request is no longer open', async () => {
+    const { deps, seen, pull } = setup({ autoMerge: true })
+    Object.assign(pull, { state: 'closed', merged: true, mergeCommitSha: 'm1' })
+
+    await expect(withdrawSendBack(deps, 7)).rejects.toThrow(/no longer open/)
+    expect(seen).toEqual(['dequeue', 'rollback'])
+  })
+
+  it('does not touch auto-merge when the run was already taken', async () => {
+    const { deps, seen, pull } = setup({ taken: true, autoMerge: true })
+
+    await expect(withdrawSendBack(deps, 7)).rejects.toThrow(/already started/)
+    expect(seen).toEqual(['dequeue', 'rollback'])
+    expect(pull.autoMerge).toBeFalsy()
   })
 })

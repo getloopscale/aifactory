@@ -9,6 +9,7 @@ import { commit } from '../../test/diverged-repository'
 
 import { CHANGESET_CHECK_SCRIPT, uploadChangesetCheck } from './changeset-check'
 import { CHANGESET_CHECK_PATH, withChangesetCheck } from './changesets'
+import { fetchIntegration } from './diff-facts'
 import { FakeBackend } from './fake-sandbox'
 
 // Every case makes a real repository and runs the script with node, which is slow on a busy machine.
@@ -34,6 +35,13 @@ const MONOREPO: Files = {
 
 const NAMES_UI = '---\n"@getloopscale/loopzero-ui": patch\n---\n\nFixes the button.\n'
 const EMPTY = '---\n---\n\nA private app changed.\n'
+const NAMES_SDK = '---\n"@getloopscale/loopzero-sdk": patch\n---\n\nFixes the client.\n'
+
+/** Runs every command in `dir`, as the sandbox runs the factory's commands in the checkout. */
+const inDir = (dir: string) => (command: string) => {
+  const run = spawnSync('sh', ['-c', command], { encoding: 'utf8', cwd: dir })
+  return { stdout: run.stdout, stderr: run.stderr, exitCode: run.status ?? 1 }
+}
 
 function git(dir: string, ...args: string[]) {
   const run = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' })
@@ -354,6 +362,84 @@ describe('the changeset check', () => {
       expect(noBranch.output).toContain('Nothing was verified')
       expect(noConfig.exitCode).toBe(2)
       expect(noConfig.output).toContain('error .changeset/config.json is not valid JSON: ')
+    },
+    SLOW,
+  )
+})
+
+describe('the changeset check after the run merged a release back-merge (#1072)', () => {
+  /**
+   * A clone of `workspace` whose task changed only a private app, after which a release was back-merged into
+   * `workspace` on GitHub (the version of the published package moved, its changeset consumed). `fetch` fetches
+   * the integration branch as the run does; the work then merges it, and the check runs against
+   * `origin/workspace`.
+   */
+  async function afterBackMerge(fetch: (dir: string, origin: string) => Promise<void>) {
+    const origin = mkdtempSync(join(tmpdir(), 'changeset-origin-'))
+    const dir = mkdtempSync(join(tmpdir(), 'changeset-clone-'))
+    try {
+      git(origin, 'init', '-q', '-b', 'workspace')
+      commit(origin, { ...MONOREPO, '.changeset/old-fix.md': NAMES_SDK }, 'start')
+      git(dir, 'clone', '-q', '-b', 'workspace', origin, '.')
+      git(dir, 'switch', '-q', '-c', 'factory/7')
+      commit(dir, { 'apps/loopcode/src/main.ts': 'export const a = 1\n' }, 'the task')
+      rmSync(join(origin, '.changeset/old-fix.md'))
+      commit(
+        origin,
+        {
+          'packages/sdk/package.json': '{"name":"@getloopscale/loopzero-sdk","version":"5.0.1"}',
+          'packages/sdk/CHANGELOG.md': '# 5.0.1\n\nFixes the client.\n',
+        },
+        'Merge the release back into workspace',
+      )
+      await fetch(dir, origin)
+      git(
+        dir,
+        '-c',
+        'user.name=t',
+        '-c',
+        'user.email=t@example.com',
+        'merge',
+        '-q',
+        '--no-edit',
+        'FETCH_HEAD',
+      )
+      const script = `${dir}.mjs`
+      writeFileSync(script, CHANGESET_CHECK_SCRIPT)
+      const run = spawnSync('node', [script, 'origin/workspace'], { cwd: dir, encoding: 'utf8' })
+      rmSync(script)
+      return { exitCode: run.status, output: `${run.stdout}${run.stderr}` }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+      rmSync(origin, { recursive: true, force: true })
+    }
+  }
+
+  it(
+    'passes work that changed no published package, with the integration branch fetched as the run fetches it',
+    async () => {
+      const run = await afterBackMerge(async (dir, origin) => {
+        await fetchIntegration(new FakeBackend(inDir(dir)), dir, {
+          integration: 'workspace',
+          url: origin,
+        })
+      })
+
+      expect(run.output).toContain('changeset check passed')
+      expect(run.exitCode).toBe(0)
+    },
+    SLOW,
+  )
+
+  it(
+    "fails the same work when origin/workspace stays at the clone, so the release reads as the task's",
+    async () => {
+      const run = await afterBackMerge(async (dir, origin) => {
+        git(dir, 'fetch', '-q', origin, 'workspace')
+      })
+
+      expect(run.exitCode).toBe(1)
+      expect(run.output).toContain('names @getloopscale/loopzero-sdk')
     },
     SLOW,
   )
