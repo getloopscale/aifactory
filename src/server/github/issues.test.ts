@@ -61,6 +61,16 @@ describe('reading an issue', () => {
     expect('authorAssociation' in untold).toBe(false)
   })
 
+  it("keeps the author's numeric user id, and leaves out one GitHub does not give as a number (#932)", async () => {
+    const issue = { number: 3, title: 'T', body: 'b', labels: [] }
+    const bot = await fetchIssue('o/r', 3, 'tok', answering({ ...issue, user: { id: 42 } }))
+    const text = await fetchIssue('o/r', 3, 'tok', answering({ ...issue, user: { id: '42' } }))
+    const ghost = await fetchIssue('o/r', 3, 'tok', answering({ ...issue, user: null }))
+    expect(bot.authorId).toBe(42)
+    expect('authorId' in text).toBe(false)
+    expect('authorId' in ghost).toBe(false)
+  })
+
   it('says whether it is open or closed, so a task can wait for the issues it is blocked by', async () => {
     const issue = { number: 3, title: 'T', body: null, labels: [{ name: 'factory' }] }
 

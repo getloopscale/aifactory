@@ -5,6 +5,7 @@ import { coordinatorAction, repository, task } from '../db/schema'
 import { declaredBlockers } from '../factory/blockers'
 import { integrationBranch } from '../factory/branches'
 import { release, ReleaseRefused } from '../factory/deliver'
+import { recordFactoryEdit, textWritten } from '../factory/issue-trust'
 import { outcome as transition } from '../factory/transitions'
 import type { Issue } from '../github/issues'
 import type { PromotionApi } from '../github/promotion-api'
@@ -49,7 +50,7 @@ import {
  * actions, each of which asks `factory/transitions.ts` first, and records it in `coordinator_action`,
  * applied or not. Its only writes of its own are on GitHub: the issue body and the follow-up issue a `scope`
  * needs, and the issue a `fix_base` files on a repository whose integration branch is red, which changes no
- * task. It merges nothing itself: a release goes through `release()` and every refusal of it.
+ * task; an edit of a task's issue body also records the text it left as the task's (`recordFactoryEdit`). It merges nothing itself: a release goes through `release()` and every refusal of it.
  */
 
 export type ApplyDeps = ActionDeps & {
@@ -228,11 +229,13 @@ async function scope(deps: ApplyDeps, taskId: number, draft: ScopeDraft): Promis
   refuseLinear(row, 'scope')
   const { token } = await deps.github.installationToken(row.repository)
   if (draft.gap) return fileGap(deps, row, draft)
-  const { body } = await deps.readIssue(row.repository, row.issueNumber, token)
+  const read = await deps.readIssue(row.repository, row.issueNumber, token)
+  const { body } = read
   const followUp = await fileFollowUp(deps, row, token, draft, body)
   const section = scopeSection(draft, new Date().toISOString().slice(0, 10), followUp ?? undefined)
   const updated = [body.trimEnd(), section].filter((part) => part !== '').join('\n\n')
   await deps.issues.updateIssueBody(row.repository, token, row.issueNumber, updated)
+  await recordFactoryEdit(deps.db, taskId, read, textWritten(read, updated))
   await sendBackByCoordinator(deps, taskId, draft.note, { fromReview: true })
   return { followUpIssue: followUp }
 }
@@ -330,6 +333,7 @@ async function blockedBy(deps: ApplyDeps, taskId: number, blocker: number): Prom
   if (!named_) {
     const body = `${issue.body.trimEnd()}\n\nBlocked by #${blocker}`
     await deps.issues.updateIssueBody(row.repository, token, row.issueNumber, body)
+    await recordFactoryEdit(deps.db, taskId, issue, textWritten(issue, body))
   }
   // A task that stopped is not read again by itself: queue its run, which waits on the blocker before it starts.
   if (row.stage !== 'intake') {
