@@ -38,10 +38,10 @@ pnpm db:migrate                      # creates the ingress and task tables
 pnpm dev
 ```
 
-| Route             | Response                                                        |
-| ----------------- | --------------------------------------------------------------- |
-| `GET /api/health` | 200 whenever the process is up                                  |
-| `GET /api/ready`  | 200 when Postgres answers, 503 with the reason when it does not |
+| Route             | Response                                                            |
+| ----------------- | ------------------------------------------------------------------- |
+| `GET /api/health` | 200 whenever the process is up                                      |
+| `GET /api/ready`  | 200 when Postgres answers, 503 when it does not (reason in the log) |
 
 ### GitHub webhook
 
@@ -99,7 +99,7 @@ Only the server reads the private key; it goes to no log and no response. The Cl
 
 ### Readiness
 
-Without `DATABASE_URL` the server starts and `/api/ready` answers 503 with "Database "main" not configured". With a `DATABASE_URL` that is not a `postgres://` URL, `@getloopscale/loopzero` refuses to start and shows the configuration error.
+Without `DATABASE_URL` the server starts and `/api/ready` answers 503 and the server logs "Database "main" not configured". With a `DATABASE_URL` that is not a `postgres://` URL, `@getloopscale/loopzero` refuses to start and shows the configuration error.
 
 ## Commands
 
