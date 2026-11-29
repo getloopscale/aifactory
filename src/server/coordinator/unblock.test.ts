@@ -258,10 +258,9 @@ describe('unblock', () => {
     expect(d).toMatchObject({ action: 'escalate', failure: 'down' })
   })
 
-  it('has only read tools: its own four and the two of the knowledge base', () => {
+  it('has only read tools: its own four, and none of the knowledge base (#843)', () => {
+    expect(UNBLOCKER_SPEC.knowledge).toBe(false)
     expect(Object.keys(assistantTools(UNBLOCKER_SPEC)).sort()).toEqual([
-      'knowledge_read',
-      'knowledge_search',
       'task_checks',
       'task_diff',
       'task_history',

@@ -484,6 +484,13 @@
       "when": 1796471183100,
       "tag": "0071_test_proof_method",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1796557583100,
+      "tag": "0072_issue_text_hash",
+      "breakpoints": true
     }
   ]
 }

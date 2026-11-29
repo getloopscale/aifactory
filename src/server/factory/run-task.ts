@@ -1,7 +1,12 @@
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
 
 import { question as questionTable, task } from '../db/schema'
-import { fetchIssue as defaultFetchIssue, type Issue } from '../github/issues'
+import {
+  fetchIssue as defaultFetchIssue,
+  fetchRepositoryPrivate as defaultFetchRepositoryPrivate,
+  type Issue,
+} from '../github/issues'
+import { changedIssueText, publicUntrusted, trustedAuthor } from './issue-trust'
 import { openBlockersOf } from './blocker-check'
 import { BlockedByOpenIssues } from './blockers'
 import { trackerFor } from '../work-source/tracker'
@@ -24,7 +29,13 @@ import { loadRepoConfig } from './repo-config'
 import { untilSlotFree } from './sandbox-slot'
 import { DEFAULT_TIMEOUTS, Run, type RunState } from './run'
 import { resolveTimeouts } from './run-limit'
-import { parkedOf, type Parked, type RunResult, type RunTaskDeps } from './run-types'
+import {
+  parkedOf,
+  type HandoffCause,
+  type Parked,
+  type RunResult,
+  type RunTaskDeps,
+} from './run-types'
 import { Preparation } from './sandbox-prepared'
 import { enterRunStage, TaskCancelled, TerminalHeld } from './stages'
 
@@ -108,12 +119,15 @@ async function execute(
       const { token } = await deps.github.installationToken(row.repository)
       const readIssue = deps.fetchIssue ?? defaultFetchIssue
       const issue = await readIssue(row.repository, row.issueNumber, token)
+      const changed = changedIssueText({ recorded: row.issueTextHash, ...issue })
+      if (changed) throw new IssueChanged(changed)
       await refuseWhileBlocked(deps, row.repository, issue, readIssue)
       const saved = await loadRepoConfig(db, row.repository)
       return {
         token,
         issue,
         saved,
+        knowledge: await knowledgeAllowed(deps, row.repository, issue, token),
         // Read from GitHub before any sandbox exists, so nothing the agent does can change it.
         recipe: await deps.fetchRecipe?.(row.repository, token),
         clarifications: await clarificationsOf(deps, taskId),
@@ -136,6 +150,7 @@ async function execute(
       continuation,
       clarifications: read.clarifications,
       preparation: prep,
+      knowledge: read.knowledge,
     })
     // A sandbox started: the provider accepts again, so a pause it caused ends for every process.
     await endPause(db)
@@ -146,11 +161,64 @@ async function execute(
     // A preparation that failed is logged with its step; one that ended was logged already.
     preparation?.log()
     if (error instanceof TerminalHeld) return heldByTerminal(deps, error, resuming)
+    if (error instanceof IssueChanged) {
+      return stopForOwner(deps, taskId, row.issueNumber, error.message, resuming).catch(
+        (refused) =>
+          refused instanceof TaskCancelled
+            ? cancelled(taskId, state, refused)
+            : Promise.reject(refused),
+      )
+    }
     const deferred = await deferOnRefusal(deps, taskId, state, error, resuming)
     return deferred ?? (await fail(deps, taskId, state, error, signal))
   } finally {
     await state.sandbox?.stop().catch(() => {})
   }
+}
+
+/** The issue's text is not the one that was labelled, and its author cannot write (`changedIssueText`). */
+class IssueChanged extends Error {}
+
+/**
+ * Whether the run's agents get the knowledge base. An issue a stranger wrote, on a public repository, is read
+ * by agents whose questions and pull requests anybody reads, so its run opens no feed (#843). The visibility is
+ * read only for such an author, and one that could not be read is taken as public.
+ */
+async function knowledgeAllowed(
+  deps: RunTaskDeps,
+  repository: string,
+  issue: Issue,
+  token: string,
+): Promise<boolean> {
+  if (trustedAuthor(issue.authorAssociation)) return true
+  const readPrivate = deps.fetchRepositoryPrivate ?? defaultFetchRepositoryPrivate
+  const isPrivate = await readPrivate(repository, token).catch(() => undefined)
+  const untrusted = publicUntrusted(issue.authorAssociation, isPrivate)
+  if (untrusted) {
+    console.log(JSON.stringify({ event: 'knowledge_withheld', repository, issue: issue.number }))
+  }
+  return !untrusted
+}
+
+/**
+ * The issue's text is not the one that was labelled and its author cannot write: the task is handed to the owner
+ * before any sandbox exists, with the reason, and a snapshot a resume would have used is deleted.
+ */
+async function stopForOwner(
+  deps: RunTaskDeps,
+  taskId: number,
+  issueNumber: number,
+  reason: string,
+  resuming: Parked | undefined,
+): Promise<RunResult> {
+  const branch = `factory/${issueNumber}`
+  await enterRunStage(deps.db, taskId, 'handoff', {
+    branch,
+    reason,
+    cause: 'issue_changed' satisfies HandoffCause,
+  })
+  if (resuming) await deps.sandbox.deleteSnapshot?.(resuming.snapshotId).catch(() => {})
+  return { status: 'handoff', branch, sha: '', pullRequestUrl: '', reason }
 }
 
 /** The answer a resume claimed is given back, and the job waits for the terminal to close. Nothing is recorded. */

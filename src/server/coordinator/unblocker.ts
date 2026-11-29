@@ -31,11 +31,15 @@ export type UnblockDeps = {
   unblocker?: Unblocker
 }
 
-/** The unblocker as an assistant: read-only, so its own read tools and the knowledge base's two. */
+/**
+ * The unblocker as an assistant: read-only, its own read tools and no knowledge tool. It reads an issue body
+ * anybody may have written and answers in one round, so the owner's base has no use there (#843).
+ */
 export const UNBLOCKER_SPEC: AssistantSpec = {
   system: UNBLOCKER_INSTRUCTIONS,
   tools: UNBLOCKER_TOOLS,
   asks: {},
+  knowledge: false,
 }
 
 const UNBLOCK_BUDGET_USD = 1

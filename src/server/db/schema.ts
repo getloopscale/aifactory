@@ -89,6 +89,11 @@ export const task = pgTable(
     displayIdentifier: text('display_identifier'),
     itemUrl: text('item_url'),
     issueTitle: text('issue_title').notNull(),
+    /**
+     * The hash of the issue's title and body when it was labelled (`issueTextHash`): a run that finds them
+     * changed on an issue whose author cannot write stops for the owner (#843). Null before it, and for Linear.
+     */
+    issueTextHash: text('issue_text_hash'),
     stage: text('stage', { enum: TASK_STAGES }).notNull().default('intake'),
     /** The commit the factory pushed. Evidence counts only when it names this SHA. */
     headSha: text('head_sha'),

@@ -12,6 +12,8 @@ export type Issue = {
   state?: 'open' | 'closed'
   /** When a closed issue closed. */
   closedAt?: Date
+  /** GitHub's `author_association` of the issue's author (`OWNER`, `NONE`, ...); a reader that does not say leaves it out. */
+  authorAssociation?: string
 }
 
 /** Reads an issue with an installation token. Runs on the factory host, never in the sandbox. */
@@ -51,6 +53,7 @@ export async function fetchIssue(
     labels?: { name: string }[]
     state?: string
     closed_at?: string | null
+    author_association?: string
   }
   return {
     number: data.number,
@@ -59,7 +62,37 @@ export async function fetchIssue(
     labels: (data.labels ?? []).map((l) => l.name),
     ...(data.state === 'open' || data.state === 'closed' ? { state: data.state } : {}),
     ...(data.closed_at ? { closedAt: new Date(data.closed_at) } : {}),
+    ...(typeof data.author_association === 'string'
+      ? { authorAssociation: data.author_association }
+      : {}),
   }
+}
+
+/**
+ * Whether a repository is private, read with an installation token (metadata, which the App always has).
+ * Answers undefined when GitHub does not say, so the caller decides what an unread visibility means.
+ */
+export async function fetchRepositoryPrivate(
+  repo: string,
+  token: string,
+  fetchImpl: FetchLike = (url, init) => fetch(url, init),
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((done) => setTimeout(done, ms)),
+): Promise<boolean | undefined> {
+  const response = await retryRead(
+    () =>
+      gated(fetchImpl)(`https://api.github.com/repos/${repo}`, {
+        headers: {
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': '2022-11-28',
+          authorization: `Bearer ${token}`,
+        },
+      }),
+    wait,
+    true,
+  )
+  if (!response.ok) return undefined
+  const data = (await response.json()) as { private?: unknown }
+  return typeof data.private === 'boolean' ? data.private : undefined
 }
 
 type IssueData = {

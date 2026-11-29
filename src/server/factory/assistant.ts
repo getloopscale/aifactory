@@ -23,21 +23,34 @@ export type AssistantSpec = {
   asks: Record<string, string>
   /** The longest message it takes. */
   maxInput?: number
+  /**
+   * Whether it gets the knowledge base's two read tools and the note that tells it about them. Absent means
+   * it does. An assistant that reads text a stranger may have written (an issue body) and answers in one round,
+   * where a tool call never gets its result back, states `false`: the base is the owner's private context.
+   */
+  knowledge?: boolean
 }
 
+/** Whether the spec gives its assistant the knowledge base. */
+export const readsKnowledge = (spec: AssistantSpec): boolean => spec.knowledge !== false
+
 /**
- * The tools an assistant ends up with: its own, and the knowledge base's, which every assistant has so each
- * one answers from the same rules and notes as the agents in the sandboxes.
+ * The tools an assistant ends up with: its own, and the knowledge base's unless its spec states otherwise, so
+ * each one answers from the same rules and notes as the agents in the sandboxes.
  */
 export const assistantTools = (spec: AssistantSpec): AssistantSpec['tools'] => ({
   ...spec.tools,
-  ...KNOWLEDGE_TOOLS,
+  ...(readsKnowledge(spec) ? KNOWLEDGE_TOOLS : {}),
 })
+
+/** What the assistant is told: its own system text, and the knowledge note only when it has the tools. */
+export const assistantSystem = (spec: AssistantSpec): string =>
+  readsKnowledge(spec) ? `${spec.system}\n\n${ASSISTANT_KNOWLEDGE_NOTE}` : spec.system
 
 /**
  * An assistant of the panel on a model, and the only way one is built. It runs inside the server's process,
- * where the factory's credentials are, so it carries `onlyTools` with exactly the tools of its spec and the
- * knowledge base's two (read-only); and every tool that changes something
+ * where the factory's credentials are, so it carries `onlyTools` with exactly the tools of its spec and, unless
+ * the spec says `knowledge: false`, the knowledge base's two (read-only); and every tool that changes something
  * is behind an approval the owner gives on the page. The `ChatGPT` provider is not part of the framework's
  * own model resolution, so the plugins are handed over explicitly; the assistants' provider among them is
  * watched for a refusal for credit, which the framework would otherwise drop (`assist-provider.ts`).
@@ -53,7 +66,7 @@ export function buildAssistant(model: string, spec: AssistantSpec) {
     .input(z.object({ message: z.string().max(spec.maxInput ?? 40_000) }))
     .model(model)
     .plugins(watchedProviders(Provider.builtins()))
-    .system(`${spec.system}\n\n${ASSISTANT_KNOWLEDGE_NOTE}`)
+    .system(assistantSystem(spec))
     .tools(Object.values(tools))
     .approvals(
       Object.fromEntries(Object.entries(spec.asks).map(([tool, question]) => [tool, { question }])),

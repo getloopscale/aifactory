@@ -13,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { storageFromUrl } from '../db/config'
 import { createPool, getDb, getPool, readDatabaseUrl } from '../db'
 import { decision, ingress, stageEvent, task } from '../db/schema'
+import { issueTextHash } from '../factory/issue-trust'
 import { openFollowUpIssue, type FollowUpRequest } from '../panel/actions'
 
 import { recordAndQueue } from './queue'
@@ -110,6 +111,32 @@ describe('GitHub deliveries', () => {
     expect(await rows()).toEqual({ deliveries: 2, tasks: 1 })
     const [redelivered] = await getDb().select().from(ingress).where(eq(ingress.deliveryId, 'd-2'))
     expect(redelivered.outcome).toBe('task_exists')
+  })
+
+  it('records the hash of the labelled title and body, and a later delivery of a running task keeps it (#843)', async () => {
+    const withBody = (body: string) => ({
+      ...labeledIssue(),
+      issue: { ...labeledIssue().issue, body },
+    })
+    await handleGithubDelivery(delivery(withBody('first'), { id: 'h-1' }), deps)
+    await handleGithubDelivery(delivery(withBody('second'), { id: 'h-2' }), deps)
+
+    const [created] = await getDb().select().from(task)
+    expect(created.issueTextHash).toBe(issueTextHash('Fix the login redirect', 'first'))
+  })
+
+  it('records the text as it is when a handed-over task is labelled again and starts over (#843)', async () => {
+    const withBody = (body: string) => ({
+      ...labeledIssue(),
+      issue: { ...labeledIssue().issue, body },
+    })
+    await handleGithubDelivery(delivery(withBody('first'), { id: 'r-1' }), deps)
+    await getDb().update(task).set({ stage: 'handoff' })
+    const again = await handleGithubDelivery(delivery(withBody('edited'), { id: 'r-2' }), deps)
+
+    expect(await again.json()).toMatchObject({ status: 'task_restarted' })
+    const [restarted] = await getDb().select().from(task)
+    expect(restarted.issueTextHash).toBe(issueTextHash('Fix the login redirect', 'edited'))
   })
 
   it('records an ignored delivery with its code and reason, and creates no task', async () => {

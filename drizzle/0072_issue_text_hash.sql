@@ -1,0 +1,1 @@
+ALTER TABLE "task" ADD COLUMN "issue_text_hash" text;

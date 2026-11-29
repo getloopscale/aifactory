@@ -523,3 +523,74 @@ describe('a run waits for a sandbox slot (#405)', () => {
     expect((run.c as { token: string }).token).toBe('after-the-wait')
   })
 })
+
+describe('a run whose issue a stranger wrote on a public repository gets no knowledge base (#843)', () => {
+  type Feed = (c: unknown, backend: FakeBackend) => Promise<{ dir?: string } | undefined>
+  const knowledgeFeed = Run.knowledgeFeed as unknown as Feed
+  const source = () => ({
+    pin: vi.fn(async () => ({ repository: 'me/kb', knowledgeSha: 'k', memorySha: 'm' })),
+    slice: vi.fn(async () => ({ files: [], left: [] })),
+    delivered: vi.fn(async () => {}),
+    keep: vi.fn(async () => {}),
+    keepGaps: vi.fn(async () => {}),
+  })
+  const context = (over: Record<string, unknown>, knowledge = source()) => ({
+    deps: { knowledge },
+    taskId: 1,
+    row: { repository: 'o/r' },
+    ...over,
+  })
+
+  it('opens no feed, reads nothing of the base, and removes the copy a resumed disk holds', async () => {
+    const backend = new FakeBackend(() => ({}))
+    const kb = source()
+    const feed = await knowledgeFeed(
+      context({ knowledge: false, resuming: { snapshotId: 's' } }, kb),
+      backend,
+    )
+    expect(feed).toBeUndefined()
+    expect(kb.pin).not.toHaveBeenCalled()
+    expect(kb.slice).not.toHaveBeenCalled()
+    expect(backend.commands).toEqual(['rm -rf /tmp/knowledge'])
+  })
+
+  it('runs nothing in a new sandbox, which holds no copy', async () => {
+    const backend = new FakeBackend(() => ({}))
+    expect(await knowledgeFeed(context({ knowledge: false }), backend)).toBeUndefined()
+    expect(backend.commands).toEqual([])
+  })
+
+  it('opens the feed for any other run', async () => {
+    const kb = source()
+    const feed = await knowledgeFeed(context({}, kb), new FakeBackend(() => ({})))
+    expect(feed).toBeDefined()
+    expect(kb.pin).toHaveBeenCalled()
+  })
+
+  it('opens none when the session is renewed either', async () => {
+    const backend = new FakeBackend(() => ({}))
+    const restored = { backend, stop: async () => {}, updateEgress: async () => {} }
+    const kb = source()
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      deps: {
+        sandbox: { name: 'fake', create: vi.fn(), restore: vi.fn(async () => restored) },
+        knowledge: kb,
+        github: { installationToken: async () => ({ token: 't2' }) },
+      },
+      taskId: 1,
+      state: { current: 'review' },
+      token: 't',
+      row: { repository: 'o/r' },
+      knowledge: false,
+    }
+    run.spec = { timeoutMs: 1000, cacheKey: 'o/r', egress: [{ domain: 'github.com' }] }
+    run.sessionStartedAt = 0
+    run.sandbox = { snapshot: async () => 'snap' }
+    // No database here: the stage the renewal records last is where it stops.
+    await (run as unknown as { renewSession: () => Promise<void> }).renewSession().catch(() => {})
+    expect(run.feed).toBeUndefined()
+    expect(kb.pin).not.toHaveBeenCalled()
+    expect((run.sandbox as { backend: unknown }).backend).toBe(backend)
+  })
+})

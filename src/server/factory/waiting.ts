@@ -6,6 +6,8 @@ import type { GithubApp } from '../github/app'
 import type { GithubApi, IssueComment } from '../github/pulls'
 
 import { FACTORY_SIGNATURE } from '../../shared/personas'
+import { TRUSTED_ASSOCIATIONS } from './issue-trust'
+import { plain } from './public-text'
 import { enterStage } from './stages'
 
 /** Hidden in every comment the factory writes, so it never reads its own comment as an answer. */
@@ -28,12 +30,16 @@ export function parseQuestion(text: string): string | undefined {
   return body === '' ? undefined : body.slice(0, QUESTION_MAX)
 }
 
+/**
+ * The comment that asks the issue a question. The question is an agent's text, and the agent read an issue
+ * anybody may have written, so it goes through `plain()`: no mention, link, image or HTML in it is live.
+ */
 export function questionComment(taskId: number, body: string): string {
   return [
     QUESTION_MARKER,
     `**The factory has a question** before it can go on (task ${taskId}):`,
     '',
-    body,
+    plain(body),
     '',
     'Reply in a comment on this issue. The work continues from where it stopped.',
     '',
@@ -52,7 +58,7 @@ export function answerPrompt(asked: string, answer: string, by: string): string 
 }
 
 /** Only people with write access can steer an agent: a stranger's comment is not an instruction. */
-export const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+export const TRUSTED = TRUSTED_ASSOCIATIONS
 const ANSWER_MAX = 4_000
 
 /**
