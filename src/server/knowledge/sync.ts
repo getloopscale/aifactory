@@ -442,6 +442,15 @@ export function serialized<T>(work: () => Promise<T>): Promise<T> {
   return next
 }
 
+/** Refuses the factory's own branch as the branch of the rules, typed or the repository's default. */
+function refuseMemoryBranch(branch: string | null): void {
+  if (branch === MEMORY_BRANCH) {
+    throw new KnowledgeRefused(
+      `${MEMORY_BRANCH} is the branch the factory writes its notes to; choose the branch of the rules`,
+    )
+  }
+}
+
 /**
  * Saves the knowledge repository the owner chose, after checking the factory can read it: a name GitHub
  * takes, the App installed there, and a branch with commits that is not the factory's own. Null clears it.
@@ -466,11 +475,7 @@ export async function saveKnowledge(
   if (branch !== null && !validBranch(branch)) {
     throw new KnowledgeRefused(`"${branch}" is not a branch name git can take`)
   }
-  if (branch === MEMORY_BRANCH) {
-    throw new KnowledgeRefused(
-      `${MEMORY_BRANCH} is the branch the factory writes its notes to; choose the branch of the rules`,
-    )
-  }
+  refuseMemoryBranch(branch)
   const [project] = await deps.db
     .select({ fullName: repositoryTable.fullName })
     .from(repositoryTable)
@@ -493,6 +498,8 @@ export async function saveKnowledge(
     throw new KnowledgeRefused(`the factory cannot reach ${repository}: ${message(error)}`)
   }
   const effective = branch ?? (await deps.api.defaultBranch(repository, token))
+  // A default branch that is the factory's own is refused like a typed one.
+  refuseMemoryBranch(effective)
   if (!(await deps.api.branchHead(repository, token, effective))) {
     throw new KnowledgeRefused(
       branch
