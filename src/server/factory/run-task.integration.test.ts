@@ -4099,7 +4099,7 @@ describe('runTask continuing from a branch a person sent back', () => {
         if (command.includes('rev-list --count')) return { stdout: merged ? '1\n' : '0\n' }
         if (command.endsWith('rev-parse HEAD')) return { stdout: `${merged ? merge : approved}\n` }
         if (command.includes('merge-base FETCH_HEAD')) return { stdout: `${'d'.repeat(40)}\n` }
-        if (command.includes('patch-id --stable')) return { stdout: `p1 ${'0'.repeat(40)}\n` }
+        if (command.includes('patch-id --verbatim')) return { stdout: `p1 ${'0'.repeat(40)}\n` }
         return undefined
       }),
     )
@@ -4592,7 +4592,7 @@ describe('runTask merging an integration branch that passes the checks again', (
         await original(command)
         return { stdout: `${'d'.repeat(40)}\n`, stderr: '', exitCode: 0, timedOut: false }
       }
-      if (command.includes('patch-id --stable')) {
+      if (command.includes('patch-id --verbatim')) {
         await original(command)
         const at = command.includes(` ${verified} |`) ? before : after
         return { stdout: `${at} ${'0'.repeat(40)}\n`, stderr: '', exitCode: 0, timedOut: false }
@@ -4715,7 +4715,7 @@ describe('runTask merging an integration branch that passes the checks again', (
           if (command.includes('--diff-filter=U'))
             return { stdout: agentRan ? left : 'CHANGELOG.md\n' }
           if (command.includes('merge-base FETCH_HEAD')) return { stdout: `${'d'.repeat(40)}\n` }
-          if (command.includes('patch-id --stable')) return { stdout: `p1 ${'0'.repeat(40)}\n` }
+          if (command.includes('patch-id --verbatim')) return { stdout: `p1 ${'0'.repeat(40)}\n` }
           if (command.includes('commit --no-edit')) committed = true
           if (command.includes('rev-list --parents')) {
             return { stdout: `${merge} ${verified} ${base}\n` }
