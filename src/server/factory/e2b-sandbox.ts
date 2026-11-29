@@ -418,9 +418,10 @@ export function e2bSandboxProvider(env: NodeJS.ProcessEnv = process.env): Isolat
       return found
     },
     async listSnapshots() {
-      // E2B says neither when a snapshot was taken nor how large it is, so both are left out. Its SDK (2.63.0)
-      // calls a snapshot "a persistent image that survives sandbox deletion" and gives no expiry, so one whose
-      // delete failed stays, and bills, until it is listed here and someone deletes it.
+      // E2B says neither when a snapshot was taken nor how large it is, so both are left out. Its documentation
+      // (docs.e2b.dev/sandbox/snapshots, read 2026-11-29) calls a snapshot "a persistent point-in-time capture of a
+      // running sandbox", states no expiry, TTL or automatic deletion, and documents only `Sandbox.deleteSnapshot`,
+      // so one whose delete failed stays at the provider until it is listed here and someone deletes it.
       const paginator = Sandbox.listSnapshots({ apiKey: env.E2B_API_KEY })
       const found: ListedSnapshot[] = []
       while (paginator.hasNext) {
