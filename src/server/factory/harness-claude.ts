@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { assertSafeName, type HarnessOptions } from './engine-models'
-import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
 
 import {
   assertSessionId,
@@ -113,7 +113,7 @@ export function claudeCodeHarness(
     // A watched run prints one event per line, and its last line is the same result `json` prints.
     const format = watched(backend, input) ? 'stream-json --verbose' : 'json'
     const inbox = live ? await openInbox(backend, input.prompt, live) : undefined
-    // `cwd` is a path the factory built (see run-task), never text from the issue.
+    // `cwd` is quoted, so a directory with a space or a shell character is still one argument.
     let result: Awaited<ReturnType<typeof executeAgent>>
     const events = inbox ? (line: string) => inbox.seen(line) : claudeEvents
     const seenSession = (line: string) => {
@@ -125,7 +125,7 @@ export function claudeCodeHarness(
     try {
       result = await executeAgent(
         backend,
-        `cd ${input.cwd} && ${inbox ? `${inbox.reader} | ` : ''}${variable}=placeholder-not-a-secret CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 ${CLAUDE} -p ${inbox ? '--input-format stream-json ' : ''}--output-format ${format} ${permissionFlags(input)}${model}${effort}${plugin}${flags}${inbox ? '' : ` < ${PROMPT_FILE}`}`,
+        `cd ${shellEscapePosix(input.cwd)} && ${inbox ? `${inbox.reader} | ` : ''}${variable}=placeholder-not-a-secret CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_AUTOUPDATER=1 ${CLAUDE} -p ${inbox ? '--input-format stream-json ' : ''}--output-format ${format} ${permissionFlags(input)}${model}${effort}${plugin}${flags}${inbox ? '' : ` < ${PROMPT_FILE}`}`,
         input,
         seenSession,
       )

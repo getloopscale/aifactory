@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { buildPrompt, installFailureRule } from './harness'
@@ -117,10 +122,38 @@ describe('claudeCodeHarness', () => {
     expect(result.ok).toBe(true)
     expect(sandbox.backend.files.get('/tmp/factory-prompt.md')).toBe('PROMPT')
     const [command] = sandbox.backend.commands
-    expect(command).toContain('cd /vercel/work &&')
+    expect(command).toContain("cd '/vercel/work' &&")
     expect(command).toContain('claude -p')
     expect(command).toContain('< /tmp/factory-prompt.md')
     expect(command).toContain('ANTHROPIC_API_KEY=placeholder-not-a-secret')
+  })
+})
+
+describe('claudeCodeHarness in a directory with a space', () => {
+  it('changes into the directory, and runs nothing that follows the space', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-cwd-'))
+    const cwd = join(root, "work dir; touch pwned '$(x)")
+    mkdirSync(cwd)
+    try {
+      const sandbox = new FakeSandbox(() => ({
+        stdout: JSON.stringify({ is_error: false, result: 'ok' }),
+      }))
+      const { backend } = await sandbox.create({ timeoutMs: 1, egress: [] })
+
+      await claudeCodeHarness({ kind: 'api-key', secret: 'k' }).run(backend, {
+        prompt: 'P',
+        cwd,
+        timeoutMs: 5,
+      })
+
+      const [command] = sandbox.backend.commands
+      const cd = command!.slice(0, command!.indexOf(' && '))
+      const pwd = execFileSync('sh', ['-c', `${cd} && pwd -P`], { cwd: root, encoding: 'utf8' })
+      expect(pwd.trim()).toBe(realpathSync(cwd))
+      expect(existsSync(join(root, 'pwned'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 
