@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, sql } from 'drizzle-orm'
 
-import type { Database } from '../db'
+import { getPool, type Database } from '../db'
 import { plan, planItem, repository } from '../db/schema'
 import { ensureBranches, integrationBranch } from '../factory/branches'
 import { safeArtifactPath } from '../factory/artifacts'
@@ -612,6 +612,32 @@ export async function createPlanIssues(
   planId: number,
   options: { start: boolean },
 ) {
+  return withPlanLock(planId, () => createPlanIssuesLocked(deps, planId, options))
+}
+
+/** The advisory lock key of one plan's issue creation. */
+export const planIssuesKey = (planId: number) => `plan-issues:${planId}`
+
+/**
+ * One issue creation per plan at a time, on any process: a blocking advisory lock on one pool connection, so a
+ * second call waits, then reads the plan again and finds the items the first one turned into issues (#884).
+ */
+export async function withPlanLock<T>(planId: number, work: () => Promise<T>): Promise<T> {
+  const client = await getPool().connect()
+  const key = planIssuesKey(planId)
+  try {
+    await client.query('select pg_advisory_lock(hashtext($1))', [key])
+    try {
+      return await work()
+    } finally {
+      await client.query('select pg_advisory_unlock(hashtext($1))', [key])
+    }
+  } finally {
+    client.release()
+  }
+}
+
+async function createPlanIssuesLocked(deps: WorkDeps, planId: number, options: { start: boolean }) {
   const current = await getPlan(deps.db, planId)
   if (!current) throw new ActionRefused('this plan does not exist')
   if (current.status !== 'ready' && current.status !== 'created') {
