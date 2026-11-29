@@ -228,7 +228,6 @@ export async function release(
     .from(repository)
     .where(sql`lower(${repository.fullName}) = lower(${row.repository})`)
   const target = await releaseBranchOf(deps.api, row.repository, token, saved ?? {})
-  const usesChangesets = await changesetsToShip(deps, row.repository, token, target)
   let opened: { number: number; url: string }
   try {
     opened = await deps.api.openPullRequest(row.repository, token, {
@@ -275,6 +274,9 @@ export async function release(
       `the release pull request at ${sha.slice(0, 7)} does not hold the merge of this work, ${row.mergedSha.slice(0, 7)}`,
     )
   await refuseKnownConflict(deps, { repository: row.repository, sha, target, actor: options.actor })
+  // Read at the head that is merged, never by the branch's name: a push to the pre-release branch after the
+  // pull request was read would otherwise decide the path for a head the merge does not pin.
+  const usesChangesets = await changesetsToShip(deps, row.repository, token, target, sha)
   const pull = { number: pr.number, url: pr.url }
   if (!usesChangesets && (await publishesFromTag(deps.db, row.repository))) {
     // The workflow that publishes the tag refuses a manifest that does not carry it: refused before merging.
@@ -453,6 +455,8 @@ export async function completeRelease(
   const tagged = created && (await publishesFromTag(deps.db, row.repository)) ? created : undefined
   const publishing = tagged ? ('tag' as const) : published.publishing
   if (tagged) await waitForTagWorkflow(deps, { row, target, mergeSha, actor, tag: tagged })
+  if (releaseError && !isResolvedAnchor(row))
+    await recordUntagged(deps, { row, target, mergeSha, actor, releaseError })
 
   // The merge is on the default branch now, so its checks are watched from here on.
   await deps.db.insert(watch).values({
@@ -497,8 +501,8 @@ export async function completeRelease(
 }
 
 /**
- * Whether the release is left to changesets: true when the repository publishes with changesets and a
- * changeset waits, which is one the pre-release branch added since its merge base with the release branch
+ * Whether the release is left to changesets, read at `sha`, the head of the pre-release branch the merge pins:
+ * true when the repository publishes with changesets and a changeset waits, which is one the pre-release branch added since its merge base with the release branch
  * and that names a package, or one still in `.changeset/` on the release branch, which a failed publication left unconsumed (`changesetsWaiting`); an empty one releases nothing. With none waiting, what the same comparison lists decides. A change only to packages changesets never publishes (private, ignored,
  * or no package at all) is the factory's own release, since no changeset can exist for them and reaching the
  * release branch is what makes them available. A change to a published package is refused, naming it: the
@@ -509,14 +513,11 @@ async function changesetsToShip(
   repo: string,
   token: string,
   target: string,
+  sha: string,
 ): Promise<boolean> {
-  if (
-    !usesChangesets(await deps.api.listDirectory(repo, token, '.changeset', PRE_RELEASE_BRANCH))
-  ) {
-    return false
-  }
-  const files = await deps.api.changedFiles(repo, token, target, PRE_RELEASE_BRANCH)
-  const compared = { head: PRE_RELEASE_BRANCH, files }
+  if (!usesChangesets(await deps.api.listDirectory(repo, token, '.changeset', sha))) return false
+  const files = await deps.api.changedFiles(repo, token, target, sha)
+  const compared = { head: sha, files }
   if ((await changesetsWaiting(deps.api, repo, token, compared, target)).length > 0) return true
   const published = await publishedPackagesChanged(deps.api, repo, token, compared)
   if (published.length > 0) {
@@ -625,6 +626,36 @@ async function waitForTagWorkflow(
     tagUrl: input.tag.url,
     detail: `waiting for the workflow run of ${input.tag.tag} to start`,
   })
+}
+
+/**
+ * Records the factory's own release that the merge landed and that could not be tagged, as a failed `own_tag`
+ * publication: nothing was published, so the next release that contains the task's merge releases it and closes
+ * its issue (`failedUnreleased` in `ship.ts`). A resolved anchor needs none: it stays `done`.
+ */
+async function recordUntagged(
+  deps: Pick<DeliverDeps, 'db'>,
+  input: {
+    row: typeof task.$inferSelect
+    target: string
+    mergeSha: string
+    actor: string
+    releaseError: string
+  },
+) {
+  await deps.db
+    .insert(publication)
+    .values({
+      taskId: input.row.id,
+      repository: input.row.repository,
+      releaseBranch: input.target,
+      promotedSha: input.mergeSha,
+      actor: input.actor,
+      kind: 'own_tag',
+      status: 'failed',
+      detail: `the release of ${input.mergeSha} could not be created: ${input.releaseError}`,
+    })
+    .onConflictDoNothing({ target: publication.taskId })
 }
 
 /**

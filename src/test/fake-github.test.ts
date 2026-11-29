@@ -287,6 +287,23 @@ describe('the state the fake GitHub holds', () => {
     ])
   })
 
+  it('reads the trees and comparisons a test set on a branch at the commit its head names', async () => {
+    const github = new FakeGithub()
+    const head = 'c'.repeat(40)
+    github
+      .repo(REPO)
+      .prepare()
+      .files('develop', { '.changeset/config.json': '{}' })
+      .compare('main', 'develop', [{ path: '.changeset/brave-fox.md', status: 'added' }])
+
+    expect(await github.listDirectory(REPO, 't', '.changeset', head)).toEqual(['config.json'])
+    expect(await github.changedFiles(REPO, 't', 'main', head)).toEqual([
+      { path: '.changeset/brave-fox.md', status: 'added' },
+    ])
+    expect(await github.listDirectory(REPO, 't', '.changeset', 'd'.repeat(40))).toBeUndefined()
+    expect(await github.changedFiles(REPO, 't', 'main', 'd'.repeat(40))).toEqual([])
+  })
+
   it('reports the checks of a commit both ways, with a skipped run counted as passing', async () => {
     const github = new FakeGithub()
     github
