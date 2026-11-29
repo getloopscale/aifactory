@@ -60,7 +60,7 @@ const api: PromotionApi = {
         }
       : undefined,
   failedChecks: async () => world.runs,
-  pendingChecks: async () => world.pending,
+  headChecks: async () => ({ pending: world.pending, succeeded: 1 }),
   jobAttempt: async () => ({ runId: 9, attempt: 2 }),
   jobLog: async (_repo, _token, jobId) => `2026-11-19T10:00:00.0Z ##[error]check ${jobId} failed\n`,
   annotations: async () => [],

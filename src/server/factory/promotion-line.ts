@@ -22,7 +22,7 @@ import { findingSignature, togetherBody, togetherTitle, type SeenCheck } from '.
 
 export type LineContext = {
   db: Database
-  api: Pick<PromotionApi, 'pendingChecks' | 'issueOpen'>
+  api: Pick<PromotionApi, 'headChecks' | 'issueOpen'>
   github: Pick<GithubApi, 'commentOnIssue' | 'closeIssue'>
   issues: Pick<IssuesApi, 'createIssue' | 'ensureLabel'>
   repo: string
@@ -237,10 +237,12 @@ export async function watchLine(ctx: LineContext, checks: SeenCheck[], h: Head):
   if (ctx.mode === 'off') return false
   const incident = await openIncident(ctx.db, ctx.repo)
   const failures = checks.length
-  const settled =
+  const seen =
     incident !== undefined && failures === 0
-      ? (await ctx.api.pendingChecks(ctx.repo, ctx.token, h.pull.headSha)) === 0
-      : false
+      ? await ctx.api.headChecks(ctx.repo, ctx.token, h.pull.headSha)
+      : undefined
+  const settled = seen !== undefined && seen.pending === 0
+  const succeeded = seen !== undefined && seen.succeeded > 0
   const ended =
     incident && failures > 0 && h.pull.headSha !== incident.lastSha
       ? await fixEnded(ctx, incident.issueNumber)
@@ -250,6 +252,7 @@ export async function watchLine(ctx: LineContext, checks: SeenCheck[], h: Head):
     head: h.pull.headSha,
     failures,
     settled,
+    succeeded,
     ...(ended === undefined ? {} : { fixEnded: ended }),
   })
   if (ctx.mode === 'trial') {

@@ -151,6 +151,44 @@ describe('failedChecks', () => {
   })
 })
 
+describe('headChecks', () => {
+  it('counts a cancelled run as pending, and only a success as succeeded', async () => {
+    const run = (id: number, status: string, conclusion: string | null) => ({
+      id,
+      name: `job ${id}`,
+      status,
+      conclusion,
+    })
+    const { fetch } = fakeFetch({
+      'GET /commits/abc/check-runs': {
+        status: 200,
+        body: {
+          check_runs: [
+            run(1, 'completed', 'success'),
+            run(2, 'completed', 'skipped'),
+            run(3, 'completed', 'cancelled'),
+            run(4, 'queued', null),
+          ],
+        },
+      },
+    })
+    expect(await createPromotionApi(fetch).headChecks('o/r', 't', 'abc')).toEqual({
+      pending: 2,
+      succeeded: 1,
+    })
+  })
+
+  it('says nothing succeeded on a head with no check run', async () => {
+    const { fetch } = fakeFetch({
+      'GET /commits/abc/check-runs': { status: 200, body: { check_runs: [] } },
+    })
+    expect(await createPromotionApi(fetch).headChecks('o/r', 't', 'abc')).toEqual({
+      pending: 0,
+      succeeded: 0,
+    })
+  })
+})
+
 describe('the jobs of a run', () => {
   it('reads which run a job is in and which attempt it was', async () => {
     const { fetch } = fakeFetch({
