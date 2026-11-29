@@ -35,7 +35,7 @@ const payload = (teamId: string, id = 'item-1') => ({
     identifier: 'ENG-1',
     title: 'Fix it',
     teamId,
-    labels: [{ name: 'factory' }],
+    labels: [{ id: 'label-factory', name: 'factory' }],
     state: { type: 'started' },
   },
 })
@@ -98,6 +98,7 @@ describe('recordLinearDelivery', () => {
       title: 'Nine',
       teamId: 'team-1',
       labels: ['factory'],
+      labelIds: { factory: 'label-factory' },
       closed: false,
     }))
     const ok = await recordLinearDelivery(
@@ -190,12 +191,63 @@ describe('recordLinearDelivery', () => {
       getDb(),
       {
         deliveryId: 'linear:r3',
-        payload: { ...payload('team-1'), action: 'update', updatedFrom: { labelIds: [] } },
+        payload: {
+          ...payload('team-1'),
+          action: 'update',
+          updatedFrom: { labelIds: ['label-bug'] },
+        },
       },
       nothingToRead,
       async (taskId, restartedBy) => void queued.push([taskId, restartedBy]),
     )
     expect(again.status).toBe('task_restarted')
     expect(queued).toEqual([[expect.any(Number), 'linear:r3']])
+  })
+
+  it('leaves a handed-over task alone when another label is added or removed', async () => {
+    const created = await recordLinearDelivery(
+      getDb(),
+      { deliveryId: 'linear:h1', payload: payload('team-1') },
+      nothingToRead,
+    )
+    expect(created.status).toBe('task_created')
+    await getDb().update(task).set({ stage: 'handoff' })
+    const queued: number[] = []
+    const withBug = {
+      ...payload('team-1'),
+      action: 'update',
+      data: {
+        ...payload('team-1').data,
+        labels: [
+          { id: 'label-factory', name: 'factory' },
+          { id: 'label-bug', name: 'bug' },
+        ],
+      },
+      updatedFrom: { labelIds: ['label-factory'] },
+    }
+    const added = await recordLinearDelivery(
+      getDb(),
+      { deliveryId: 'linear:h2', payload: withBug },
+      nothingToRead,
+      async (taskId) => void queued.push(taskId),
+    )
+    expect(added.status).toBe('task_exists')
+    const removed = await recordLinearDelivery(
+      getDb(),
+      {
+        deliveryId: 'linear:h3',
+        payload: {
+          ...payload('team-1'),
+          action: 'update',
+          updatedFrom: { labelIds: ['label-factory', 'label-bug'] },
+        },
+      },
+      nothingToRead,
+      async (taskId) => void queued.push(taskId),
+    )
+    expect(removed.status).toBe('task_exists')
+    expect(queued).toEqual([])
+    const [row] = await getDb().select().from(task)
+    expect(row.stage).toBe('handoff')
   })
 })
