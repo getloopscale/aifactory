@@ -63,6 +63,39 @@ const mount = () => {
 }
 
 describe('choosing the knowledge base in the panel', () => {
+  it('saves nothing and takes no typing before the status answered', async () => {
+    api.get.mockImplementation((path: string) =>
+      path === '/api/panel/knowledge' ? new Promise(() => undefined) : Promise.resolve(noGaps),
+    )
+    mount()
+    const save = screen.getByRole('button', { name: en.knowledge.save }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    expect(
+      (screen.getByRole('textbox', { name: en.knowledge.rulesBranch }) as HTMLInputElement)
+        .disabled,
+    ).toBe(true)
+    expect(
+      (screen.getByRole('combobox', { name: en.knowledge.repositoryLabel }) as HTMLSelectElement)
+        .disabled,
+    ).toBe(true)
+    fireEvent.click(save)
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it('stays disabled when the status failed to load, so it never clears the choice', async () => {
+    api.get.mockImplementation((path: string) =>
+      path === '/api/panel/knowledge'
+        ? Promise.reject(new Error('the panel is down'))
+        : Promise.resolve(noGaps),
+    )
+    mount()
+    expect(await screen.findByRole('alert')).toBeTruthy()
+    const save = screen.getByRole('button', { name: en.knowledge.save }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
   it('offers the repositories the App reaches, and saves the one chosen with the default branch', async () => {
     serve(none)
     api.put.mockResolvedValueOnce(chosen)
