@@ -3,8 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CREDENTIAL_RENEWAL_MS,
   freshGithubCredential,
+  attachesGithubCredential,
   githubEgress,
+  githubGate,
   renewGithubCredential,
+  withoutGithubCredential,
 } from './credential-renewal'
 import type { EgressRule, IsolatedSandbox } from './sandbox'
 
@@ -191,5 +194,92 @@ describe('a GitHub token minted for a sandbox that just started', () => {
     await expect(
       freshGithubCredential(box, egress, { mint: async () => 'x', onToken: () => {} }),
     ).rejects.toThrow(/cannot renew the credentials of a running sandbox/)
+  })
+})
+
+describe("the GitHub credential attached only around the factory's own git steps", () => {
+  const npm = { domain: 'registry.npmjs.org' }
+  const codex = { domain: 'chatgpt.com', headers: { authorization: 'Bearer c' } }
+
+  function gated(rules: EgressRule[] = [githubEgress('first'), codex, npm]) {
+    const sent: EgressRule[][] = []
+    const gate = githubGate(rules, async (inForce) => {
+      sent.push(inForce())
+    })
+    return { gate, sent, rules }
+  }
+
+  it('takes the credential off and keeps every other rule, github.com among them, bare', () => {
+    const rules = [githubEgress('first'), codex, npm]
+    expect(withoutGithubCredential(rules)).toEqual([{ domain: 'github.com' }, codex, npm])
+    expect(attachesGithubCredential(withoutGithubCredential(rules))).toBe(false)
+    expect(attachesGithubCredential(rules)).toBe(true)
+    expect(attachesGithubCredential([{ domain: 'github.com', headers: {} }])).toBe(false)
+    expect(attachesGithubCredential([codex])).toBe(false)
+  })
+
+  it('holds no credential while nothing is in a git step', () => {
+    const { gate } = gated()
+    expect(gate.inForce()).toEqual([{ domain: 'github.com' }, codex, npm])
+  })
+
+  it('attaches the credential for the step and takes it off after', async () => {
+    const { gate, sent } = gated()
+    let during: EgressRule[] = []
+    const answer = await gate.during(async () => {
+      during = gate.inForce()
+      return 'pushed'
+    })
+    expect(answer).toBe('pushed')
+    expect(during).toEqual([githubEgress('first'), codex, npm])
+    expect(sent).toEqual([during, [{ domain: 'github.com' }, codex, npm]])
+  })
+
+  it('takes the credential off after a step that failed, and rethrows', async () => {
+    const { gate, sent } = gated()
+    await expect(
+      gate.during(async () => {
+        throw new Error('push refused')
+      }),
+    ).rejects.toThrow('push refused')
+    expect(attachesGithubCredential(sent.at(-1)!)).toBe(false)
+    expect(attachesGithubCredential(gate.inForce())).toBe(false)
+  })
+
+  it('fails the step when the firewall refuses to take the credential off', async () => {
+    const rules = [githubEgress('first'), npm]
+    let calls = 0
+    const gate = githubGate(rules, async () => {
+      calls += 1
+      if (calls === 2) throw new Error('firewall down')
+    })
+    await expect(gate.during(async () => 'ok')).rejects.toThrow('firewall down')
+  })
+
+  it('attaches a token given for one step, such as a push with workflows, and only for it', async () => {
+    const { gate, sent } = gated()
+    await gate.during(async () => {}, 'with-workflows')
+    expect(sent[0]![0]).toEqual(githubEgress('with-workflows'))
+    expect(attachesGithubCredential(sent[1]!)).toBe(false)
+    await gate.during(async () => {})
+    expect(sent[2]![0]).toEqual(githubEgress('first'))
+  })
+
+  it('keeps the credential on until the outer of two nested steps ends', async () => {
+    const { gate, sent } = gated()
+    await gate.during(async () => {
+      await gate.during(async () => {})
+      expect(attachesGithubCredential(gate.inForce())).toBe(true)
+    })
+    expect(sent.map(attachesGithubCredential)).toEqual([true, false])
+  })
+
+  it('attaches the token a renewal put in the rules while nothing held the gate', async () => {
+    const { gate, rules } = gated()
+    rules[0] = githubEgress('renewed')
+    expect(attachesGithubCredential(gate.inForce())).toBe(false)
+    await gate.during(async () => {
+      expect(gate.inForce()[0]).toEqual(githubEgress('renewed'))
+    })
   })
 })

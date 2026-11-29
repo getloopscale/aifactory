@@ -46,6 +46,7 @@ import {
   CHANGED_IN_ASK,
   settleTurn,
 } from './conversation'
+import { attachesGithubCredential } from './credential-renewal'
 import { FakeSandbox } from './fake-sandbox'
 import { claudeCodeHarness } from './harness-claude'
 
@@ -241,6 +242,18 @@ describe('delivering a message', () => {
     expect(sandbox.stopped).toBe(1)
     expect(sandbox.specs[0]?.egress.map((e) => e.domain)).toContain('example.com')
     expect(sandbox.backend.commands.filter((c) => /\bpush\b|\bcommit\b/.test(c))).toEqual([])
+  })
+
+  it('starts the agent with no GitHub credential on the firewall', async () => {
+    const sandbox = repo(false)
+    const { deps } = setup([[taskRow()], undefined, undefined, [taskRow()]], sandbox)
+    await deliverMessage(deps, message)
+    expect(attachesGithubCredential(sandbox.specs[0]!.egress)).toBe(true)
+    const agent = sandbox.ran.filter(({ command }) => command.includes('--resume'))
+    expect(agent).toHaveLength(1)
+    expect(attachesGithubCredential(agent[0]!.egress)).toBe(false)
+    expect(agent[0]!.egress).toContainEqual({ domain: 'github.com' })
+    expect(agent[0]!.egress.map((rule) => rule.domain)).toContain('example.com')
   })
 
   it('delivers the answer of a clean ask and keeps its session', async () => {

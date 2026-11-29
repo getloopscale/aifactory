@@ -44,7 +44,14 @@ import { ensureBranches, integrationBranch } from './branches'
 import { prepareDeclaredPackageManager } from './package-manager'
 import { uploadChangesetCheck } from './changeset-check'
 import { withChangesetCheck } from './changesets'
-import { freshGithubCredential, githubEgress, renewGithubCredential } from './credential-renewal'
+import {
+  freshGithubCredential,
+  githubEgress,
+  githubGate,
+  renewGithubCredential,
+  withoutGithubCredential,
+  type GithubGate,
+} from './credential-renewal'
 import { deliverPreRelease, describeDelivery, type Handed } from './integration'
 import type { ChangeFacts, ChangeSize } from './change-size'
 import { enterMerge } from './merge-task'
@@ -259,6 +266,25 @@ type Checked = { results: CheckResult[]; here: StoredCheck[]; verdict: Verdict }
 /** Per run, keyed by its egress rules: puts one rule in the firewall through the run's queue of changes. */
 const refreshers = new WeakMap<EgressRule[], (rule: EgressRule) => Promise<void>>()
 
+/** Per run, keyed by its egress rules: attaches the GitHub credential only around the factory's own git steps. */
+const gates = new WeakMap<EgressRule[], GithubGate>()
+
+/** The run's gate over its GitHub credential; a sandbox the run did not wrap has none, and its git never gets one. */
+function gateOf(egress: EgressRule[]): GithubGate {
+  const gate = gates.get(egress)
+  if (!gate) throw new Error('this sandbox has no gate over its GitHub credential')
+  return gate
+}
+
+/**
+ * The spec a sandbox is created or restored with: the run's rules with no GitHub credential, which the factory's
+ * own git steps attach for as long as they take (`GithubGate`).
+ */
+const withoutCredential = (spec: SandboxSpec): SandboxSpec => ({
+  ...spec,
+  egress: withoutGithubCredential(spec.egress),
+})
+
 /**
  * One run of a task, from the sandbox to the approval. It holds what changes as the run goes
  * (what it has cost, what the agent last said, the agent's session) and has a method for each step, so
@@ -417,7 +443,7 @@ export class Run {
     const snapshotId = await this.sandbox.snapshot!()
     let restored: IsolatedSandbox
     try {
-      restored = await restoreIsolatedSandbox(deps.sandbox, snapshotId, spec, {
+      restored = await restoreIsolatedSandbox(deps.sandbox, snapshotId, withoutCredential(spec), {
         limitMs: Infinity,
         signal: this.c.signal,
       })
@@ -493,6 +519,9 @@ export class Run {
       if (i >= 0) egress[i] = rule
     }
     const update = started.updateEgress?.bind(started)
+    // Every change is sent as what the gate lets the firewall hold, so a renewal or a Codex login that lands
+    // during an agent pass never puts the GitHub credential back.
+    const gate = githubGate(egress, (rules) => serial(() => update!(rules())))
     const serialized: IsolatedSandbox = update
       ? {
           ...started,
@@ -500,15 +529,16 @@ export class Run {
             serial(async () => {
               const github = rules.find((rule) => rule.domain === 'github.com')
               if (github) put(github)
-              await update([...egress])
+              await update(gate.inForce())
             }),
         }
       : started
     if (update) {
+      gates.set(egress, gate)
       refreshers.set(egress, (rule) =>
         serial(async () => {
           put(rule)
-          await update([...egress])
+          await update(gate.inForce())
         }),
       )
     }
@@ -561,8 +591,8 @@ export class Run {
     const slot = { limitMs: Infinity, signal: c.signal }
     const started = await prep.step('sandbox', () =>
       resuming
-        ? restoreIsolatedSandbox(deps.sandbox, resuming.snapshotId, spec, slot)
-        : createIsolatedSandbox(deps.sandbox, spec, slot),
+        ? restoreIsolatedSandbox(deps.sandbox, resuming.snapshotId, withoutCredential(spec), slot)
+        : createIsolatedSandbox(deps.sandbox, withoutCredential(spec), slot),
     )
     return { started, startedAt: Date.now() }
   }
@@ -630,7 +660,10 @@ export class Run {
       once: true,
     })
 
-    const { repoDir, baseSha } = await prep.step('clone', () => Run.checkout(c, sandbox.backend))
+    // The clone and the fetch of the branch are the factory's own git: the credential is on only for them.
+    const { repoDir, baseSha } = await prep.step('clone', () =>
+      gateOf(spec.egress).during(() => Run.checkout(c, sandbox.backend)),
+    )
     await prepareDeclaredPackageManager(sandbox.backend, repoDir)
     await prep.step('harness', async () => {
       for (const agent of agents) await agent.prepare?.(sandbox.backend)
@@ -651,7 +684,9 @@ export class Run {
       run.lens = lens
       run.feed = feed
       run.preparation = prep
-      run.remoteHead = await Run.remoteHeadOf(sandbox.backend, repoDir, c.branch)
+      run.remoteHead = await gateOf(spec.egress).during(() =>
+        Run.remoteHeadOf(sandbox.backend, repoDir, c.branch),
+      )
       run.usesChangesets = await Run.publishesWithChangesets(sandbox.backend, repoDir)
       // Before the builder's first pass, so it can run the check it is told to run.
       await uploadChangesetCheck(sandbox.backend, run.checks)
@@ -1080,6 +1115,47 @@ export class Run {
     return Number(counted.stdout.trim()) > 0
   }
 
+  /**
+   * Runs one of the factory's own git steps that reaches GitHub (a fetch, a push) with the GitHub credential on
+   * the firewall, with `token` when given, and takes it off after. Everything else, every agent pass and every
+   * round of checks, runs with no credential to GitHub.
+   */
+  private online<T>(step: () => Promise<T>, token?: string): Promise<T> {
+    return gateOf(this.spec.egress).during(step, token)
+  }
+
+  /**
+   * The paths the commits about to be pushed touch: those since the head GitHub has for the branch, or since the
+   * base when the clone does not hold that head. Renames count both names, and a merge counts the files its own
+   * resolution changed (`--cc`), not what it brought in.
+   */
+  private async outgoingPaths(): Promise<string[]> {
+    const known =
+      this.remoteHead !== '' &&
+      (await this.backend.execute(`${this.git} cat-file -e ${this.remoteHead}^{commit}`))
+        .exitCode === 0
+    const since = known ? this.remoteHead : this.baseSha
+    const listed = await must(
+      this.backend,
+      `${this.git} log --format= --name-only --no-renames --cc ${since}..HEAD`,
+    )
+    return listed.stdout
+      .split('\n')
+      .map((path) => path.trim())
+      .filter(Boolean)
+  }
+
+  /**
+   * A token with `workflows` for a push whose commits touch `.github/workflows`, which GitHub refuses from any
+   * other; undefined for every other push, which goes with the run's own token, without it.
+   */
+  private async pushToken(): Promise<string | undefined> {
+    const paths = await this.outgoingPaths()
+    if (!paths.some((path) => path.startsWith('.github/workflows/'))) return undefined
+    const { deps, row } = this.c
+    return (await deps.github.installationToken(row.repository, { workflows: true })).token
+  }
+
   /** Commits whatever the agent left in the checkout and pushes it. Returns the new head. */
   private async commitAndPush(message: string, detail: Record<string, unknown>): Promise<string> {
     const { deps, taskId, branch, state } = this.c
@@ -1117,10 +1193,15 @@ export class Run {
       const lease = `--force-with-lease=refs/heads/${branch}:${this.remoteHead}`
       // HEAD, not the local branch: an agent that ran `git checkout <sha> --` left HEAD detached, and pushing
       // the branch name then sent nothing, exited 0 and let the run verify a commit GitHub never had.
-      await pushWithRetry(
-        backend,
-        `${git} push origin HEAD:refs/heads/${branch} ${lease}`,
-        deps.pushRetryDelayMs ?? 5_000,
+      const token = await this.pushToken()
+      await this.online(
+        () =>
+          pushWithRetry(
+            backend,
+            `${git} push origin HEAD:refs/heads/${branch} ${lease}`,
+            deps.pushRetryDelayMs ?? 5_000,
+          ),
+        token,
       )
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -1964,7 +2045,9 @@ export class Run {
   private async mergedBeforeIntegration(sha: string, attempt: number): Promise<string> {
     const { backend } = this
     const extra = this.c.repo.integrationChecks ?? []
-    await must(backend, `git -C ${this.repoDir} fetch origin ${integrationBranch(this.c.repo)}`)
+    await this.online(() =>
+      must(backend, `git -C ${this.repoDir} fetch origin ${integrationBranch(this.c.repo)}`),
+    )
     const head = (await must(backend, `git -C ${this.repoDir} rev-parse FETCH_HEAD`)).stdout.trim()
     const held = await backend.execute(
       `git -C ${this.repoDir} merge-base --is-ancestor ${head} ${sha}`,
@@ -2236,10 +2319,12 @@ export class Run {
       ...reviewerFacts(this.reviewer),
     })
     // The integration branch as it is now: a merge of it into the work is not the work's change (#348).
-    const base = await reviewBase(this.backend, this.repoDir, {
-      baseSha: this.baseSha,
-      integration: integrationBranch(this.c.repo),
-    })
+    const base = await this.online(() =>
+      reviewBase(this.backend, this.repoDir, {
+        baseSha: this.baseSha,
+        integration: integrationBranch(this.c.repo),
+      }),
+    )
     this.reviewedFrom = base
     const { guards, unplanned, required, touched, size, gateScripts } = await diffFacts(
       this.backend,
@@ -2439,16 +2524,20 @@ export class Run {
       .limit(1)
     if (last?.verdict !== 'approve' || last.sha === sha) return undefined
     const integration = integrationBranch(this.c.repo)
-    const same = await samePatch(this.backend, this.repoDir, {
-      integration,
-      approved: last.sha,
-      head: sha,
-    })
+    const same = await this.online(() =>
+      samePatch(this.backend, this.repoDir, {
+        integration,
+        approved: last.sha,
+        head: sha,
+      }),
+    )
     if (!same) return undefined
-    const base = await reviewBase(this.backend, this.repoDir, {
-      baseSha: this.baseSha,
-      integration,
-    })
+    const base = await this.online(() =>
+      reviewBase(this.backend, this.repoDir, {
+        baseSha: this.baseSha,
+        integration,
+      }),
+    )
     // The checks of this task too, as `review` passes them, so the kept commit is rated as a reviewed one is.
     const { guards, touched, size, unplanned, gateScripts } = await diffFacts(
       this.backend,
@@ -2586,10 +2675,12 @@ export class Run {
       attempt,
       ...(agent ? agentFacts(agent) : {}),
     })
-    const base = await reviewBase(this.backend, this.repoDir, {
-      baseSha: this.baseSha,
-      integration: integrationBranch(this.c.repo),
-    })
+    const base = await this.online(() =>
+      reviewBase(this.backend, this.repoDir, {
+        baseSha: this.baseSha,
+        integration: integrationBranch(this.c.repo),
+      }),
+    )
     const floor = await securityFloor(this.backend, this.repoDir, base)
     const stopped = (summary: string): ReviewVerdict => ({
       verdict: 'invalid',
@@ -2689,10 +2780,12 @@ export class Run {
       let documents: string[] = []
       let verdict: ReviewVerdict
       try {
-        const base = await reviewBase(this.backend, this.repoDir, {
-          baseSha: this.baseSha,
-          integration: integrationBranch(this.c.repo),
-        })
+        const base = await this.online(() =>
+          reviewBase(this.backend, this.repoDir, {
+            baseSha: this.baseSha,
+            integration: integrationBranch(this.c.repo),
+          }),
+        )
         documents = await documentPaths(this.backend, this.repoDir)
         if (documents.length === 0) continue
         this.c.state.current = 'review'

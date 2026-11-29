@@ -5,6 +5,7 @@ import { integrationBranch } from './branches'
 import { restoreSession, saveSession, storedSession, type SessionRole } from './agent-session'
 import { cloneRepository } from './clone'
 import { sandboxSpecFor } from './conversation'
+import { dropGithubCredential } from './credential-renewal'
 import { errorMessage } from './error-message'
 import { INSTANCE } from './run-support'
 import { labelsWithRepoChoice, loadRepoConfig } from './repo-config'
@@ -163,6 +164,8 @@ export async function openTerminalSession(
       ref: onBranch ? branch : integrationBranch(repo),
       instanceId: INSTANCE,
     })
+    // The clone was the one step that needed GitHub: the agent starts with no credential on the firewall.
+    await dropGithubCredential(created, spec.egress)
     await harness.prepare?.(backend)
     const feed = await KnowledgeFeed.open(deps.knowledge, backend, row.repository, {
       taskId: row.id,
