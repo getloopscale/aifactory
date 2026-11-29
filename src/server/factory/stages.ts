@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { stageEvent, task, type TaskStage } from '../db/schema'
@@ -33,6 +33,31 @@ export async function enterStage(
       .update(task)
       .set({ stage, ...patch })
       .where(eq(task.id, taskId))
+  })
+}
+
+/**
+ * `enterStage` only while the task is still in one of `from`: the stage is claimed with a conditional update, so
+ * a stage another transaction wrote since the caller last read the task (a cancel, above all) is never
+ * overwritten. The event is recorded only when the claim took. Says whether it did.
+ */
+export async function enterStageFrom(
+  db: Database,
+  taskId: number,
+  from: readonly TaskStage[],
+  stage: TaskStage,
+  detail?: Record<string, unknown>,
+  patch: TaskPatch = {},
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const claimed = await tx
+      .update(task)
+      .set({ stage, ...patch })
+      .where(and(eq(task.id, taskId), inArray(task.stage, [...from])))
+      .returning({ id: task.id })
+    if (claimed.length === 0) return false
+    await tx.insert(stageEvent).values({ taskId, stage, detail: detail ?? null })
+    return true
   })
 }
 

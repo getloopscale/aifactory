@@ -38,9 +38,16 @@ const deleteQueuedJobs = (tx: Database, taskId: number) =>
  * `cancelled` stage event with why, the stage, and the task's queued jobs, all in the caller's transaction.
  * Any other outcome changes nothing and is only logged. A run that is going on is not stopped here: it stops
  * at its next stage, which it may no longer record (`enterRunStage`, getloopscale/aifactory#237).
+ * `stillWithdrawn` is asked once, and only when a task would be cancelled: a delivery that came late, or out of
+ * order, for an issue that is open again or has the label again, cancels nothing (getloopscale/aifactory#909).
  */
-export async function withdrawTask(tx: Database, intent: RoutedIntent): Promise<void> {
+export async function withdrawTask(
+  tx: Database,
+  intent: RoutedIntent,
+  stillWithdrawn: () => Promise<boolean> = async () => true,
+): Promise<void> {
   if (!isWithdrawal(intent)) return
+  let confirmed: Promise<boolean> | undefined
   const rows = await tx
     .select({ id: task.id, stage: task.stage })
     .from(task)
@@ -53,6 +60,16 @@ export async function withdrawTask(tx: Database, intent: RoutedIntent): Promise<
     const log = { taskId: row.id, stage: row.stage, on: intent.kind }
     if (decided.kind !== 'action') {
       console.log(JSON.stringify({ event: 'task_not_cancelled', ...log, why: decided.reason }))
+      continue
+    }
+    if (!(await (confirmed ??= stillWithdrawn()))) {
+      console.log(
+        JSON.stringify({
+          event: 'task_not_cancelled',
+          ...log,
+          why: 'the issue says otherwise now',
+        }),
+      )
       continue
     }
     const reason = WITHDRAWN[intent.kind]

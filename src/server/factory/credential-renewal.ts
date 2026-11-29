@@ -17,6 +17,107 @@ export function githubEgress(token: string): EgressRule {
   }
 }
 
+/**
+ * The rules with the GitHub credential taken off: github.com stays on the allowlist, with no header, so the
+ * firewall still names every domain and nothing in the sandbox can reach GitHub as the factory.
+ */
+export const withoutGithubCredential = (egress: EgressRule[]): EgressRule[] =>
+  egress.map((rule) => (rule.domain === 'github.com' ? { domain: rule.domain } : rule))
+
+/** Whether these firewall rules let the sandbox reach GitHub as the factory's installation. */
+export const attachesGithubCredential = (egress: EgressRule[]): boolean =>
+  egress.some((rule) => rule.domain === 'github.com' && Object.keys(rule.headers ?? {}).length > 0)
+
+/**
+ * Takes the GitHub credential off the firewall of a sandbox whose clone is done, before any agent starts in it. A
+ * sandbox that cannot change its firewall is refused: its agent would run with the credential.
+ */
+export async function dropGithubCredential(
+  sandbox: Pick<IsolatedSandbox, 'updateEgress'>,
+  egress: EgressRule[],
+): Promise<void> {
+  if (!sandbox.updateEgress) {
+    throw new Error(
+      'this sandbox cannot change its firewall, so its agent would run with the GitHub credential',
+    )
+  }
+  await sandbox.updateEgress(withoutGithubCredential(egress))
+}
+
+/** One git step of the factory's own (a fetch, a push), run with the GitHub credential on the firewall. */
+export type GithubStep = <T>(step: () => Promise<T>) => Promise<T>
+
+/**
+ * Runs `step` on a sandbox whose firewall is given `egress` (its GitHub rule with a token) for it, and the same rules
+ * without the credential after, whether the step passed or failed.
+ */
+export async function withGithubCredential<T>(
+  sandbox: Pick<IsolatedSandbox, 'updateEgress'>,
+  egress: EgressRule[],
+  step: () => Promise<T>,
+): Promise<T> {
+  if (!sandbox.updateEgress) {
+    throw new Error(
+      'this sandbox cannot change its firewall, so it cannot take the GitHub credential',
+    )
+  }
+  await sandbox.updateEgress(egress)
+  try {
+    return await step()
+  } finally {
+    await sandbox.updateEgress(withoutGithubCredential(egress))
+  }
+}
+
+/**
+ * The GitHub credential of a sandbox, attached only while the factory's own git needs it: its clone, fetch and
+ * push. An agent pass and a round of checks run code the factory did not write, so the firewall holds no GitHub
+ * credential while they run (GHSA-frpp-5gq6-h37x).
+ */
+export type GithubGate = {
+  /** The rules the firewall is to hold now: `egress`, its GitHub rule bare unless a git step holds it. */
+  inForce(): EgressRule[]
+  /**
+   * Runs `step` with the GitHub rule attached (with `token` when given, else the one `egress` holds) and takes it
+   * off after, whether the step passed or failed. A firewall that refuses to take it off fails the step.
+   */
+  during<T>(step: () => Promise<T>, token?: string): Promise<T>
+}
+
+/**
+ * The gate over `egress`, whose GitHub rule the renewal keeps current in place. `send` gives the firewall a set
+ * of rules, built when it is sent; it is the sandbox's one queue of firewall changes, so a renewal that lands
+ * while nothing holds the gate puts the new token in `egress` and never on the firewall.
+ */
+export function githubGate(
+  egress: EgressRule[],
+  send: (rules: () => EgressRule[]) => Promise<void>,
+): GithubGate {
+  let held = 0
+  let token: string | undefined
+  const inForce = () => {
+    if (held === 0) return withoutGithubCredential(egress)
+    return token ? withGithubToken(egress, token) : [...egress]
+  }
+  return {
+    inForce,
+    async during(step, given) {
+      held += 1
+      if (given) token = given
+      try {
+        if (held === 1 || given) await send(inForce)
+        return await step()
+      } finally {
+        held -= 1
+        if (held === 0) {
+          token = undefined
+          await send(inForce)
+        }
+      }
+    },
+  }
+}
+
 export type CredentialRenewal = {
   /** A new token for the task's repository. */
   mint: () => Promise<string>

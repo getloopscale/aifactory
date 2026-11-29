@@ -67,20 +67,42 @@ async function queuedJobs(db: Database, name: string, field: string) {
 }
 
 /**
- * The tasks whose job a worker holds at `now`: the worker renews the lock while the run lives, so a run
+ * The jobs that run a task. Only a lock on one of them says its run is alive: a `conversation` or an
+ * `export-trace` job of the same task is held for reasons of its own (#879).
+ */
+export const RUN_JOBS = ['run-task', 'resume-task', 'merge-task'] as const
+
+/**
+ * The tasks whose run a worker holds at `now`: the worker renews the lock while the run lives, so a run
  * waiting a long time inside a step (for a sandbox slot, say) is alive. Empty when there is no queue table.
  */
 async function heldTasks(db: Database, now: Date): Promise<Set<number>> {
   try {
+    const names = sql.join(
+      RUN_JOBS.map((n) => sql`${n}`),
+      sql`, `,
+    )
     const rows = await db.execute<{ id: string }>(
       sql`select distinct (input->>'taskId') as id from loopzero_jobs
-          where locked_until > ${now.toISOString()}::timestamptz and failed_at is null`,
+          where name in (${names})
+            and locked_until > ${now.toISOString()}::timestamptz and failed_at is null`,
     )
     return new Set(rows.rows.map((r) => Number(r.id)))
   } catch {
     // The table is made when the worker first starts. Without it no worker holds anything.
     return new Set()
   }
+}
+
+type QueuedJob = { id: string; failed: boolean; error: string | null }
+
+/**
+ * The job that stands for a task: a live one when any is left, else a failed one, else none. LoopZero keeps
+ * the row of a job that failed for good, so a task can have an old failed row beside the live one (#879).
+ */
+export function jobOf<J extends QueuedJob>(jobs: readonly J[], taskId: number): J | undefined {
+  const own = jobs.filter((j) => Number(j.id) === taskId)
+  return own.find((j) => !j.failed) ?? own[0]
 }
 
 /** The stages a task waits in for a job to take it, with the job and what a finding says when it is lost. */
@@ -141,7 +163,7 @@ async function joblessTasks(
       .where(eq(task.stage, pickup.stage))
     for (const t of waiting) {
       if (new Date(t.last).getTime() >= before) continue
-      const job = jobs.find((j) => Number(j.id) === t.id)
+      const job = jobOf(jobs, t.id)
       if (job && !job.failed) continue
       found.push({
         key: `orphaned:queued_run:${t.id}`,

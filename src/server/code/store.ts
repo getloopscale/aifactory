@@ -653,6 +653,45 @@ export async function moveSession(
   })
 }
 
+/** The state a held turn (`starting` or `running`) fails to, or undefined for a session that holds no turn. */
+function failedState(state: CodeState): CodeState | undefined {
+  if (state !== 'starting' && state !== 'running') return undefined
+  const failed = transition(state, 'turn_failed')
+  return failed.action === 'move' ? failed.state : undefined
+}
+
+/** Writes the turn marker of the oldest unanswered message, when there is one. */
+async function markUnanswered(tx: Tx, sessionId: string) {
+  const message = await unansweredMessage(sessionId, tx)
+  if (message) await insertEvent(tx, sessionId, { kind: 'state', content: turnMarker(message.seq) })
+}
+
+/**
+ * Fails the turn a worker that stopped held, when its job is delivered again: the session leaves `starting` or
+ * `running` as `failed` with `reason` as its error, instead of the message being run a second time. A turn still in
+ * `starting` had not marked its message yet, so the marker is written here and the next message is not held behind
+ * it; a `running` one wrote it when it started. Answers whether the session moved. Under the row's lock.
+ */
+export async function failStoppedTurn(sessionId: string, reason: string): Promise<boolean> {
+  return getDb().transaction(async (tx) => {
+    const [session] = await tx
+      .select({ state: codeSession.state })
+      .from(codeSession)
+      .where(eq(codeSession.id, sessionId))
+      .for('update')
+    const failed = session && failedState(session.state)
+    if (!failed) return false
+    if (session.state === 'starting') await markUnanswered(tx, sessionId)
+    await insertEvent(tx, sessionId, { kind: 'error', content: reason })
+    await tx
+      .update(codeSession)
+      .set({ state: failed, stopRequestedAt: null, updatedAt: sql`now()` })
+      .where(eq(codeSession.id, sessionId))
+    await insertEvent(tx, sessionId, { kind: 'state', content: endMarker('turn_failed') })
+    return true
+  })
+}
+
 /** Says the worker holding the claim is alive: the claim is stale only when this stops. */
 export async function touchSession(sessionId: string): Promise<void> {
   await getDb()
@@ -673,18 +712,36 @@ export async function saveAgentSession(
     .where(eq(codeSession.id, sessionId))
 }
 
-/** Sessions that are `idle` and had no event since `cutoff`: the ones whose workspace may be closed. */
+/**
+ * Sessions with no event since `cutoff` whose workspace may be closed: `idle` ones, and `waiting_input` ones that
+ * still hold a sandbox (a plan waits for the owner; once saved, its sandbox id is gone and it is not read again).
+ */
 export function idleSessions(cutoff: Date): Promise<CodeSession[]> {
   return getDb()
     .select()
     .from(codeSession)
-    .where(and(eq(codeSession.state, 'idle'), lt(codeSession.updatedAt, cutoff)))
+    .where(
+      and(
+        lt(codeSession.updatedAt, cutoff),
+        or(
+          eq(codeSession.state, 'idle'),
+          and(eq(codeSession.state, 'waiting_input'), isNotNull(codeSession.sandboxId)),
+        ),
+      ),
+    )
+}
+
+/** Whether a session read under its lock may still have its workspace closed. */
+function stillIdle(session: CodeSession | undefined, cutoff: Date): session is CodeSession {
+  if (!session || session.updatedAt.getTime() >= cutoff.getTime()) return false
+  return session.state !== 'waiting_input' || session.sandboxId !== null
 }
 
 /**
  * Closes an idle session's workspace under the row's lock, so a message waits for it instead of racing it. The
  * state and the last event are read again; `close` returns the snapshot to keep (the session's own when it made
- * none), and the session ends `stopped` through `transitions.ts` with no sandbox id.
+ * none), and the session ends `stopped` through `transitions.ts` with no sandbox id (a `waiting_input` one stays
+ * waiting for its answer).
  */
 export async function closeIdleSession(
   sessionId: string,
@@ -697,7 +754,7 @@ export async function closeIdleSession(
       .from(codeSession)
       .where(eq(codeSession.id, sessionId))
       .for('update')
-    if (!session || session.updatedAt.getTime() >= cutoff.getTime()) return false
+    if (!stillIdle(session, cutoff)) return false
     const outcome = transition(session.state, 'idle_timeout')
     if (outcome.action !== 'move') return false
     const snapshotId = await close(session)

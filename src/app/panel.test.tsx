@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type {
@@ -189,6 +189,44 @@ describe('the side of the task page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show the details' }))
     expect(frame()?.getAttribute('data-side')).toBe('narrow')
     expect(screen.getByRole('tab', { name: /^Runs/ }).getAttribute('aria-selected')).toBe('true')
+  })
+})
+
+describe('the task page when only the id in the address changes', () => {
+  function Go({ to }: { to: string }) {
+    const navigate = useNavigate()
+    return <button onClick={() => void navigate(to)}>go</button>
+  }
+
+  it('shows none of the note or the draft written for the task before', async () => {
+    serve({
+      'GET /api/panel/tasks/5': detail(),
+      'GET /api/panel/tasks/6': detail({ task: { ...base, id: 6, title: 'Fix the parser' } }),
+    })
+    render(
+      <MemoryRouter initialEntries={['/tasks/5']}>
+        <Go to="/tasks/6" />
+        <Routes>
+          <Route path="/tasks/:id" element={<TaskPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Add truncate' })).toBeDefined())
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'A draft for task 5.' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for changes' }))
+    const note = screen
+      .getAllByRole('textbox')
+      .find((box) => (box as HTMLTextAreaElement).value === '')!
+    fireEvent.change(note, { target: { value: 'A note for task 5.' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'go' }))
+
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { name: 'Fix the parser' })).toBeDefined(),
+    )
+    const values = screen.getAllByRole('textbox').map((box) => (box as HTMLTextAreaElement).value)
+    expect(values).not.toContain('A draft for task 5.')
+    expect(values).not.toContain('A note for task 5.')
   })
 })
 
@@ -1047,6 +1085,34 @@ describe('health', () => {
       body: { action: 'retry' },
       csrf: '1',
     })
+  })
+
+  it('sends a finding action once when it is clicked twice, and offers it again after a failure', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const calls = serve({
+      'GET /api/panel/health': report({ findings: [found({})] }),
+      'POST /api/panel/findings/1/resolve': () =>
+        new Promise<Response>((resolve) => (answer = resolve)) as unknown as Response,
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(
+      <MemoryRouter>
+        <HealthPage />
+      </MemoryRouter>,
+    )
+
+    const button = (await screen.findByRole('button', { name: 'Start again' })) as HTMLButtonElement
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(button.disabled).toBe(true))
+    fireEvent.click(button)
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+
+    answer(new Response(JSON.stringify({ message: 'the provider is down' }), { status: 500 }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('the provider is down'))
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2))
   })
 
   it('shows a conflicting back-merge with its link on GitHub and no button, since it is resolved there', async () => {

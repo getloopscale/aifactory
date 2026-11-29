@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -12,6 +12,8 @@ import {
   readsHistory,
   WEAKENED_TEST,
 } from '../../test/diverged-repository'
+
+import { FACTORY_REPOSITORY, heldForEvaluation } from '../evals/cases'
 
 import { NO_CHANGE } from './change-size'
 import { cutPatch, diffFacts, reviewBase, samePatch } from './diff-facts'
@@ -576,6 +578,105 @@ describe('samePatch', () => {
     expect(backend.commands).toEqual([])
   })
 })
+
+/** A repository whose task branch moves or adds files on top of `start`, the way a builder's commit would. */
+function changedRepository(start: Record<string, string>, change: (dir: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), 'renamed-'))
+  const git = (...args: string[]) =>
+    spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).stdout.trim()
+  git('init', '-q', '-b', 'workspace')
+  git('config', 'user.email', 't@t')
+  git('config', 'user.name', 't')
+  commit(dir, start, 'start')
+  const baseSha = git('rev-parse', 'HEAD')
+  git('switch', '-q', '-c', 'factory/7')
+  change(dir)
+  git('add', '-A')
+  git('commit', '-q', '-m', 'the task')
+  return { dir, baseSha }
+}
+
+const moved = (from: string, to: string) => (dir: string) => {
+  spawnSync('git', ['-C', dir, 'mv', from, to])
+}
+
+describe('diffFacts on renames and quoted paths (#866)', () => {
+  const WORKFLOW = 'on: push\njobs: {}\n'
+  const TEST = "it('keeps short text', () => {\n  expect(1).toBe(1)\n})\n"
+
+  it('blocks a file renamed out of .github/, by the path it had there', async () => {
+    const repo = changedRepository({ '.github/workflows/ci.yml': WORKFLOW }, (dir) => {
+      spawnSync('mkdir', ['-p', join(dir, 'docs')])
+      moved('.github/workflows/ci.yml', 'docs/ci.yml')(dir)
+    })
+
+    const facts = await factsOf(repo)
+
+    expect(facts.guards).toContainEqual({
+      severity: 'blocker',
+      file: '.github/workflows/ci.yml',
+      issue: 'the change touches .github/',
+    })
+    expect(facts.touched).toEqual(['.github/workflows/ci.yml', 'docs/ci.yml'])
+  })
+
+  it('reports a test file renamed to a name that is not a test as deleted', async () => {
+    const repo = changedRepository(
+      { 'src/foo.test.ts': TEST },
+      moved('src/foo.test.ts', 'src/foo.ts'),
+    )
+
+    const { guards } = await factsOf(repo)
+
+    expect(guards).toContainEqual({
+      severity: 'major',
+      file: 'src/foo.test.ts',
+      issue: 'a test file was deleted',
+    })
+  })
+
+  it('does not call a test renamed to another test deleted', async () => {
+    const repo = changedRepository(
+      { 'src/foo.test.ts': TEST },
+      moved('src/foo.test.ts', 'src/bar.test.ts'),
+    )
+
+    const { guards } = await factsOf(repo)
+
+    expect(guards.filter((g) => g.issue === 'a test file was deleted')).toEqual([])
+  })
+
+  it('blocks a path with a non-ASCII character under .github/, as it is written', async () => {
+    const path = '.github/workflows/publicação.yml'
+    const repo = changedRepository({ 'README.md': 'r\n' }, (dir) => commitless(dir, path, WORKFLOW))
+
+    const facts = await factsOf(repo)
+
+    expect(facts.guards).toContainEqual({
+      severity: 'blocker',
+      file: path,
+      issue: 'the change touches .github/',
+    })
+    expect(facts.touched).toEqual([path])
+  })
+
+  it('holds a path with a non-ASCII character under src/server/agents/ for evaluation', async () => {
+    const path = 'src/server/agents/prompts/revisão.ts'
+    const repo = changedRepository({ 'README.md': 'r\n' }, (dir) =>
+      commitless(dir, path, 'export const p = 1\n'),
+    )
+
+    const { touched } = await factsOf(repo)
+
+    expect(heldForEvaluation(FACTORY_REPOSITORY, touched)).toEqual([path])
+  })
+})
+
+/** Writes a file into the work tree, for `changedRepository` to commit. */
+function commitless(dir: string, path: string, content: string) {
+  spawnSync('mkdir', ['-p', join(dir, path, '..')])
+  writeFileSync(join(dir, path), content)
+}
 
 describe('cutPatch', () => {
   const file = (name: string, size: number) =>

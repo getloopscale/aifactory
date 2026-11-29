@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { plan, planItem } from '../db/schema'
@@ -10,6 +10,7 @@ import { knowledgeRules } from '../knowledge/prompt'
 import type { KnowledgeSource } from '../knowledge/source'
 
 import { cloneRepository } from './clone'
+import { dropGithubCredential, githubEgress } from './credential-renewal'
 import type { CodingHarness, HarnessResult } from './harness'
 import { jsonObjects } from './review'
 import { ensureBranches, integrationBranch } from './branches'
@@ -130,28 +131,28 @@ export async function runPlanner(
     } else if (!(await deps.api.branchHead(repository, token, integration))) {
       throw new Error(`${repository} has no ${integration} branch`)
     }
+    const egress = [
+      githubEgress(token),
+      ...mergeEgress([await agent.egress()]),
+      { domain: 'registry.npmjs.org' },
+      ...config.egress.map((domain) => ({ domain })),
+    ]
     const sandbox = await createIsolatedSandbox(deps.sandbox, {
       owner: session.owner,
       cacheKey: repository,
       timeoutMs: (deps.timeoutMs ?? 15 * 60_000) + 5 * 60_000,
-      egress: [
-        {
-          domain: 'github.com',
-          headers: {
-            authorization: `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
-          },
-        },
-        ...mergeEgress([await agent.egress()]),
-        { domain: 'registry.npmjs.org' },
-        ...config.egress.map((domain) => ({ domain })),
-      ],
+      egress,
     })
     stop = () => sandbox.stop().catch(() => {})
+    // Refused before the clone, so no sandbox that would keep the credential reads a byte of the repository.
+    if (!sandbox.updateEgress) await dropGithubCredential(sandbox, egress)
     const { repoDir } = await cloneRepository(sandbox.backend, {
       repoUrl: `https://github.com/${repository}.git`,
       ref: integration,
       instanceId: 'plan',
     })
+    // The clone was the one step that needed GitHub: the agent reads it with no credential on the firewall.
+    await dropGithubCredential(sandbox, egress)
     await agent.prepare?.(sandbox.backend)
     const feed = await KnowledgeFeed.open(
       deps.knowledge,
@@ -169,12 +170,31 @@ export async function runPlanner(
       cwd: repoDir,
       timeoutMs: deps.timeoutMs ?? 15 * 60_000,
       role: 'planner',
+      // Read-only where the harness starts, not only in the prompt.
+      ask: true,
       prompt: session.prompt(feed.dir),
     })
     return { result, agentName: agent.name }
   } finally {
     await stop?.()
   }
+}
+
+/**
+ * Fails a plan whose `plan-run` job was delivered again because the worker that ran it stopped: the plan says so,
+ * and the owner asks again from the panel, as for any failed plan. Only a plan still `planning` changes.
+ */
+export async function failStoppedPlan(
+  db: Database,
+  planId: number,
+  reason: string,
+): Promise<boolean> {
+  const failed = await db
+    .update(plan)
+    .set({ status: 'failed', error: reason, updatedAt: new Date() })
+    .where(and(eq(plan.id, planId), eq(plan.status, 'planning')))
+    .returning({ id: plan.id })
+  return failed.length > 0
 }
 
 /**

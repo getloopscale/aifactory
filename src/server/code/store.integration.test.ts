@@ -13,6 +13,7 @@ import {
   claimTurn,
   endMarker,
   endTurn,
+  failStoppedTurn,
   requestStop,
   stopRequested,
   moveSession,
@@ -383,6 +384,61 @@ describe('sending a message', () => {
     await endTurn(s.id)
     expect(await stopRequested(s.id)).toBe(false)
     expect((await getSession(s.id))?.state).toBe('idle')
+  })
+
+  it('fails the turn of a stopped worker only for a session that is starting or running', async () => {
+    expect(await failStoppedTurn('00000000-0000-0000-0000-000000000000', 'gone')).toBe(false)
+    const idle = await aSession()
+    expect(await failStoppedTurn(idle.id, 'gone')).toBe(false)
+    expect((await getSession(idle.id))?.state).toBe('idle')
+    expect(await eventsAfter(idle.id, 0, 10)).toEqual([])
+  })
+
+  it('fails a starting turn and marks its message, so the next message is the one claimed', async () => {
+    const s = await aSession()
+    await appendEvent(s.id, { kind: 'user_message', content: 'first' })
+    await moveSession(s.id, 'message')
+    expect((await claimTurn(s.id)).kind).toBe('claimed')
+    expect(await failStoppedTurn(s.id, 'the worker stopped')).toBe(true)
+    expect((await getSession(s.id))?.state).toBe('failed')
+    const events = await eventsAfter(s.id, 0, 10)
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ['user_message', 'first'],
+      ['state', turnMarker(1)],
+      ['error', 'the worker stopped'],
+      ['state', endMarker('turn_failed')],
+    ])
+    await sendMessage(s.id, 'second')
+    const claim = await claimTurn(s.id)
+    expect(claim.kind === 'claimed' && claim.message.content).toBe('second')
+  })
+
+  it('fails a starting turn with no unanswered message and writes no marker', async () => {
+    const s = await aSession()
+    await getPool().query(`update code_session set state = 'starting' where id = $1`, [s.id])
+    expect(await failStoppedTurn(s.id, 'gone')).toBe(true)
+    const events = await eventsAfter(s.id, 0, 10)
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ['error', 'gone'],
+      ['state', endMarker('turn_failed')],
+    ])
+  })
+
+  it('fails a running turn without marking a message again, and clears its stop mark', async () => {
+    const s = await aSession()
+    await getPool().query(`update code_session set state = 'running' where id = $1`, [s.id])
+    await sendMessage(s.id, 'during')
+    expect(await requestStop(s.id)).toEqual({ kind: 'requested' })
+    expect(await failStoppedTurn(s.id, 'gone')).toBe(true)
+    expect((await getSession(s.id))?.state).toBe('failed')
+    expect(await stopRequested(s.id)).toBe(false)
+    const events = await eventsAfter(s.id, 0, 10)
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ['user_message', 'during'],
+      ['error', 'gone'],
+      ['state', endMarker('turn_failed')],
+    ])
+    expect(await failStoppedTurn(s.id, 'gone')).toBe(false)
   })
 
   it('stores no event when the job cannot be queued', async () => {

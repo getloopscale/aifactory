@@ -7,6 +7,9 @@ import { useCopy } from '../lib/copy'
 
 import { RetryWaiting } from './RetryWaiting'
 
+const LOGIN_URL = '/api/panel/claude/login'
+const POLL_MS = 3000
+
 /**
  * Changing the Claude Code account without leaving the panel. The owner opens a link signed in to the
  * account they want, copies the code the page shows, and pastes it here; the panel checks that the account
@@ -29,6 +32,26 @@ export function ClaudeAccount({ onChanged }: { onChanged: () => void }) {
       alive = false
     }
   }, [])
+
+  // While the account is checked, the page asks how it went, as the Codex one does.
+  const status = login.status
+  useEffect(() => {
+    if (status !== 'checking') return
+    let alive = true
+    const timer = setInterval(() => {
+      get<ClaudeLoginState>(LOGIN_URL)
+        .then((next) => {
+          if (!alive) return
+          setLogin(next)
+          if (next.status === 'done') onChanged()
+        })
+        .catch(() => {})
+    }, POLL_MS)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [status, onChanged])
 
   async function act(run: () => Promise<ClaudeLoginState>) {
     setBusy(true)

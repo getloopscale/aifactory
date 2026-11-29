@@ -7,7 +7,7 @@ import { BlockedByOpenIssues, nameOf, refOf, type IssueRef } from '../factory/bl
 import { errorMessage } from '../factory/error-message'
 import { fetchIssue } from '../github/issues'
 import { ActionRefused, retry, retryAutomatically, type ActionDeps } from './actions'
-import { automaticRunsSincePerson, listTasks } from './queries'
+import { automaticRunsSincePerson, listFailedTasks } from './queries'
 
 /**
  * Starts again every task that failed for a reason that passes by itself: the ones the board lists as "Will
@@ -18,7 +18,7 @@ import { automaticRunsSincePerson, listTasks } from './queries'
 export async function retryWaiting(
   deps: ActionDeps,
 ): Promise<{ started: number; skipped: number }> {
-  const waiting = (await listTasks(deps.db)).filter((c) => c.stage === 'failed' && c.retryable)
+  const waiting = (await listFailedTasks(deps.db)).filter((c) => c.retryable)
   let started = 0
   let skipped = 0
   for (const card of waiting) {
@@ -51,9 +51,7 @@ export async function runDueRetries(
   deps: ActionDeps & Pick<BlockerReads, 'fetchIssue'>,
   { limit, now = new Date() }: { limit: number; now?: Date },
 ): Promise<{ started: number; skipped: number; waiting: number }> {
-  const failed = (await listTasks(deps.db)).filter(
-    (c) => c.stage === 'failed' && c.retryAt !== null,
-  )
+  const failed = (await listFailedTasks(deps.db)).filter((c) => c.retryAt !== null)
   const due: typeof failed = []
   for (const c of failed) {
     if (Date.parse(c.retryAt!) <= now.getTime() || (await blockerIntegrated(deps, c))) due.push(c)

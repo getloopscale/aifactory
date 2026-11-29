@@ -13,7 +13,9 @@ export default function TaskPage() {
   useEscape(() => void navigate('/work'))
   return (
     <div className="h-[calc(100vh-8.75rem)]">
+      {/* A key per task: only the id changes between two tasks, and what was typed for one stays with it. */}
       <TaskDetailView
+        key={id}
         id={id}
         workbench
         focusRun={Number.isInteger(pass) && pass > 0 ? pass : undefined}

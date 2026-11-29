@@ -4,7 +4,11 @@ import { sql } from 'drizzle-orm'
 import type { CodeDiff, CodeSession } from '../../shared/code'
 import type { Database } from '../db'
 import { repository } from '../db/schema'
-import { githubEgress } from '../factory/credential-renewal'
+import {
+  dropGithubCredential,
+  githubEgress,
+  withoutGithubCredential,
+} from '../factory/credential-renewal'
 import { cloneRepository } from '../factory/clone'
 import { errorMessage } from '../factory/error-message'
 import type { CodingHarness } from '../factory/harness'
@@ -145,23 +149,23 @@ export async function openWorkspace(deps: WorkspaceDeps, session: Opening): Prom
     owner: { owner: 'code', sessionId: session.id } as const,
     timeoutMs: deps.timeoutMs ?? WORKSPACE_TIMEOUT_MS,
     cacheKey: session.repository,
-    egress: [
-      githubEgress(token),
-      ...mergeEgress([await deps.harness.egress()]),
-      { domain: 'registry.npmjs.org' },
-    ],
+    egress: await workspaceEgress(deps.harness, token),
   }
-  const reconnected = await reconnect(deps, session, spec)
+  // Only a new checkout needs GitHub: a restored or reconnected sandbox starts without the credential.
+  const bare = { ...spec, egress: withoutGithubCredential(spec.egress) }
+  const reconnected = await reconnect(deps, session, bare)
   if (!reconnected && deps.mayStart && !(await deps.mayStart())) throw new WorkspaceCapped()
   const created =
     reconnected ??
     (session.snapshotId
-      ? await restoreIsolatedSandbox(deps.sandbox, session.snapshotId, spec)
+      ? await restoreIsolatedSandbox(deps.sandbox, session.snapshotId, bare)
       : await createIsolatedSandbox(deps.sandbox, spec))
   const existing = reconnected !== undefined || session.snapshotId
   try {
     const { backend } = created
     const repoDir = existing ? await existingCheckout(backend) : await checkout(backend, session)
+    // Whatever the sandbox started with, the agent starts with no GitHub credential on the firewall.
+    await dropGithubCredential(created, spec.egress)
     await deps.harness.prepare?.(backend)
     const feed = await KnowledgeFeed.open(deps.knowledge, backend, session.repository, {})
     if (created.id) await deps.store.saveSandbox?.(session.id, created.id)
@@ -188,6 +192,15 @@ async function reconnect(
     await deps.store.saveSandbox?.(session.id, null)
     return undefined
   }
+}
+
+/** The firewall of a code session: GitHub with `token`, the agent's own rules and npm. */
+export async function workspaceEgress(harness: CodingHarness, token: string) {
+  return [
+    githubEgress(token),
+    ...mergeEgress([await harness.egress()]),
+    { domain: 'registry.npmjs.org' },
+  ]
 }
 
 async function checkout(backend: SandboxBackend, session: Opening): Promise<string> {

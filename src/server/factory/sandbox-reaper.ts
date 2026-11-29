@@ -70,7 +70,6 @@ function taskReason(m: Record<string, string>, facts: ReaperFacts): string | nul
 }
 
 function codeReason(m: Record<string, string>, facts: ReaperFacts): string | null {
-  if (m.owner !== 'code') return null
   const row = facts.codeSessions.get(m.sessionId)
   if (!row) return `code session ${m.sessionId} does not exist`
   return row.state === 'ended' ? `code session ${m.sessionId} has ended` : null
@@ -106,7 +105,13 @@ function judge(s: ListedSandbox, facts: ReaperFacts): Judgement {
   }
   // Another application's sandbox on the same account, whatever words it uses: not the factory's to stop.
   if (m.app !== FACTORY_APP) return null
-  const reason = taskReason(m, facts) ?? codeReason(m, facts)
+  // A code session's row, not the worker that made its sandbox, holds it between turns: a later worker reconnects
+  // to it without becoming its holder, so the lease of the one that made it says nothing of the session (#859).
+  if (m.owner === 'code') {
+    const reason = codeReason(m, facts)
+    return reason ? { kill: reason } : null
+  }
+  const reason = taskReason(m, facts)
   return reason ? { kill: reason } : leaseJudgement(m, facts)
 }
 

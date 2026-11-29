@@ -5,6 +5,7 @@ import { repository, stageEvent, task } from '../db/schema'
 import {
   ACTIONS_PERMISSION,
   APP_PERMISSIONS,
+  WORKFLOWS_PERMISSION,
   type AppAccess,
   type AppEvents,
   type GithubApp,
@@ -121,7 +122,7 @@ async function readAccess(github: AppAccess, name: string): Promise<AccessFacts>
   return {
     reachable: granted !== undefined,
     granted: granted ?? {},
-    needed: { ...APP_PERMISSIONS, ...ACTIONS_PERMISSION },
+    needed: { ...APP_PERMISSIONS, ...WORKFLOWS_PERMISSION, ...ACTIONS_PERMISSION },
   }
 }
 

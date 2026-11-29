@@ -4,6 +4,7 @@ import type { Database } from '../db'
 import { externalReview, ingress, repository, stageEvent, task } from '../db/schema'
 import { validBranch } from '../factory/repo-config'
 
+import { askedOf, staleReason, stillSays, type IssueReader } from './current-issue'
 import { decideIngress, type IngressDecision, type RoutedIntent } from './decide'
 import { actOnWriting, type Reactions, type WrittenResult } from './pull-request'
 import { startOverOnLabel } from './restart'
@@ -72,7 +73,9 @@ function outcomeOf(decision: IngressDecision) {
  * redelivery and changes nothing. A second delivery for an issue that already has a task is
  * recorded and points at the existing one. A routed delivery is recorded with its own code: it creates
  * no task and `onTaskCreated` never runs for it. One that says the issue was closed or lost the label
- * cancels its task in the same transaction (`withdrawTask`).
+ * cancels its task in the same transaction (`withdrawTask`). With `readIssue`, a delivery that takes an issue or
+ * cancels its task is checked against the issue as it is now first: one the issue no longer says (it came out of
+ * order, or was replayed hours later) changes no task, and a read that fails rolls the delivery back.
  */
 export async function recordDelivery(
   db: Database,
@@ -92,6 +95,8 @@ export async function recordDelivery(
   },
   /** Runs inside the transaction for a pull request the factory did not open that is claimed for review. */
   onReviewDue?: (reviewId: number) => Promise<unknown>,
+  /** Reads the issue as it is now. Without it, a delivery is applied from its payload alone. */
+  readIssue?: IssueReader,
 ): Promise<RecordResult> {
   const asked = decideIngress(delivery.event, delivery.payload)
 
@@ -112,9 +117,22 @@ export async function recordDelivery(
       .returning({ id: ingress.id })
 
     if (!row) return { status: 'duplicate' }
+    const about = readIssue && askedOf(decision)
+    /** Whether the issue still says what the delivery said; when not, the delivery's reason says why nothing changed. */
+    const confirmed = async (): Promise<boolean> => {
+      if (!about) return true
+      const now = await readIssue(about.repository, about.issueNumber)
+      if (stillSays(about.asked, now)) return true
+      const reason = staleReason(about.asked, about.issueNumber, now)
+      await tx.update(ingress).set({ reason }).where(eq(ingress.id, row.id))
+      console.log(
+        JSON.stringify({ event: 'delivery_stale', deliveryId: delivery.deliveryId, reason }),
+      )
+      return false
+    }
     if ('intent' in decision) {
       const { code, reason, intent } = decision
-      await withdrawTask(tx, intent)
+      await withdrawTask(tx, intent, confirmed)
       if (onReviewDue) {
         const review = await claimExternalReview(tx, intent)
         if (review !== undefined) await onReviewDue(review)
@@ -128,6 +146,14 @@ export async function recordDelivery(
       return { status: 'routed', code, reason, intent, ...(written ? { written } : {}) }
     }
     if (!decision.accept) return { status: 'ignored', code: decision.code, reason: decision.reason }
+    if (!(await confirmed())) {
+      const [stale] = await tx
+        .update(ingress)
+        .set({ outcome: 'ignored', code: ISSUE_CHANGED })
+        .where(eq(ingress.id, row.id))
+        .returning({ reason: ingress.reason })
+      return { status: 'ignored', code: ISSUE_CHANGED, reason: stale.reason }
+    }
 
     const [created] = await tx
       .insert(task)
@@ -159,6 +185,9 @@ export async function recordDelivery(
     return { status: 'task_exists', taskId: existing.id }
   })
 }
+
+/** The code of a delivery that would take an issue the issue no longer asks for: closed since, or without the label. */
+export const ISSUE_CHANGED = 'issue_changed'
 
 type ToReview = Extract<RoutedIntent, { kind: 'pull_request_to_review' }>
 
