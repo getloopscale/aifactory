@@ -110,7 +110,14 @@ export function liveWorkspace(sessionId: string) {
 type Opening = Pick<CodeSession, 'id' | 'repository' | 'baseBranch' | 'workBranch' | 'snapshotId'> &
   Partial<Pick<CodeSession, 'sandboxId'>>
 
-async function refuseUnlessAllowed(deps: WorkspaceDeps, session: Opening): Promise<void> {
+/**
+ * Throws `WorkspaceRefused` unless the factory may write to the session's repository and branches: a repository
+ * name, two branch names, not the knowledge repository, enabled by the owner.
+ */
+export async function refuseUnlessAllowed(
+  deps: Pick<WorkspaceDeps, 'store'>,
+  session: Pick<Opening, 'repository' | 'baseBranch' | 'workBranch'>,
+): Promise<void> {
   const name = session.repository
   if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(name)) {
     throw new WorkspaceRefused(name, 'not a repository name')
