@@ -12,8 +12,8 @@ import {
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { InboxItem } from '../../src/shared/panel'
-import { checkAddress } from './logic/address'
-import { navigationFor } from './logic/navigation'
+import { checkAddress, inboxUrl, savedOrigin } from './logic/address'
+import { guardPanel } from './logic/navigation'
 import { noticeFor, trayMenu, trayTitle } from './logic/tray'
 
 const POLL_MS = 30_000
@@ -29,8 +29,7 @@ let quitting = false
 
 function loadOrigin(): string | null {
   try {
-    const saved = JSON.parse(readFileSync(settingsFile(), 'utf8')) as { origin?: unknown }
-    return typeof saved.origin === 'string' ? saved.origin : null
+    return savedOrigin(JSON.parse(readFileSync(settingsFile(), 'utf8')))
   } catch {
     return null
   }
@@ -42,20 +41,6 @@ function saveOrigin(next: string): void {
 }
 
 const icon = (name: string) => nativeImage.createFromPath(join(__dirname, '..', 'assets', name))
-
-function guard(win: BrowserWindow): void {
-  const decide = (url: string) => (origin ? navigationFor(url, origin) : 'refuse')
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (decide(url) === 'external') void shell.openExternal(url)
-    return { action: 'deny' }
-  })
-  win.webContents.on('will-navigate', (event, url) => {
-    const where = decide(url)
-    if (where === 'stay') return
-    event.preventDefault()
-    if (where === 'external') void shell.openExternal(url)
-  })
-}
 
 async function failed(): Promise<void> {
   if (!panel || !origin) return
@@ -76,7 +61,14 @@ function openPanel(path = '/'): void {
       height: 800,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
     })
-    guard(panel)
+    guardPanel(
+      panel.webContents,
+      panel.webContents.session,
+      () => origin,
+      (url) => {
+        void shell.openExternal(url)
+      },
+    )
     panel.on('close', (event) => {
       if (quitting) return
       event.preventDefault()
@@ -168,9 +160,10 @@ function render(): void {
 }
 
 async function poll(): Promise<void> {
-  if (!origin || !panel || panel.isDestroyed()) return
+  const inbox = inboxUrl(origin)
+  if (!inbox || !panel || panel.isDestroyed()) return
   try {
-    const response = await panel.webContents.session.fetch(`${origin}/api/panel/inbox`, {
+    const response = await panel.webContents.session.fetch(inbox, {
       credentials: 'include',
     })
     if (!response.ok) return // not signed in, or the server is down: keep what was seen
