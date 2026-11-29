@@ -13,6 +13,7 @@ import {
 import { parseRecipe, type RecipeError } from '../../server/factory/recipe'
 import type { DoctorItem, DoctorReport, RepositoryView } from '../../shared/panel'
 import { DOCTOR_SAY_CODES, DOCTOR_TRIED_CODES } from '../../shared/doctor-say'
+import { ApiError } from '../lib/api'
 import { CopyProvider, LANGUAGE_KEY } from '../lib/copy'
 import { en } from '../lib/copy/en'
 import { ptBR } from '../lib/copy/pt-BR'
@@ -94,6 +95,33 @@ describe('the repository doctor', () => {
     expect(api.get).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+  })
+
+  const checkAgain = () => screen.getByRole('button', { name: /Check again|Checking/ })
+  const enabledAgain = () =>
+    waitFor(() => expect((checkAgain() as HTMLButtonElement).disabled).toBe(false))
+
+  it('lets "Check again" be pressed again after a read that fails with the error already shown', async () => {
+    api.get.mockRejectedValue(new Error('GitHub answered 502'))
+    mount()
+    expect(await screen.findByText('GitHub answered 502')).toBeTruthy()
+    fireEvent.click(checkAgain())
+    expect((checkAgain() as HTMLButtonElement).disabled).toBe(true)
+    await enabledAgain()
+    fireEvent.click(checkAgain())
+    await enabledAgain()
+    expect(api.get).toHaveBeenCalledTimes(3)
+  })
+
+  it('lets "Check again" be pressed again after a read refused for the session', async () => {
+    api.get.mockResolvedValueOnce(blocked)
+    mount()
+    await screen.findByText('The factory label is missing')
+    // The mocked class sets its own status, so the one a 401 carries is put back by hand.
+    api.get.mockRejectedValueOnce(Object.assign(new ApiError('signed out', 401), { status: 401 }))
+    fireEvent.click(checkAgain())
+    await enabledAgain()
+    expect(api.get).toHaveBeenCalledTimes(2)
   })
 
   it('says the repository is ready when every item is ok', async () => {
