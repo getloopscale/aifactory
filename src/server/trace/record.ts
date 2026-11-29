@@ -37,12 +37,11 @@ export async function recordPass(
 ): Promise<number> {
   const [row] = await db.insert(agentRun).values(values).returning({ id: agentRun.id })
   const id = row!.id
-  if (traceEndpoint(env) && values.taskId != null) {
-    try {
-      await enqueue(id)
-    } catch (error) {
-      console.warn(`trace_not_queued run=${id}: ${String(error)}`)
-    }
+  if (values.taskId == null) return id
+  try {
+    if (traceEndpoint(env)) await enqueue(id)
+  } catch (error) {
+    console.warn(`trace_not_queued run=${id}: ${String(error)}`)
   }
   return id
 }
