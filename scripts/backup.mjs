@@ -14,11 +14,13 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // The seconds, since the deploy takes a dump of its own before a migration and may do so in the minute of the daily
 // one. Dumps named before them, to the minute, are still found and pruned.
@@ -97,7 +99,13 @@ export function backup(c = cfg(), now = new Date()) {
   writeFileSync(path, docker(c, ['pg_dump', '-U', c.user, '-Fc', c.db]), { mode: 0o600 })
   chmodSync(path, 0o600)
   const after = countsOf(c, c.db)
-  verifyDump(c, path)
+  try {
+    verifyDump(c, path)
+  } catch (error) {
+    // A dump that cannot be restored is no backup, and `latest` would pick it for the next check.
+    unlinkSync(path)
+    throw error
+  }
   writeFileSync(`${path}.counts.json`, JSON.stringify({ before, after }), { mode: 0o600 })
   const gone = prune(readdirSync(c.dir), now, c.keepDays)
   for (const f of gone) {
@@ -131,7 +139,11 @@ export function restoreCheck(c = cfg()) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/** Whether this file is the script node was asked to run: compared as paths, since a URL escapes a space or an accent. */
+export const isEntryPoint = (url, argv1) =>
+  argv1 !== undefined && fileURLToPath(url) === realpathSync(argv1)
+
+if (isEntryPoint(import.meta.url, process.argv[1])) {
   if (process.argv.includes('--check')) {
     const result = restoreCheck()
     console.log(JSON.stringify(result))
