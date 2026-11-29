@@ -7,6 +7,7 @@ import { getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
 import { ingress, question, schedulerDecision, stageEvent, task } from '../db/schema'
 import { FakeGithub } from '../../test/fake-github'
+import { holdRepository, releaseHolds } from '../coordinator/queue-apply'
 import { jobBackend } from '../factory/job-backend'
 import { pollAnswers } from '../factory/waiting'
 import { queueViews } from '../panel/queue-view'
@@ -259,6 +260,39 @@ describe('the order of the queued runs in auto', () => {
         .sort(),
     ).toEqual([low.id, top.id].sort())
     expect(result.failed).toBe(1)
+  })
+
+  it('copies no time from a job held after the queue was read, and orders it once the hold ends', async () => {
+    const other = await seed({ labels: ['priority:5'] })
+    const bug = await seed({ labels: ['priority:3', 'bug'] })
+    await getDb().update(task).set({ repository: 'paulo/other' }).where(eq(task.id, other.id))
+    await enqueue(other.id, 30)
+    await enqueue(bug.id, 10)
+    const before = new Map((await jobs()).map((j) => [j.id, j.available_at]))
+    const judging = deps()
+    const answer = judging.judge
+    let holds = 0
+    // A stopped line holds the other repository while the judge runs, after the queue was read.
+    judging.judge = async (message) => {
+      if (holds++ === 0) await holdRepository(getDb(), 'paulo/other')
+      return answer(message)
+    }
+
+    const raced = await schedule(judging, AUTO)
+
+    expect(raced.moved).toBe(0)
+    const held = new Map((await jobs()).map((j) => [j.id, j.available_at]))
+    expect(held.get(`job-${bug.id}`)).toBe(before.get(`job-${bug.id}`))
+    expect(held.get(`job-${other.id}`)).toBe('infinity')
+
+    await releaseHolds(getDb(), [])
+    const next = await schedule(deps(), AUTO)
+
+    expect(next.moved).toBe(2)
+    const after = new Map((await jobs()).map((j) => [j.id, j.available_at]))
+    expect(after.get(`job-${bug.id}`)).toBe(before.get(`job-${other.id}`))
+    expect(after.get(`job-${other.id}`)).toBe(before.get(`job-${bug.id}`))
+    expect(await dequeue()).toEqual([`job-${bug.id}`])
   })
 
   it('records nothing more and moves nothing on a second pass over the same queue', async () => {
