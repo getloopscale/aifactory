@@ -104,6 +104,25 @@ describe('the attention view of the floor', () => {
     expect(pull.getAttribute('href')).toBe('https://example.test/pull/9')
   })
 
+  it('gives each item of a task that waits twice a row of its own', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const task = card({ id: 4, title: 'Twice', stage: 'handoff' })
+    serve({
+      tasks: [task],
+      items: [
+        inboxItem(task, { kind: 'handoff', summary: 'Handed over' }),
+        inboxItem(task, { kind: 'question', summary: 'Asked', at: '2026-11-04T10:06:00Z' }),
+      ],
+    })
+
+    show()
+
+    expect(await screen.findByText('Handed over')).toBeDefined()
+    expect(screen.getByText('Asked')).toBeDefined()
+    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/)
+    errors.mockRestore()
+  })
+
   it('offers no pull request and no escalation for a question that has neither', async () => {
     const task = card({ id: 4, title: 'Asking one', stage: 'waiting' })
     serve({ tasks: [task], items: [inboxItem(task, { kind: 'question', summary: 'Which one?' })] })
