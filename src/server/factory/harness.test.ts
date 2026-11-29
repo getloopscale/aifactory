@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { buildPrompt, installFailureRule } from './harness'
+import { buildPrompt, installFailureRule, providerRefusal } from './harness'
 import {
   anthropicEgress,
   CLAUDE_CODE_VERSION,
@@ -314,16 +314,56 @@ describe('claudeCodeHarness resume and quota', () => {
     await expect(harness.resume?.(backend, '$(reboot)', input)).rejects.toThrow(/UUID/)
   })
 
-  it('reads a usage limit as a quota stop', () => {
+  const failed = (result: string, status?: number | null) =>
+    JSON.stringify({ type: 'result', is_error: true, result, api_error_status: status })
+
+  it('reads a quota stop from the API status, with its reset from the words', () => {
+    const result = parseClaudeResult(1, failed("You've hit your limit · resets 3pm", 429), '')
+    expect(result.quota).toMatchObject({ resetsAt: '3pm' })
+    expect(providerRefusal(result)).toBe('quota')
+  })
+
+  it.each([
+    [429, 'quota'],
+    [402, 'quota'],
+    [401, 'unauthorized'],
+    [500, 'transient'],
+    [529, 'transient'],
+    [503, 'transient'],
+  ] as const)('reads API status %i as a refusal of the provider: %s (#1045)', (status, refusal) => {
+    expect(providerRefusal(parseClaudeResult(1, failed('API Error', status), ''))).toBe(refusal)
+  })
+
+  it.each([
+    ["You've hit your limit · resets 3pm", null],
+    ['context limit reached', null],
+    ['rate limited by the test server', undefined],
+    ['Invalid API key', 400],
+  ])('reads no refusal from words alone: %s (#1045)', (words, status) => {
+    const result = parseClaudeResult(1, failed(words, status), '')
+    expect(result.ok).toBe(false)
+    expect(providerRefusal(result)).toBeUndefined()
+    expect(result).not.toHaveProperty('quota')
+  })
+
+  it('reads no refusal in a finished pass, whatever its status', () => {
     const result = parseClaudeResult(
-      1,
-      JSON.stringify({ is_error: true, result: "You've hit your limit · resets 3pm" }),
+      0,
+      JSON.stringify({ type: 'result', is_error: false, result: 'ok', api_error_status: 429 }),
       '',
     )
-    expect(result.quota).toMatchObject({ resetsAt: '3pm' })
-    expect(
-      parseClaudeResult(1, JSON.stringify({ is_error: true, result: 'Invalid API key' }), '').quota,
-    ).toBeUndefined()
+    expect(providerRefusal(result)).toBeUndefined()
+  })
+
+  it('reads a process killed with no result as transient, and any other exit with none as nothing', () => {
+    expect(parseClaudeResult(137, '', 'Killed')).toMatchObject({ ok: false, transient: true })
+    expect(providerRefusal(parseClaudeResult(1, '', 'usage limit reached'))).toBeUndefined()
+  })
+
+  it('marks a pass cut at its limit as timed out, apart from what the provider said', () => {
+    const result = parseClaudeResult(124, '', 'socket hang up')
+    expect(result).toMatchObject({ ok: false, timedOut: true })
+    expect(providerRefusal(result)).toBeUndefined()
   })
 })
 

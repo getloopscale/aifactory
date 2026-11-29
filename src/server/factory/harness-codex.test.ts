@@ -10,6 +10,7 @@ import { isInfraFailure } from '../../../scripts/backlog.mjs'
 
 import { codexAccount, saveCodexLogin } from './codex-auth'
 import { FakeSandbox } from './fake-sandbox'
+import { providerRefusal } from './harness'
 import {
   CODEX_VERSION,
   codexCredentialFromEnv,
@@ -109,6 +110,54 @@ describe('parseCodexResult', () => {
     const result = parseCodexResult(1, stdout, '')
     expect(result).toMatchObject({ ok: false, summary: 'codex failed: model not found' })
     expect(result.quota).toBeUndefined()
+  })
+})
+
+describe('a refusal of the provider, from the error event Codex prints (#1045)', () => {
+  const failedWith = (message: string) =>
+    [line({ type: 'error', message }), line({ type: 'turn.failed', error: { message } })].join('\n')
+
+  it.each([
+    ['You’ve hit your usage limit. Try again at Nov 5th, 2026 11:48 AM.', 'quota'],
+    ['unexpected status 429 Too Many Requests: {"type":"usage_limit_reached"}', 'quota'],
+    ['unexpected status 400 Bad Request: {"code":"insufficient_quota"}', 'quota'],
+    ['unexpected status 401 Unauthorized: {"code":"token_expired"}', 'unauthorized'],
+    ['exceeded retry limit, last status: 503 Service Unavailable', 'transient'],
+    ['unexpected status 500 Internal Server Error', 'transient'],
+    ['stream disconnected before completion: error sending request', 'transient'],
+  ] as const)('reads %s as %s', (message, refusal) => {
+    expect(providerRefusal(parseCodexResult(1, failedWith(message), ''))).toBe(refusal)
+  })
+
+  it.each([
+    'model not found',
+    'the agent said: context limit reached',
+    'unexpected status 400 Bad Request: context_length_exceeded',
+  ])('reads no refusal from %s', (message) => {
+    const result = parseCodexResult(1, failedWith(message), '')
+    expect(result.ok).toBe(false)
+    expect(providerRefusal(result)).toBeUndefined()
+  })
+
+  it('never reads the refusal from stderr or the agent last words', () => {
+    const said = line({
+      type: 'item.completed',
+      item: { type: 'agent_message', text: 'HTTP 503, usage limit reached' },
+    })
+    expect(providerRefusal(parseCodexResult(1, said, 'HTTP 401 token_expired'))).toBeUndefined()
+  })
+
+  it('reads a finished pass as no refusal, and a kill of its process as transient', () => {
+    expect(providerRefusal(parseCodexResult(0, line({ type: 'turn.completed' }), ''))).toBe(
+      undefined,
+    )
+    expect(parseCodexResult(137, '', '')).toMatchObject({ ok: false, transient: true })
+  })
+
+  it('marks a pass cut at its limit as timed out, apart from the refusal it reports', () => {
+    const result = parseCodexResult(124, '', 'socket hang up')
+    expect(result).toMatchObject({ ok: false, timedOut: true })
+    expect(providerRefusal(result)).toBeUndefined()
   })
 })
 

@@ -5,7 +5,10 @@ import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
 
 import {
   assertSessionId,
-  detectQuota,
+  KILLED,
+  type ProviderRefusal,
+  refusalFields,
+  refusalOfStatus,
   executeAgent,
   PROMPT_FILE,
   SUMMARY_MAX,
@@ -344,12 +347,14 @@ export function parseClaudeResult(exitCode: number, stdout: string, stderr: stri
         output_tokens?: number
       }
       session_id?: string
+      /** The HTTP status of the API error that ended the pass, null when none did. */
+      api_error_status?: number | null
     }
     const summary = String(parsed.result ?? '').slice(0, SUMMARY_MAX)
     // A run killed by the timeout after it printed its result had finished: a command it left in the
     // background kept the process alive past its last word, and the checks still judge the work.
     const ok = (exitCode === 0 || exitCode === TIMED_OUT) && parsed.is_error !== true
-    const quota = ok ? undefined : detectQuota(summary)
+    const refusal = ok ? undefined : claudeRefusal(exitCode, parsed.api_error_status)
     return {
       ok,
       summary,
@@ -365,17 +370,23 @@ export function parseClaudeResult(exitCode: number, stdout: string, stderr: stri
         parsed.usage?.output_tokens,
       ),
       ...(parsed.session_id ? { sessionId: parsed.session_id } : {}),
-      ...(quota ? { quota } : {}),
+      ...refusalFields(refusal, summary),
       ...(!ok && exitCode === TIMED_OUT ? { timedOut: true } : {}),
     }
   } catch {
     const tail = (stderr || stdout).trim().slice(-1000)
-    const quota = detectQuota(tail)
     return {
       ok: false,
       summary: `claude exited ${exitCode} without a JSON result: ${tail}`,
       ...(exitCode === TIMED_OUT ? { timedOut: true } : {}),
-      ...(quota ? { quota } : {}),
+      // With no result there is no API status: only a kill is the environment's.
+      ...refusalFields(exitCode === KILLED ? 'transient' : undefined, tail),
     }
   }
+}
+
+/** The provider's refusal of a failed pass, from the API status Claude Code reports or a kill of its process. */
+function claudeRefusal(exitCode: number, status: unknown): ProviderRefusal | undefined {
+  const refusal = refusalOfStatus(typeof status === 'number' ? status : undefined)
+  return refusal ?? (exitCode === KILLED ? 'transient' : undefined)
 }
