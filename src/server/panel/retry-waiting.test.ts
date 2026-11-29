@@ -12,7 +12,7 @@ const cards: {
 }[] = []
 
 vi.mock('./queries', () => ({
-  listFailedTasks: async () => cards,
+  listTasks: async () => cards,
   automaticRunsSincePerson: () => undefined,
 }))
 
