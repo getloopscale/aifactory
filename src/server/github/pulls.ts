@@ -363,6 +363,8 @@ export type GithubApi = {
   disableAutoMerge(repo: string, token: string, number: number): Promise<void>
   /** Reopens a closed pull request; GitHub then moves its head to the branch's. Throws when GitHub will not. */
   reopenPullRequest(repo: string, token: string, number: number): Promise<void>
+  /** Closes an open pull request, unmerged; a pending auto-merge goes with it. Throws when GitHub will not. */
+  closePullRequest(repo: string, token: string, number: number): Promise<void>
   /** Every check run and commit status on a commit, with what each said. */
   checkReports(repo: string, token: string, sha: string): Promise<CheckReport[]>
   /** The check runs and commit statuses a commit has so far. */
@@ -1378,6 +1380,17 @@ export function createGithubApi(
           body: JSON.stringify({ state: 'open' }),
         }),
         `reopening ${repo}#${number}`,
+        [200],
+      )
+    },
+
+    async closePullRequest(repo, token, number) {
+      await ensure(
+        await call(repo, token, `/pulls/${number}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ state: 'closed' }),
+        }),
+        `closing ${repo}#${number}`,
         [200],
       )
     },

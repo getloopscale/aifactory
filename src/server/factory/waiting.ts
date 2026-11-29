@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, notExists, sql } from 'drizzle-orm'
+import { and, eq, gt, isNotNull, isNull, notExists, or, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import type { Database } from '../db'
@@ -138,24 +138,47 @@ export type PollResult = { answered: number[]; expired: number[]; waiting: numbe
 export async function pollAnswers(deps: PollDeps): Promise<PollResult> {
   const now = (deps.now ?? (() => new Date()))()
   const open = await deps.db
-    .select({ q: question, repository: task.repository, issueNumber: task.issueNumber })
+    .select({
+      q: question,
+      stage: task.stage,
+      repository: task.repository,
+      issueNumber: task.issueNumber,
+    })
     .from(question)
     .innerJoin(task, eq(task.id, question.taskId))
-    .where(and(isNull(question.answer), eq(task.stage, 'waiting'), newest(deps.db)))
+    .where(
+      and(
+        isNull(question.answer),
+        // A cancelled task's question is read only while it still holds a snapshot, to free it once it expired.
+        or(
+          eq(task.stage, 'waiting'),
+          and(eq(task.stage, 'cancelled'), isNotNull(question.snapshotId)),
+        ),
+        newest(deps.db),
+      ),
+    )
   const result: PollResult = { answered: [], expired: [], waiting: 0 }
 
-  for (const { q, repository, issueNumber } of open) {
-    if (now.getTime() - q.askedAt.getTime() > deps.ttlMs) {
+  for (const { q, stage, repository, issueNumber } of open) {
+    const expired = now.getTime() - q.askedAt.getTime() > deps.ttlMs
+    if (stage === 'cancelled') {
+      if (expired) await freeSnapshot(deps, q)
+      continue
+    }
+    if (expired) {
       // The list was read before the calls to GitHub of the questions ahead of this one: a task that left
-      // `waiting` since (cancelled, or answered) is not failed, and its snapshot is not ours to free.
+      // `waiting` since is not failed. An answered or retried one owns its snapshot; a cancelled one does not.
       const failed = await enterStageFrom(deps.db, q.taskId, ['waiting'], 'failed', {
         failedAt: 'waiting',
         error: `nobody answered in ${Math.round(deps.ttlMs / 86_400_000)} days`,
         questionId: q.id,
       })
-      if (!failed) continue
-      if (q.snapshotId) await deps.deleteSnapshot?.(q.snapshotId).catch(() => {})
-      result.expired.push(q.id)
+      if (failed) {
+        if (q.snapshotId) await deps.deleteSnapshot?.(q.snapshotId).catch(() => {})
+        result.expired.push(q.id)
+      } else if ((await stageOf(deps.db, q.taskId)) === 'cancelled') {
+        await freeSnapshot(deps, q)
+      }
       continue
     }
     const { token } = await deps.github.installationToken(repository)
@@ -176,6 +199,29 @@ export async function pollAnswers(deps: PollDeps): Promise<PollResult> {
     if (stored) result.answered.push(q.id)
   }
   return result
+}
+
+/** The task's stage now, read again after a conditional write found it moved. */
+async function stageOf(db: Database, taskId: number): Promise<string | undefined> {
+  const [row] = await db.select({ stage: task.stage }).from(task).where(eq(task.id, taskId))
+  return row?.stage
+}
+
+/**
+ * Frees the snapshot of an expired question whose task was cancelled: nothing resumes it. The question forgets
+ * it only once the snapshot is deleted, so a delete that fails is tried again on the next pass.
+ */
+async function freeSnapshot(deps: PollDeps, q: typeof question.$inferSelect): Promise<void> {
+  if (!q.snapshotId || !deps.deleteSnapshot) return
+  const deleted = await deps.deleteSnapshot(q.snapshotId).then(
+    () => true,
+    () => false,
+  )
+  if (!deleted) return
+  await deps.db
+    .update(question)
+    .set({ snapshotId: null })
+    .where(and(eq(question.id, q.id), eq(question.snapshotId, q.snapshotId)))
 }
 
 /** The ids of the comments the coordinator answered this question with, from what it recorded. */
