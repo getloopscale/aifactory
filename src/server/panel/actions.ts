@@ -832,7 +832,33 @@ export async function resolveFinding(
   if (!ALLOWED[action].includes(found.subject)) {
     throw new ActionRefused(`${action} is not something to do about a ${found.subject} finding`)
   }
+  // Claimed before its side effect, so two calls at once act once; the claim is given back when the action fails.
+  const claimedAt = new Date()
+  const claimed = await deps.db
+    .update(finding)
+    .set({ resolvedAt: claimedAt })
+    .where(and(eq(finding.id, findingId), isNull(finding.resolvedAt)))
+    .returning({ id: finding.id })
+  if (claimed.length === 0) throw new ActionRefused('this finding is not open')
+  try {
+    await act(deps, found, action, options)
+  } catch (error) {
+    await deps.db
+      .update(finding)
+      .set({ resolvedAt: null })
+      .where(and(eq(finding.id, findingId), eq(finding.resolvedAt, claimedAt)))
+    throw error
+  }
+  return { findingId }
+}
 
+/** The side effect of resolving a finding, once it is claimed. */
+async function act(
+  deps: ActionDeps,
+  found: typeof finding.$inferSelect,
+  action: FindingAction,
+  options: { automatic?: boolean },
+) {
   if (action === 'retry') {
     if (found.taskId === null) throw new ActionRefused('this finding has no task')
     await retry(deps, found.taskId, { fromFinding: true, automatic: options.automatic })
@@ -864,8 +890,6 @@ export async function resolveFinding(
       .returning({ id: watch.id })
     if (done.length === 0) throw new ActionRefused('this revert is no longer stuck')
   }
-  await deps.db.update(finding).set({ resolvedAt: new Date() }).where(eq(finding.id, findingId))
-  return { findingId }
 }
 
 /** What a person wrote on the pull request of work already integrated, which asks for a follow-up issue. */
