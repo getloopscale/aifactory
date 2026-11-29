@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { AutoMergeRefused, autoMergeOrMergeable, createGithubApi, titleToRestore } from './pulls'
+import {
+  AutoMergeRefused,
+  autoMergeOrMergeable,
+  createGithubApi,
+  pullRequestMismatch,
+  titleToRestore,
+} from './pulls'
 import { classify } from '../factory/watch'
 import { RateLimited } from './rate-limit'
 
@@ -160,7 +166,12 @@ describe('openPullRequest', () => {
 
     const result = await createGithubApi(fetch).openPullRequest('o/r', 'tok', pull)
 
-    expect(result).toEqual({ number: 5, url: 'https://github.com/o/r/pull/5' })
+    expect(result).toEqual({
+      number: 5,
+      url: 'https://github.com/o/r/pull/5',
+      baseRef: 'trunk',
+      headRepo: 'o/r',
+    })
     expect(calls.at(-1)?.body).toEqual({
       head: 'factory/1',
       base: 'trunk',
@@ -169,6 +180,55 @@ describe('openPullRequest', () => {
       draft: false,
     })
     expect(calls[0].url).toContain('head=o:factory%2F1')
+    expect(calls[0].url).not.toContain('base=')
+  })
+
+  it('looks the open one up by the base it was given, and never answers one into another base', async () => {
+    const { fetch, calls } = fakeFetch({
+      'GET /pulls': {
+        status: 200,
+        body: [
+          {
+            number: 3,
+            html_url: 'u3',
+            base: { ref: 'main' },
+            head: { repo: { full_name: 'o/r' } },
+          },
+          {
+            number: 4,
+            html_url: 'u4',
+            base: { ref: 'workspace' },
+            head: { repo: { full_name: 'o/r' } },
+          },
+        ],
+      },
+    })
+
+    const result = await createGithubApi(fetch).openPullRequest('o/r', 'tok', {
+      ...pull,
+      base: 'workspace',
+    })
+
+    expect(calls[0].url).toContain('base=workspace')
+    expect(result).toMatchObject({ number: 4, baseRef: 'workspace', headRepo: 'o/r' })
+  })
+
+  it('opens one into the base it was given when the only open one goes elsewhere', async () => {
+    const { fetch, calls } = fakeFetch({
+      'GET /pulls': {
+        status: 200,
+        body: [{ number: 3, html_url: 'u3', base: { ref: 'main' } }],
+      },
+      'POST /pulls': { status: 201, body: { number: 8, html_url: 'u8' } },
+    })
+
+    const result = await createGithubApi(fetch).openPullRequest('o/r', 'tok', {
+      ...pull,
+      base: 'workspace',
+    })
+
+    expect(result).toEqual({ number: 8, url: 'u8', baseRef: 'workspace', headRepo: 'o/r' })
+    expect((calls.at(-1)?.body as { base: string }).base).toBe('workspace')
   })
 
   it('opens against the branch it was given, without asking GitHub for the default', async () => {
@@ -227,6 +287,8 @@ describe('openPullRequest', () => {
             html_url: 'https://github.com/o/r/pull/3',
             draft: true,
             title: '[needs a person] T',
+            base: { ref: 'main' },
+            head: { repo: { full_name: 'o/r' } },
           },
         ],
       },
@@ -239,6 +301,8 @@ describe('openPullRequest', () => {
       url: 'https://github.com/o/r/pull/3',
       draft: true,
       title: '[needs a person] T',
+      baseRef: 'main',
+      headRepo: 'o/r',
     })
   })
 })
@@ -430,7 +494,42 @@ describe('releases', () => {
       'v1.2.0',
       'vendor-drop',
     ])
-    expect(some.calls[0].url).toBe('/git/matching-refs/tags/v')
+    expect(some.calls[0].url).toBe('/git/matching-refs/tags/v?per_page=100&page=1')
+  })
+
+  it('reads the tags of every page', async () => {
+    const tag = (n: number) => ({ ref: `refs/tags/v0.${n}.0` })
+    const fetch = async (url: string) => {
+      const page = Number(new URL(url).searchParams.get('page'))
+      const body = page === 1 ? Array.from({ length: 100 }, (_, i) => tag(i)) : [tag(100)]
+      return new Response(JSON.stringify(body), { status: 200 })
+    }
+    const tags = await createGithubApi(fetch).versionTags('o/r', 't')
+    expect(tags).toHaveLength(101)
+    expect(tags.at(-1)).toBe('v0.100.0')
+  })
+
+  it('reads the tags once when GitHub answers every page with the whole list', async () => {
+    const all = Array.from({ length: 124 }, (_, i) => ({ ref: `refs/tags/v0.${i}.0` }))
+    const seen: string[] = []
+    const fetch = async (url: string) => {
+      seen.push(url)
+      return new Response(JSON.stringify(all), { status: 200 })
+    }
+    expect(await createGithubApi(fetch).versionTags('o/r', 't')).toHaveLength(124)
+    expect(seen).toHaveLength(2)
+  })
+
+  it('refuses to answer when the tags run past what it reads', async () => {
+    let n = 0
+    const fetch = async () =>
+      new Response(
+        JSON.stringify(Array.from({ length: 100 }, () => ({ ref: `refs/tags/v${n++}` }))),
+        { status: 200 },
+      )
+    await expect(createGithubApi(fetch).versionTags('o/r', 't')).rejects.toThrow(
+      /more than 2000 entries, not all of them read/,
+    )
   })
 
   it('throws when GitHub will not list the tags', async () => {
@@ -625,7 +724,8 @@ describe('pull request state and merge', () => {
           {
             number: 9,
             html_url: 'u',
-            head: { sha: 'abc' },
+            head: { sha: 'abc', repo: { full_name: 'o/r' } },
+            base: { ref: 'workspace' },
             draft: false,
             state: 'open',
             merged_at: null,
@@ -640,12 +740,48 @@ describe('pull request state and merge', () => {
       draft: false,
       state: 'open',
       merged: false,
+      mergedAt: undefined,
+      baseRef: 'workspace',
+      headRepo: 'o/r',
     })
     expect(calls[0].url).toContain('state=all')
+    expect(calls[0].url).not.toContain('base=')
     const none = fakeFetch({ 'GET /pulls': { status: 200, body: [] } })
     expect(
       await createGithubApi(none.fetch).findPullRequest('o/r', 't', 'factory/7'),
     ).toBeUndefined()
+  })
+
+  it('finds the one into the base it was given among pull requests of the same head', async () => {
+    const listed = (number: number, base: string, repo: { full_name: string } | null) => ({
+      number,
+      html_url: `u${number}`,
+      head: { sha: `s${number}`, repo },
+      base: { ref: base },
+      draft: false,
+      state: 'closed',
+      merged_at: '2026-11-20T10:00:00Z',
+    })
+    const { fetch, calls } = fakeFetch({
+      'GET /pulls': {
+        status: 200,
+        body: [listed(4, 'workspace', { full_name: 'o/r' }), listed(3, 'main', null)],
+      },
+    })
+    const api = createGithubApi(fetch)
+
+    expect(await api.findPullRequest('o/r', 't', 'changeset-release/main', 'main')).toMatchObject({
+      number: 3,
+      baseRef: 'main',
+      headRepo: undefined,
+      merged: true,
+      state: 'closed',
+    })
+    expect(calls[0].url).toContain('state=all')
+    expect(calls[0].url).toContain('base=main')
+    expect(await api.findPullRequest('o/r', 't', 'changeset-release/main', 'develop')).toBe(
+      undefined,
+    )
   })
 
   it('pins the merge to the commit that was looked at', async () => {
@@ -1278,6 +1414,148 @@ describe('what a release with changesets needs to read', () => {
   })
 })
 
+describe('lists read past their first page', () => {
+  const pages = (first: unknown[], second: unknown[]) => {
+    const seen: string[] = []
+    const fetch = async (url: string) => {
+      seen.push(url)
+      const page = Number(new URL(url).searchParams.get('page'))
+      return new Response(JSON.stringify(page === 1 ? first : page === 2 ? second : []), {
+        status: 200,
+      })
+    }
+    return { fetch, seen }
+  }
+  const release = (tag: string, published: string) => ({
+    tag_name: tag,
+    html_url: `u/${tag}`,
+    prerelease: false,
+    draft: false,
+    published_at: published,
+  })
+
+  it('finds a release on the second page and keeps the filter', async () => {
+    const { fetch } = pages(
+      Array.from({ length: 100 }, (_, i) => release(`old${i}`, '2026-01-01T00:00:00Z')),
+      [
+        release('late', '2026-11-12T00:00:00Z'),
+        { ...release('draft', '2026-11-12T00:00:00Z'), draft: true },
+      ],
+    )
+    expect(
+      await createGithubApi(fetch).releasesSince('o/r', 't', new Date('2026-11-11T00:00:00Z')),
+    ).toEqual([{ tag: 'late', url: 'u/late', publishedAt: new Date('2026-11-12T00:00:00Z') }])
+  })
+
+  it('finds a comment on the second page, keeping since', async () => {
+    const comment = (id: number) => ({
+      id,
+      body: `c${id}`,
+      user: { login: 'owner', type: 'User' },
+      author_association: 'OWNER',
+      created_at: '2026-11-12T00:00:00Z',
+    })
+    const { fetch, seen } = pages(
+      Array.from({ length: 100 }, (_, i) => comment(i)),
+      [comment(100)],
+    )
+    const comments = await createGithubApi(fetch).listIssueComments(
+      'o/r',
+      't',
+      7,
+      new Date('2026-11-11T00:00:00Z'),
+    )
+    expect(comments).toHaveLength(101)
+    expect(comments.at(-1)).toMatchObject({ id: '100', body: 'c100', author: 'owner' })
+    expect(new URL(seen[1]).searchParams.get('since')).toBe('2026-11-11T00:00:00.000Z')
+  })
+})
+
+describe('checkReports past the first page', () => {
+  const report = (name: string, conclusion = 'success') => ({
+    name,
+    status: 'completed',
+    conclusion,
+    html_url: `u/${name}`,
+    output: { summary: `${name} said` },
+  })
+  const status = (context: string) => ({
+    context,
+    state: 'failure',
+    description: `${context} failed`,
+    target_url: `s/${context}`,
+  })
+  const reports = (runs: (page: number) => unknown, statuses: (page: number) => unknown) => {
+    return async (url: string) => {
+      const u = new URL(url)
+      const page = Number(u.searchParams.get('page'))
+      const body = u.pathname.endsWith('/check-runs') ? runs(page) : statuses(page)
+      return new Response(JSON.stringify(body), { status: 200 })
+    }
+  }
+
+  it('reads a required check that is the 101st run on the commit as reported', async () => {
+    const fetch = reports(
+      (page) => ({
+        total_count: 101,
+        check_runs:
+          page === 1
+            ? Array.from({ length: 100 }, (_, i) => report(`c${i}`))
+            : [report('required', 'failure')],
+      }),
+      () => ({ state: 'success', total_count: 0, statuses: [] }),
+    )
+    const found = await createGithubApi(fetch).checkReports('o/r', 't', 'abc')
+    expect(found).toHaveLength(101)
+    expect(found.at(-1)).toEqual({
+      name: 'required',
+      state: 'failure',
+      detail: 'required said',
+      url: 'u/required',
+    })
+  })
+
+  it('reads the statuses past the first page with what they said', async () => {
+    const fetch = reports(
+      () => ({ total_count: 0, check_runs: [] }),
+      (page) => ({
+        state: 'failure',
+        total_count: 101,
+        statuses:
+          page === 1 ? Array.from({ length: 100 }, (_, i) => status(`s${i}`)) : [status('late')],
+      }),
+    )
+    const found = await createGithubApi(fetch).checkReports('o/r', 't', 'abc')
+    expect(found).toHaveLength(101)
+    expect(found.at(-1)).toEqual({
+      name: 'late',
+      state: 'failure',
+      detail: 'late failed',
+      url: 's/late',
+    })
+  })
+
+  it('refuses to answer when a page comes back empty before the reported total', async () => {
+    const fetch = reports(
+      (page) => ({ total_count: 3, check_runs: page === 1 ? [report('a')] : [] }),
+      () => ({ state: 'success', total_count: 0, statuses: [] }),
+    )
+    await expect(createGithubApi(fetch).checkReports('o/r', 't', 'abc')).rejects.toThrow(
+      /1 of 3 reports, not all of them read/,
+    )
+  })
+
+  it('refuses to answer when the reports run past what it reads', async () => {
+    const fetch = reports(
+      () => ({ total_count: 1_000_000, check_runs: [report('x')] }),
+      () => ({ state: 'success', total_count: 0, statuses: [] }),
+    )
+    await expect(createGithubApi(fetch).checkReports('o/r', 't', 'abc')).rejects.toThrow(
+      /more than 2000 reports, not all of them read/,
+    )
+  })
+})
+
 describe('what integrating through the repository CI needs', () => {
   it('names the checks the integration branch requires, from its protection and its rulesets', async () => {
     const { fetch, calls } = fakeFetch({
@@ -1896,5 +2174,30 @@ describe('commitChecks links', () => {
       },
       { name: 'quality', status: 'in_progress', conclusion: null },
     ])
+  })
+})
+
+describe('pullRequestMismatch', () => {
+  const expected = { repository: 'o/r', base: 'main' }
+
+  it('is nothing for a pull request into the base from the repository itself, whatever the case', () => {
+    expect(pullRequestMismatch({ number: 3, baseRef: 'main', headRepo: 'O/R' }, expected)).toBe(
+      undefined,
+    )
+  })
+
+  it('names the base a pull request goes into instead', () => {
+    expect(pullRequestMismatch({ number: 3, baseRef: 'develop', headRepo: 'o/r' }, expected)).toBe(
+      'pull request #3 goes into develop, not into main',
+    )
+  })
+
+  it('names the fork a pull request comes from, or that it no longer exists', () => {
+    expect(pullRequestMismatch({ number: 3, baseRef: 'main', headRepo: 'x/r' }, expected)).toBe(
+      'pull request #3 comes from x/r, not from o/r',
+    )
+    expect(pullRequestMismatch({ number: 3, baseRef: 'main', headRepo: undefined }, expected)).toBe(
+      'pull request #3 comes from a repository that no longer exists, not from o/r',
+    )
   })
 })

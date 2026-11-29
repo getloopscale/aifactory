@@ -1,5 +1,5 @@
 import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
-import { asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { agentMessage, agentRun, task } from '../db/schema'
@@ -390,6 +390,37 @@ async function attempt(
   } finally {
     await running.stop().catch(() => undefined)
   }
+}
+
+/**
+ * Fails the message a worker that stopped had claimed, when its `conversation` job is delivered again: it ends
+ * `failed` with `reason` instead of being asked a second time. Only while the agent is stopped (`ask_agent`), since
+ * a working pass claims the messages it is given itself; the messages nobody claimed stay pending for the job
+ * `stuckConversations` queues. Under the task's row lock. Answers how many messages it failed.
+ */
+export async function failStoppedDeliveries(
+  db: Database,
+  taskId: number,
+  reason: string,
+): Promise<number> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(task).where(eq(task.id, taskId)).for('update')
+    if (!row) return 0
+    const allowed = outcome({ ...row, conversation: 'ask' }, 'conversation')
+    if (allowed.kind !== 'action' || allowed.action !== 'ask_agent') return 0
+    const failed = await tx
+      .update(agentMessage)
+      .set({ delivery: 'failed', reason, answeredAt: new Date() })
+      .where(
+        and(
+          eq(agentMessage.taskId, taskId),
+          eq(agentMessage.delivery, 'pending'),
+          isNotNull(agentMessage.claimedAt),
+        ),
+      )
+      .returning({ id: agentMessage.id })
+    return failed.length
+  })
 }
 
 /** Delivers the task's pending messages, oldest first, until none is left that this worker may take. */

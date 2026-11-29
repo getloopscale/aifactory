@@ -13,11 +13,13 @@ import {
   claimTurn,
   endMarker,
   endTurn,
+  failStoppedTurn,
   requestStop,
   stopRequested,
   moveSession,
   turnMarker,
   CLAIM_STALE_MS,
+  LOST_WORKER,
   createSession,
   eventsAfter,
   getSession,
@@ -173,6 +175,28 @@ describe("a session's turn", () => {
     const later = new Date(Date.now() + CLAIM_STALE_MS + 1000)
     expect((await claimTurn(s.id, later)).kind).toBe('claimed')
   })
+
+  it('fails a stale turn whose message was marked, so the next message queues a turn', async () => {
+    const s = await aSession()
+    await sendMessage(s.id, 'one')
+    const claim = await claimTurn(s.id)
+    expect(claim.kind).toBe('claimed')
+    await moveSession(s.id, 'turn_started')
+    await appendEvent(s.id, { kind: 'state', content: turnMarker(1) })
+    await requestStop(s.id)
+    const later = new Date(Date.now() + CLAIM_STALE_MS + 1000)
+    expect((await claimTurn(s.id, later)).kind).toBe('nothing')
+    const session = await getSession(s.id)
+    expect(session).toMatchObject({ state: 'failed', stopRequestedAt: null })
+    expect((await eventsAfter(s.id, 2, 10)).map((e) => [e.kind, e.content])).toEqual([
+      ['error', LOST_WORKER],
+      ['state', endMarker('turn_failed')],
+    ])
+    await getPool().query('truncate table loopzero_jobs')
+    expect((await sendMessage(s.id, 'two')).kind).toBe('sent')
+    const jobs = await getPool().query("select 1 from loopzero_jobs where name = 'code-turn'")
+    expect(jobs.rowCount).toBe(1)
+  })
 })
 
 describe('sending a message', () => {
@@ -316,6 +340,40 @@ describe('sending a message', () => {
     expect(claim.kind === 'claimed' && claim.message.content).toBe('hi')
   })
 
+  it('queues the message that arrived during a turn that failed, and leaves one with none failed (#861)', async () => {
+    const s = await aSession()
+    await getPool().query(`update code_session set state = 'running' where id = $1`, [s.id])
+    await sendMessage(s.id, 'B')
+    expect(await endTurn(s.id, 'turn_failed')).toEqual({ queued: true })
+    expect((await getSession(s.id))?.state).toBe('queued')
+    expect(await jobs()).toBe(1)
+    const events = await eventsAfter(s.id, 0, 10)
+    expect(events.at(-1)).toMatchObject({ kind: 'state', content: endMarker('turn_failed') })
+
+    const none = await aSession('none')
+    await getPool().query(`update code_session set state = 'running' where id = $1`, [none.id])
+    expect(await endTurn(none.id, 'turn_failed')).toEqual({ queued: false })
+    expect((await getSession(none.id))?.state).toBe('failed')
+  })
+
+  it('queues C under a key of its own when the job C queued claimed B (#861)', async () => {
+    const s = await aSession()
+    // A failed session with B unanswered and no job, then the owner sends C.
+    await appendEvent(s.id, { kind: 'user_message', content: 'B' })
+    await getPool().query(`update code_session set state = 'failed' where id = $1`, [s.id])
+    await sendMessage(s.id, 'C')
+    const claim = await claimTurn(s.id)
+    expect(claim.kind === 'claimed' && claim.message.content).toBe('B')
+    await moveSession(s.id, 'turn_started')
+    await appendEvent(s.id, { kind: 'state', content: turnMarker(1) })
+    expect(await endTurn(s.id)).toEqual({ queued: true })
+    const keys = await getPool().query(
+      "select idempotency_key as key from loopzero_jobs where name = 'code-turn' order by key",
+    )
+    expect(keys.rows.map((r: { key: string }) => r.key)).toHaveLength(2)
+    expect((await getSession(s.id))?.state).toBe('queued')
+  })
+
   it('marks only a running turn to stop, and clears the mark when the turn ends', async () => {
     const s = await aSession()
     expect(await requestStop(s.id)).toMatchObject({ kind: 'refused', state: 'idle' })
@@ -326,6 +384,61 @@ describe('sending a message', () => {
     await endTurn(s.id)
     expect(await stopRequested(s.id)).toBe(false)
     expect((await getSession(s.id))?.state).toBe('idle')
+  })
+
+  it('fails the turn of a stopped worker only for a session that is starting or running', async () => {
+    expect(await failStoppedTurn('00000000-0000-0000-0000-000000000000', 'gone')).toBe(false)
+    const idle = await aSession()
+    expect(await failStoppedTurn(idle.id, 'gone')).toBe(false)
+    expect((await getSession(idle.id))?.state).toBe('idle')
+    expect(await eventsAfter(idle.id, 0, 10)).toEqual([])
+  })
+
+  it('fails a starting turn and marks its message, so the next message is the one claimed', async () => {
+    const s = await aSession()
+    await appendEvent(s.id, { kind: 'user_message', content: 'first' })
+    await moveSession(s.id, 'message')
+    expect((await claimTurn(s.id)).kind).toBe('claimed')
+    expect(await failStoppedTurn(s.id, 'the worker stopped')).toBe(true)
+    expect((await getSession(s.id))?.state).toBe('failed')
+    const events = await eventsAfter(s.id, 0, 10)
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ['user_message', 'first'],
+      ['state', turnMarker(1)],
+      ['error', 'the worker stopped'],
+      ['state', endMarker('turn_failed')],
+    ])
+    await sendMessage(s.id, 'second')
+    const claim = await claimTurn(s.id)
+    expect(claim.kind === 'claimed' && claim.message.content).toBe('second')
+  })
+
+  it('fails a starting turn with no unanswered message and writes no marker', async () => {
+    const s = await aSession()
+    await getPool().query(`update code_session set state = 'starting' where id = $1`, [s.id])
+    expect(await failStoppedTurn(s.id, 'gone')).toBe(true)
+    const events = await eventsAfter(s.id, 0, 10)
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ['error', 'gone'],
+      ['state', endMarker('turn_failed')],
+    ])
+  })
+
+  it('fails a running turn without marking a message again, and clears its stop mark', async () => {
+    const s = await aSession()
+    await getPool().query(`update code_session set state = 'running' where id = $1`, [s.id])
+    await sendMessage(s.id, 'during')
+    expect(await requestStop(s.id)).toEqual({ kind: 'requested' })
+    expect(await failStoppedTurn(s.id, 'gone')).toBe(true)
+    expect((await getSession(s.id))?.state).toBe('failed')
+    expect(await stopRequested(s.id)).toBe(false)
+    const events = await eventsAfter(s.id, 0, 10)
+    expect(events.map((e) => [e.kind, e.content])).toEqual([
+      ['user_message', 'during'],
+      ['error', 'gone'],
+      ['state', endMarker('turn_failed')],
+    ])
+    expect(await failStoppedTurn(s.id, 'gone')).toBe(false)
   })
 
   it('stores no event when the job cannot be queued', async () => {
@@ -355,7 +468,8 @@ describe('answering a plan', () => {
   async function waitingWithPlan() {
     const s = await aSession()
     await updateSession(s.id, { mode: 'plan' })
-    await appendEvent(s.id, { kind: 'user_message', content: 'plan it' })
+    const asked = await appendEvent(s.id, { kind: 'user_message', content: 'plan it' })
+    await appendEvent(s.id, { kind: 'state', content: turnMarker(asked.seq) })
     const plan = await appendEvent(s.id, { kind: 'plan', content: '## What exists' })
     await getPool().query("update code_session set state = 'waiting_input' where id = $1", [s.id])
     return { id: s.id, seq: plan.seq }
@@ -390,6 +504,28 @@ describe('answering a plan', () => {
     await answerPlan(id, seq, { answer: 'reject' })
     expect(await getSession(id)).toMatchObject({ mode: 'plan', state: 'idle' })
     expect(await jobs()).toBe(0)
+  })
+
+  it('gives the turn the accept queued to the plan, ahead of a message that waited behind it (#861)', async () => {
+    const { id, seq } = await waitingWithPlan()
+    await appendEvent(id, { kind: 'user_message', content: 'B' })
+    await answerPlan(id, seq, { answer: 'accept' })
+    const claim = await claimTurn(id)
+    expect(claim.kind === 'claimed' && claim.message.content).toContain('## What exists')
+    expect(claim.kind === 'claimed' && claim.session.mode).toBe('code')
+  })
+
+  it('rejects with a message waiting behind the plan: queues its turn (#861)', async () => {
+    const { id, seq } = await waitingWithPlan()
+    await appendEvent(id, { kind: 'user_message', content: 'B' })
+    expect(await answerPlan(id, seq, { answer: 'reject' })).toMatchObject({
+      kind: 'answered',
+      queued: true,
+      session: { state: 'queued' },
+    })
+    expect(await jobs()).toBe(1)
+    const claim = await claimTurn(id)
+    expect(claim.kind === 'claimed' && claim.message.content).toBe('B')
   })
 
   it('refuses a second answer and a stale plan, with no second job', async () => {

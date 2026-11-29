@@ -22,7 +22,21 @@ vi.mock('../components/Assist', () => ({
   ),
 }))
 vi.mock('@getloopscale/loopzero-ui', () => ({
-  ChatMessageResponse: ({ text }: { text: string }) => <div data-testid="md">{text}</div>,
+  // Renders `[label](href)` as a link, the rest as text, so a test can click what the agent linked.
+  ChatMessageResponse: ({ text }: { text: string }) => (
+    <div data-testid="md">
+      {text.split(/(\[[^\]]*\]\([^)]*\))/).map((part, i) => {
+        const link = /^\[([^\]]*)\]\(([^)]*)\)$/.exec(part)
+        return link ? (
+          <a key={i} href={link[2]}>
+            {link[1]}
+          </a>
+        ) : (
+          part
+        )
+      })}
+    </div>
+  ),
 }))
 
 import { del, get, patch, post } from '../lib/api'
@@ -887,5 +901,96 @@ describe('the assist of a session', () => {
     expect(contexts()[0]).toBe(
       ptBR.code.conversation.assistContext('acme/shop', 'code/s1', ['src/a.ts'], 0),
     )
+  })
+})
+
+describe('a link the agent wrote', () => {
+  const files = ['src/app.ts']
+
+  it('opens a file named in a plan', () => {
+    const onOpenFile = vi.fn()
+    render(
+      <CodeConversation
+        session={session('waiting_input')}
+        events={[ev(1, 'plan', 'change src/app.ts')]}
+        files={files}
+        onOpenFile={onOpenFile}
+      />,
+    )
+    fireEvent.click(screen.getByRole('link', { name: 'src/app.ts' }))
+    expect(onOpenFile).toHaveBeenCalledWith('src/app.ts')
+  })
+
+  it('opens a file named in a message', () => {
+    const onOpenFile = vi.fn()
+    render(
+      <CodeConversation
+        session={session('idle')}
+        events={[ev(1, 'agent_message', 'see src/app.ts')]}
+        files={files}
+        onOpenFile={onOpenFile}
+      />,
+    )
+    fireEvent.click(screen.getByRole('link', { name: 'src/app.ts' }))
+    expect(onOpenFile).toHaveBeenCalledWith('src/app.ts')
+  })
+
+  it('opens nothing and throws nothing for a malformed escape', () => {
+    const onOpenFile = vi.fn()
+    const errors: unknown[] = []
+    const onError = (e: ErrorEvent) => errors.push(e.error)
+    window.addEventListener('error', onError)
+    render(
+      <CodeConversation
+        session={session('idle')}
+        events={[ev(1, 'agent_message', '[bad](#workspace-file/%E0%A4%A)')]}
+        onOpenFile={onOpenFile}
+      />,
+    )
+    fireEvent.click(screen.getByRole('link', { name: 'bad' }))
+    window.removeEventListener('error', onError)
+    expect(errors).toEqual([])
+    expect(onOpenFile).not.toHaveBeenCalled()
+  })
+
+  it('opens another site in a new tab without a referrer, and leaves the links of the panel alone', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    render(
+      <CodeConversation
+        session={session('waiting_input')}
+        events={[
+          ev(1, 'agent_message', '[docs](https://example.com/a) and [tasks](/tasks)'),
+          ev(
+            2,
+            'plan',
+            '[spec](https://example.org/s) and [home](' + window.location.origin + '/)',
+          ),
+        ]}
+      />,
+    )
+    for (const name of ['docs', 'spec']) {
+      const event = new MouseEvent('click', { bubbles: true, cancelable: true })
+      screen.getByRole('link', { name }).dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+    }
+    expect(open.mock.calls).toEqual([
+      ['https://example.com/a', '_blank', 'noopener,noreferrer'],
+      ['https://example.org/s', '_blank', 'noopener,noreferrer'],
+    ])
+    // The conversation's handler runs first; the document then reads what it did and keeps jsdom from navigating.
+    let prevented: boolean | undefined
+    const stop = (e: Event) => {
+      prevented = e.defaultPrevented
+      e.preventDefault()
+    }
+    document.addEventListener('click', stop)
+    for (const name of ['tasks', 'home']) {
+      prevented = undefined
+      fireEvent.click(screen.getByRole('link', { name }))
+      expect(prevented).toBe(false)
+    }
+    document.removeEventListener('click', stop)
+    expect(open).toHaveBeenCalledTimes(2)
+    open.mockRestore()
   })
 })

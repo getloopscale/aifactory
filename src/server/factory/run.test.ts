@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PgDialect } from 'drizzle-orm/pg-core'
+import type { SQL } from 'drizzle-orm'
 
 import { retryableFailure } from '../../shared/panel'
 import { FACTORY_REPOSITORY, heldForReview } from '../evals/cases'
@@ -12,14 +14,16 @@ import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
 import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
 import { CONFLICT_NOTE_OPENING } from './merge-base'
-import { heldFor, Run } from './run'
-import { StageFailure } from './run-support'
+import { budgetsOf, heldFor, Run } from './run'
+import { Asked, MAX_CHECK_REWORKS, StageFailure } from './run-support'
 import { Preparation } from './sandbox-prepared'
 import type { EgressRule } from './sandbox'
 
+const stages = vi.hoisted(() => ({ entered: [] as { stage: string; detail?: object }[] }))
 vi.mock('./stages', async (original) => ({
   ...(await original<typeof import('./stages')>()),
-  enterRunStage: async () => {},
+  enterRunStage: async (_db: unknown, _task: number, stage: string, detail?: object) =>
+    void stages.entered.push({ stage, detail }),
 }))
 
 const NOW = 1_800_000_000_000
@@ -302,6 +306,7 @@ describe('the install before the builder', () => {
     const db = {
       insert: () => chain,
       update: () => chain,
+      select: () => ({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) }),
       transaction: async () => {},
     }
     const run = Object.create(Run.prototype) as Record<string, unknown>
@@ -538,6 +543,174 @@ describe('a run waits for a sandbox slot (#405)', () => {
     // The token it held before the wait may be ending, so the restored session starts with one minted after it.
     expect((run.c as { token: string }).token).toBe('after-the-wait')
   })
+
+  it('leaves the restored sandbox to the job and deletes the snapshot when the token mint fails (#875)', async () => {
+    const deleteSnapshot = vi.fn(async () => {})
+    const stop = vi.fn(async () => {})
+    const restored = { backend: {}, stop, updateEgress: async () => {} }
+    const old = { snapshot: async () => 'snap', stop: vi.fn(async () => {}) }
+    const state: { current: string; sandbox?: { stop: () => Promise<void> } } = {
+      current: 'review',
+      sandbox: old,
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      deps: {
+        sandbox: { name: 'fake', create: vi.fn(), restore: async () => restored, deleteSnapshot },
+        knowledge: undefined,
+        github: {
+          installationToken: async () => {
+            throw new Error('mint refused')
+          },
+        },
+      },
+      taskId: 1,
+      state,
+      token: 't',
+      row: { repository: 'o/r' },
+    }
+    run.spec = { ...spec, egress: [{ domain: 'github.com' }] }
+    run.sessionStartedAt = 0
+    run.sandbox = old
+    const renew = (run as unknown as { renewSession: () => Promise<void> }).renewSession()
+    await expect(renew).rejects.toThrow('mint refused')
+    expect(deleteSnapshot).toHaveBeenCalledWith('snap')
+    // What the job's `finally` does: it stops the sandbox the run state holds.
+    await state.sandbox?.stop()
+    expect(stop).toHaveBeenCalled()
+    expect(old.stop).not.toHaveBeenCalled()
+  })
+})
+
+describe('a question the agent asks (#875)', () => {
+  /** A Run at `ask`, whose question row fails to insert when `insertFails`. */
+  function asking(insertFails: boolean) {
+    const deleteSnapshot = vi.fn(async () => {})
+    const commentOnIssue = vi.fn(async () => 'comment-9')
+    const inserted: Record<string, unknown>[] = []
+    const updated: Record<string, unknown>[] = []
+    const tx = {
+      insert: () => ({
+        values: (row: Record<string, unknown>) => ({
+          returning: async () => {
+            if (insertFails) throw new Error('insert failed')
+            inserted.push(row)
+            return [{ id: 7 }]
+          },
+        }),
+      }),
+      update: () => ({
+        set: (values: Record<string, unknown>) => ({
+          where: async () => void updated.push(values),
+        }),
+      }),
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      deps: {
+        sandbox: { name: 'fake', restore: vi.fn(), deleteSnapshot },
+        db: { transaction: async (work: (t: typeof tx) => Promise<unknown>) => work(tx) },
+      },
+      taskId: 1,
+      row: { repository: 'o/r', issueNumber: 5 },
+      api: { commentOnIssue },
+      state: { current: 'build' },
+      token: 't',
+    }
+    run.sandbox = { snapshot: async () => 'snap' }
+    run.sessionId = 'session-1'
+    run.builder = { name: 'claude' }
+    run.repoDir = '/work/repo'
+    run.baseSha = 'abc'
+    run.cost = 0
+    run.securitySeen = new Set<string>()
+    const ask = () =>
+      (run as unknown as { ask: (text: string, attempt: number) => Promise<never> }).ask(
+        'Which?',
+        1,
+      )
+    return { ask, deleteSnapshot, commentOnIssue, inserted, updated }
+  }
+
+  it('posts no question and keeps no snapshot when its row cannot be stored', async () => {
+    const { ask, deleteSnapshot, commentOnIssue } = asking(true)
+    await expect(ask()).rejects.toThrow('insert failed')
+    expect(commentOnIssue).not.toHaveBeenCalled()
+    expect(deleteSnapshot).toHaveBeenCalledWith('snap')
+  })
+
+  it('keeps the snapshot and stores the posted comment on the row when parked', async () => {
+    const { ask, deleteSnapshot, commentOnIssue, inserted, updated } = asking(false)
+    await expect(ask()).rejects.toBeInstanceOf(Asked)
+    expect(commentOnIssue).toHaveBeenCalledOnce()
+    expect(inserted[0]).toMatchObject({ snapshotId: 'snap', sessionId: 'session-1' })
+    expect(updated).toEqual([{ commentId: 'comment-9' }])
+    expect(deleteSnapshot).not.toHaveBeenCalled()
+  })
+})
+
+describe('the approval kept for a clean merge (#870)', () => {
+  const APPROVAL = {
+    id: 1,
+    round: 2,
+    reviewer: 'fake-reviewer',
+    verdict: 'approve',
+    summary: 'Looks right.',
+    findings: [{ severity: 'minor', file: 'a.ts', issue: 'naming' }],
+  }
+  const LENS = {
+    id: 2,
+    round: 2,
+    reviewer: 'lens:docs (fake-reviewer)',
+    verdict: 'changes',
+    summary: 'AGENTS.md is stale.',
+    findings: [{ severity: 'major', file: 'AGENTS.md', issue: 'stale table' }],
+  }
+
+  it('copies the last review a lens did not write, rendered from the query itself', async () => {
+    const inserted: Record<string, unknown>[] = []
+    const dialect = new PgDialect()
+    const query = {
+      from: () => query,
+      where: (cond: SQL) => {
+        const { sql } = dialect.sqlToQuery(cond)
+        // The rows the condition keeps, newest first, as Postgres would read them.
+        const kept = [LENS, APPROVAL].filter(
+          (r) => !sql.includes('not like') || !r.reviewer.startsWith('lens:'),
+        )
+        return { orderBy: () => ({ limit: async () => kept.slice(0, 1) }) }
+      },
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      taskId: 7,
+      repo: { baseBranch: 'workspace' },
+      deps: {
+        db: {
+          select: () => query,
+          insert: () => ({
+            values: async (row: Record<string, unknown>) => void inserted.push(row),
+          }),
+        },
+      },
+    }
+
+    await (
+      run as unknown as { keepApprovalForMerge: (a: string, m: string, h: string) => Promise<void> }
+    ).keepApprovalForMerge('a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40))
+
+    expect(inserted).toHaveLength(1)
+    expect(inserted[0]).toMatchObject({
+      taskId: 7,
+      round: 2,
+      sha: 'b'.repeat(40),
+      reviewer: 'fake-reviewer',
+      verdict: 'approve',
+      findings: APPROVAL.findings,
+    })
+    expect(inserted[0].summary).toContain('Looks right.')
+    expect(inserted[0].summary).not.toContain('AGENTS.md is stale.')
+  })
 })
 
 describe('a conflict send-back whose GitHub token is renewed (#869)', () => {
@@ -593,5 +766,157 @@ describe('a conflict send-back whose GitHub token is renewed (#869)', () => {
       run as unknown as { reopenedOrEmpty: (sha: string) => Promise<unknown> }
     ).reopenedOrEmpty('a'.repeat(40))
     expect(tokens).toEqual(['github-2', 'github-2'])
+  })
+})
+
+describe('the rework budgets of a run resumed after a question (#874)', () => {
+  const FAILING = [{ name: 'test', command: 'pnpm test', passed: false, output: 'red' }]
+
+  /**
+   * A Run whose checks always fail and whose rework is scripted; `ask`, `firstPass` and `loop` are the real
+   * ones. The waiting events the run records are what the database gives back to the resumed run.
+   */
+  function failingRun(opts: { resuming?: object; askOnRework?: number } = {}) {
+    const reworks: number[] = []
+    const waiting = () =>
+      stages.entered
+        .filter((e) => e.stage === 'waiting')
+        .map((e, i) => ({ id: i + 1, stage: 'waiting', detail: e.detail }))
+        .reverse()
+    const chain = {
+      values: () => Object.assign(Promise.resolve(), { returning: async () => [{ id: 1 }] }),
+    }
+    const db = {
+      transaction: async (work: (tx: unknown) => Promise<unknown>) => work(db),
+      insert: () => chain,
+      update: () => ({ set: () => ({ where: async () => {} }) }),
+      select: () => ({ from: () => ({ where: () => ({ orderBy: async () => waiting() }) }) }),
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      taskId: 1,
+      deps: { db, sandbox: { name: 'fake', restore: async () => {} } },
+      row: { repository: 'o/r', issueNumber: 7 },
+      api: { commentOnIssue: async () => 'comment-2' },
+      token: 't',
+      state: { current: 'start' },
+      resuming: opts.resuming,
+    }
+    run.securitySeen = new Set<string>()
+    run.securityReworks = 0
+    run.lensReworks = 0
+    run.checkReworks = 0
+    run.builder = { name: 'fake-builder', resume: async () => ({ ok: true, summary: '' }) }
+    run.sandbox = { snapshot: async () => 'snap-1' }
+    run.sessionId = 's1'
+    run.repoDir = '/work/repo'
+    run.baseSha = 'a'.repeat(40)
+    run.cost = 0
+    run.priorCounts = async () => []
+    run.agentTimeout = async () => 60_000
+    run.settle = async () => ({ ok: true, summary: 'done', sessionId: 's1' })
+    run.applyFixes = async (sha: string) => ({ sha })
+    run.verify = async () => ({
+      verdict: { open: false, reasons: ['test failed'] },
+      results: FAILING,
+    })
+    run.refuseRedBase = async () => {}
+    run.rework = async function (
+      this: { ask: (t: string, a: number) => Promise<never> },
+      attempt: number,
+    ) {
+      reworks.push(attempt)
+      if (reworks.length === opts.askOnRework) await this.ask('which fixture?', attempt)
+      return `sha-${attempt}`
+    }
+    const api = run as unknown as {
+      loop: (sha: string) => Promise<unknown>
+      firstPass: () => Promise<unknown>
+      securitySeen: Set<string>
+      securityReworks: number
+      lensReworks: number
+      checkReworks: number
+    }
+    return { api, reworks }
+  }
+
+  beforeEach(() => {
+    stages.entered.length = 0
+  })
+
+  it('gives no further check rework to a run resumed from a question asked on the last one', async () => {
+    const first = failingRun({ askOnRework: MAX_CHECK_REWORKS })
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    expect(first.reworks).toHaveLength(MAX_CHECK_REWORKS)
+    const parked = stages.entered.find((e) => e.stage === 'waiting')!.detail
+    expect(parked).toMatchObject({
+      commentId: 'comment-2',
+      budgets: { checkReworks: MAX_CHECK_REWORKS },
+    })
+
+    const resuming = {
+      commentId: 'comment-2',
+      sessionId: 's1',
+      attempt: MAX_CHECK_REWORKS + 1,
+      body: 'q',
+      answer: 'a',
+    }
+    const resumed = failingRun({ resuming })
+    await resumed.api.firstPass()
+    await expect(resumed.api.loop('sha-r')).rejects.toBeInstanceOf(StageFailure)
+    expect(resumed.reworks).toEqual([])
+  })
+
+  it('keeps the security and lens budgets, and the findings already seen, across two questions', async () => {
+    const first = failingRun({ askOnRework: 1 })
+    first.api.securitySeen.add('a.ts:sql')
+    first.api.securityReworks = 1
+    first.api.lensReworks = 1
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+
+    // The resumed builder asks again before any rework: the second question keeps what the first one kept.
+    const resuming = { commentId: 'comment-2', sessionId: 's1', attempt: 2, body: 'q', answer: 'a' }
+    const second = failingRun({ resuming, askOnRework: 1 })
+    await second.api.firstPass()
+    expect(second.api.securitySeen).toEqual(new Set(['a.ts:sql']))
+    expect([second.api.securityReworks, second.api.lensReworks, second.api.checkReworks]).toEqual([
+      1, 1, 1,
+    ])
+    await expect(second.api.loop('sha-1')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    expect(stages.entered.filter((e) => e.stage === 'waiting').at(-1)!.detail).toMatchObject({
+      budgets: { checkReworks: 2, securityReworks: 1, securitySeen: ['a.ts:sql'], lensReworks: 1 },
+    })
+  })
+
+  it('takes nothing from the waiting event of another question', async () => {
+    const first = failingRun({ askOnRework: 1 })
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    const resuming = { commentId: 'comment-1', sessionId: 's1', attempt: 2, body: 'q', answer: 'a' }
+    const other = failingRun({ resuming })
+    await other.api.firstPass()
+    expect(other.api.checkReworks).toBe(0)
+  })
+
+  it('starts a fresh run with every budget unspent', async () => {
+    const fresh = failingRun()
+    await expect(fresh.api.loop('sha-0')).rejects.toBeInstanceOf(StageFailure)
+    expect(fresh.reworks).toHaveLength(MAX_CHECK_REWORKS)
+  })
+
+  it('reads a waiting event that kept no budgets, or kept nonsense, as none spent', () => {
+    const none = { checkReworks: 0, securityReworks: 0, securitySeen: [], lensReworks: 0 }
+    expect(budgetsOf(undefined)).toEqual(none)
+    expect(budgetsOf(null)).toEqual(none)
+    expect(budgetsOf({ question: 'q' })).toEqual(none)
+    expect(
+      budgetsOf({
+        budgets: { checkReworks: -1, securityReworks: 1.5, securitySeen: 'x', lensReworks: '2' },
+      }),
+    ).toEqual(none)
+    expect(
+      budgetsOf({
+        budgets: { checkReworks: 2, securityReworks: 1, securitySeen: ['k', 3], lensReworks: 1 },
+      }),
+    ).toEqual({ checkReworks: 2, securityReworks: 1, securitySeen: ['k'], lensReworks: 1 })
   })
 })

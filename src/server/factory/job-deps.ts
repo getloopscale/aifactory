@@ -3,7 +3,16 @@ import { getDb } from '../db'
 import { errorMessage } from './error-message'
 import { factoryDeps } from './deps'
 import { effectiveEnv } from './settings'
-import { enterStage } from './stages'
+import type { TaskStage } from '../db/schema'
+
+import { enterStageFrom } from './stages'
+
+/**
+ * The stages a job that could not start fails its task from: a first run or a send-back (`intake`), a resume
+ * (`waiting`) and a merge (`merge`). A `conversation` job runs for a task in `done`, `released` or `cancelled`
+ * too, and its configuration failing does not make that task `failed`.
+ */
+export const FAILS_FROM: readonly TaskStage[] = ['intake', 'waiting', 'merge']
 
 /**
  * What a job needs, or a task that says why it could not start. Without the credentials no stage has
@@ -15,7 +24,10 @@ export async function jobDeps(taskId: number): Promise<ReturnType<typeof factory
     return factoryDeps(await effectiveEnv(getDb()))
   } catch (error) {
     const message = errorMessage(error)
-    await enterStage(getDb(), taskId, 'failed', { failedAt: 'config', error: message })
+    await enterStageFrom(getDb(), taskId, FAILS_FROM, 'failed', {
+      failedAt: 'config',
+      error: message,
+    })
     throw error
   }
 }

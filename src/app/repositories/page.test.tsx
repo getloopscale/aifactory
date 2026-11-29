@@ -7,6 +7,7 @@ import type { RepositoriesView } from '../../shared/panel'
 import { CopyProvider, LANGUAGE_KEY, type Language } from '../lib/copy'
 import { en } from '../lib/copy/en'
 import { ptBR } from '../lib/copy/pt-BR'
+import { MAX_LEAD_TIME_MINUTES, MIN_LEAD_TIME_MINUTES } from '../../shared/lead-time'
 
 import Page from './page'
 
@@ -141,5 +142,137 @@ describe('the repositories page in two languages', () => {
     )
     const link = await screen.findByRole('link', { name: /paulo\/app/ })
     expect(link.getAttribute('href')).toBe('/repositories/paulo/app')
+  })
+})
+
+describe('the settings form of a repository', () => {
+  const s = en.repositories.settings
+
+  /** Serves `current()` as the list, records every PUT body, and refuses a PUT while `refuse` is set. */
+  function serve(current: () => RepositoriesView, refuse = { on: false }) {
+    const puts: Record<string, unknown>[] = []
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          if (refuse.on) {
+            return new Response(JSON.stringify({ message: 'refused' }), { status: 500 })
+          }
+          puts.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+          return new Response('{}', { status: 200 })
+        }
+        const answer = String(url).endsWith('/doctor')
+          ? { at: '2026-11-04T10:00:00Z', items: [] }
+          : String(url).includes('/checks/prove')
+            ? { proof: null }
+            : String(url).includes('/review-patterns')
+              ? []
+              : current()
+        return new Response(JSON.stringify(answer), { status: 200 })
+      }),
+    )
+    render(
+      <MemoryRouter>
+        <CopyProvider>
+          <Page />
+        </CopyProvider>
+      </MemoryRouter>,
+    )
+    return puts
+  }
+
+  const withRepo = (fields: Record<string, unknown>) =>
+    view([
+      {
+        ...on,
+        askQuestions: true,
+        reviewExternalPulls: false,
+        ...fields,
+      } as unknown as RepositoriesView['repositories'][number],
+    ])
+
+  const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement
+  const type = (label: string, value: string) => fireEvent.change(box(label), { target: { value } })
+  const refresh = () =>
+    fireEvent.click(screen.getByRole('button', { name: en.repositories.refresh }))
+  const save = () => fireEvent.click(screen.getByRole('button', { name: s.save }))
+
+  it('sends only the field the owner changed, not one the repository changed since the form loaded', async () => {
+    let current = withRepo({ baseBranch: 'workspace', releaseMode: 'manual' })
+    const puts = serve(() => current)
+    await waitFor(() => expect(box(s.baseBranch).value).toBe('workspace'))
+
+    current = withRepo({ baseBranch: 'workspace', releaseMode: 'auto' })
+    refresh()
+    await waitFor(() => expect(box(s.release).value).toBe('auto'))
+
+    type(s.baseBranch, 'integration')
+    save()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0]).toEqual({ baseBranch: 'integration' })
+  })
+
+  it('keeps an edit in progress when the repository is read again, and follows the fields left alone', async () => {
+    let current = withRepo({ baseBranch: 'workspace', releaseBranch: 'main' })
+    serve(() => current)
+    await waitFor(() => expect(box(s.baseBranch).value).toBe('workspace'))
+
+    type(s.baseBranch, 'mine')
+    current = withRepo({ baseBranch: 'theirs', releaseBranch: 'stable' })
+    refresh()
+    await waitFor(() => expect(box(s.releaseBranch).value).toBe('stable'))
+    expect(box(s.baseBranch).value).toBe('mine')
+  })
+
+  it('does not send a saved edit again with the next one, and keeps the edits of a save that failed', async () => {
+    const current = withRepo({})
+    const refuse = { on: true }
+    const puts = serve(() => current, refuse)
+    await screen.findByLabelText(s.linearTeam)
+
+    type(s.linearTeam, 'ENG')
+    save()
+    expect(await screen.findByText('refused')).toBeTruthy()
+    expect(box(s.linearTeam).value).toBe('ENG')
+
+    refuse.on = false
+    save()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0]).toEqual({ linearTeamId: 'ENG' })
+
+    type(s.linearLabel, 'build')
+    save()
+    await waitFor(() => expect(puts).toHaveLength(2))
+    expect(puts[1]).toEqual({ linearLabel: 'build' })
+  })
+
+  it('parses the boxes it sends and still refuses limits that do not fit together', async () => {
+    const puts = serve(() => withRepo({ leadTimeOverdueMinutes: 300 }))
+    await screen.findByLabelText(en.leadTimeLimits.atRisk)
+
+    type(en.leadTimeLimits.atRisk, '400')
+    save()
+    expect(
+      await screen.findByText(
+        en.leadTimeLimits.invalid(MIN_LEAD_TIME_MINUTES, MAX_LEAD_TIME_MINUTES),
+      ),
+    ).toBeTruthy()
+    expect(puts).toHaveLength(0)
+
+    type(en.leadTimeLimits.atRisk, '60')
+    fireEvent.change(screen.getByPlaceholderText(s.domainsPlaceholder), {
+      target: { value: 'Registry.npmjs.org, api.github.com' },
+    })
+    fireEvent.change(screen.getByPlaceholderText(s.checksPlaceholder), {
+      target: { value: 'test: pnpm test' },
+    })
+    save()
+    await waitFor(() => expect(puts).toHaveLength(1))
+    expect(puts[0]).toEqual({
+      leadTimeAtRiskMinutes: 60,
+      egress: ['registry.npmjs.org', 'api.github.com'],
+      checks: [{ name: 'test', command: 'pnpm test' }],
+    })
   })
 })

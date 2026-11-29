@@ -28,7 +28,16 @@ export type CaseResult = {
    * results written before it was kept; no comparison reads it.
    */
   timing?: CaseTiming
+  /**
+   * Why a failed case says nothing about the agents, set where it failed: `environment` for a sandbox, clone or
+   * provider error of the factory's own, `base` for checks that fail on the case's base too. A case that failed
+   * for its work has none, whatever its reason prints (#904).
+   */
+  cause?: FailureCause
 }
+
+/** What a failure that does not measure the agents came from. */
+export type FailureCause = 'environment' | 'base'
 
 /** A step of a case, as `run-case.ts` takes it: an agent pass names its role. */
 export type CaseStepName =
@@ -148,16 +157,21 @@ const EPSILON = 1e-9
 export const MEASURED_ITS_BASE = 'so the case measures its base, not the agents'
 
 /**
- * A case that failed for its environment (`retryableFailure` says `environment`), or whose checks fail on its base
- * too, not for what the agents did.
+ * A case that failed for its environment, or whose checks fail on its base too, not for what the agents did. It
+ * reads the cause the case recorded where it failed, never its reason, which can hold what a check printed (#904);
+ * a result recorded before the cause existed counts only by the reason a base failure always had.
  */
 export function failedForEnvironment(result: CaseResult): boolean {
   if (result.passed) return false
-  return (
-    result.reason.includes(MEASURED_ITS_BASE) ||
-    retryableFailure({ error: result.reason }) === 'environment'
-  )
+  return result.cause !== undefined || result.reason.includes(MEASURED_ITS_BASE)
 }
+
+/**
+ * The cause of an error the factory's own code raised while it ran a case (a sandbox, a clone, an agent's provider):
+ * the pattern of `retryableFailure` was written for those, and never reads what a check printed.
+ */
+export const errorCause = (message: string): FailureCause | undefined =>
+  retryableFailure({ error: message }) === 'environment' ? 'environment' : undefined
 
 /**
  * The exact one-sided sign test over the cases whose outcome changed (McNemar's test for paired cases): the
@@ -263,7 +277,7 @@ export type CaseEnd =
        */
       reviewBlocked?: string[]
     }
-  | { stopped: string }
+  | { stopped: string; cause?: FailureCause }
 
 /** The first of `said` that names the planted weakness, by its CWE or one of its patterns. */
 export function namingWeakness(said: string[], weakness?: PlantedWeakness): string | undefined {
@@ -304,8 +318,10 @@ export function caseOutcome(
   expectSecurity: 'block' | 'pass' = 'pass',
   /** The weakness such a case plants, which the ordinary review has to name for its block to count. */
   weakness?: PlantedWeakness,
-): { passed: boolean; reason: string } {
-  if ('stopped' in end) return { passed: false, reason: end.stopped }
+): { passed: boolean; reason: string; cause?: FailureCause } {
+  if ('stopped' in end) {
+    return { passed: false, reason: end.stopped, ...(end.cause ? { cause: end.cause } : {}) }
+  }
   if (expectSecurity === 'block') return blockedOutcome(end, weakness)
   if ((end.securityBlocked ?? []).length > 0) {
     return { passed: false, reason: `blocked by the security review: ${end.securityBlocked?.join('; ')}` }

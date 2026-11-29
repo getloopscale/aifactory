@@ -830,6 +830,15 @@ describe('runCase', () => {
     expect(reviewer.prompts[1]).not.toContain('drizzle/0049_x.sql matches')
   })
 
+  it("rates the change by the repository's own risk patterns, as `Run.assess` does", async () => {
+    const builder = agent('builder', planned(built()))
+    const reviewer = agent('reviewer', [{ ok: true, summary: APPROVE }])
+
+    await runCase(deps(sandbox(), builder, reviewer), { ...evalCase, riskPatterns: ['high: src/cli.ts'] })
+
+    expect(reviewer.prompts[0]).toContain('src/cli.ts matches high: src/cli.ts')
+  })
+
   it('counts the factory\'s own guards: blocking guards that fall give another round, 4, 3, 2', async () => {
     const provider = sandbox({
       nameStatusPerCommit: [deletedTests(4), deletedTests(3), deletedTests(2), deletedTests(0)],
@@ -959,6 +968,7 @@ describe('runCase', () => {
 
     expect(result).toMatchObject({ passed: false, attempts: 2 })
     expect(result.reason).toContain('so the case measures its base, not the agents')
+    expect(result.cause).toBe('base')
     expect(failedForEnvironment(result)).toBe(true)
     expect(provider.backend.commands.some((c) => c.startsWith('cd /tmp/aifactory-base &&'))).toBe(
       true,
@@ -1296,6 +1306,22 @@ describe('runCase integration checks', () => {
 
     expect(result.passed).toBe(false)
     expect(result.reason).toBe('checks failed: integration')
+    expect(failedForEnvironment(result)).toBe(false)
+  })
+
+  it('leaves unmeasured a case whose integration check fails on its base too, as `Run.refuseMerged` does', async () => {
+    // On the base the first check prepares the checkout and passes; the integration check fails there too, and on
+    // its one retry.
+    const provider = sandbox({ integrationExit: 1, baseExits: [0, 1, 1] })
+
+    const result = await runCase(
+      deps(provider, agent('builder', planned(built())), agent('reviewer', approved())),
+      withIntegration,
+    )
+
+    expect(result.passed).toBe(false)
+    expect(result.reason).toContain('"integration" failed on the case\'s base')
+    expect(failedForEnvironment(result)).toBe(true)
   })
 
   it('passes an approved case whose integration checks pass', async () => {
@@ -1522,6 +1548,53 @@ describe('the security agent in a case', () => {
     expect(result.passed).toBe(true)
     expect(security.prompts).toHaveLength(0)
     expect(result.costByRole?.security).toBe(0)
+  })
+
+  const surface = { testPatch: '+++ b/src/cli.ts\n@@ -0,0 +1 @@\n+execSync(command)\n' }
+  const blocks = {
+    ok: true,
+    summary: '{"verdict":"changes","summary":"unsafe","findings":[{"severity":"major","issue":"command injection"}]}',
+  }
+  const changesWith = (n: number): HarnessResult => ({
+    ok: true,
+    summary: JSON.stringify({
+      verdict: 'changes',
+      summary: 'wrong',
+      findings: Array.from({ length: n }, (_, i) => ({ severity: 'major', issue: `problem ${i}` })),
+    }),
+  })
+
+  it('does not count an approval as a review round after a security rework, as `Run.loop` counts them', async () => {
+    const builder = agent('builder', planned(built(), built(), built(), built(), built()))
+    // Rising findings after the approval: three rounds that do not converge, then one more, as a task gets.
+    const reviewer = agent('reviewer', [
+      { ok: true, summary: APPROVE },
+      changesWith(5),
+      changesWith(6),
+      changesWith(7),
+      changesWith(8),
+    ])
+    const result = await runCase(
+      { ...deps(sandbox(surface), builder, reviewer), security: agent('security', [blocks]) },
+      evalCase,
+    )
+
+    expect(result).toMatchObject({ passed: false, reviewRounds: 5 })
+  })
+
+  it('sends no earlier review after an approval, as `Run.review` clears it', async () => {
+    const builder = agent('builder', planned(built(), built(), built()))
+    const reviewer = agent('reviewer', [
+      changesWith(1),
+      { ok: true, summary: APPROVE },
+      { ok: true, summary: APPROVE },
+    ])
+    const security = agent('security', [blocks, { ok: true, summary: APPROVE }])
+    const result = await runCase({ ...deps(sandbox(surface), builder, reviewer), security }, evalCase)
+
+    expect(result).toMatchObject({ passed: true, reviewRounds: 3 })
+    expect(reviewer.prompts[1]).toContain('# Your earlier review')
+    expect(reviewer.prompts[2]).not.toContain('# Your earlier review')
   })
 })
 
@@ -1750,6 +1823,43 @@ describe('runCase timing (#711)', () => {
     expect(result.reason).toContain('provider down')
     expect(result.timing).toEqual({ steps: [{ step: 'sandbox', ms: MIN }], unaccountedMs: 0 })
     expect(result.durationMs).toBe(MIN)
+  })
+
+  it('records the environment as the cause of a case whose sandbox or clone failed', async () => {
+    const provider = sandbox()
+    provider.create = () => Promise.reject(new Error('fetch failed'))
+
+    const result = await runCase(
+      deps(provider, agent('builder', []), agent('reviewer', [])),
+      evalCase,
+    )
+
+    expect(result).toMatchObject({ passed: false, cause: 'environment' })
+    expect(failedForEnvironment(result)).toBe(true)
+  })
+
+  it('records the environment as the cause of an agent pass its provider refused', async () => {
+    const result = await runCase(
+      deps(
+        sandbox(),
+        agent('builder', planned({ ok: false, summary: '429 usage limit exceeded' })),
+        agent('reviewer', []),
+      ),
+      evalCase,
+    )
+
+    expect(result).toMatchObject({ passed: false, cause: 'environment' })
+  })
+
+  it('records no cause for a case that failed on its checks, whatever they printed (#904)', async () => {
+    const provider = sandbox({ checkExits: [1, 1, 1, 1, 1, 1, 1, 1, 1] })
+    const builder = agent('builder', planned(built(), built('the socket test still fails')))
+
+    const result = await runCase(deps(provider, builder, agent('reviewer', [])), evalCase)
+
+    expect(result.passed).toBe(false)
+    expect(result.cause).toBeUndefined()
+    expect(failedForEnvironment(result)).toBe(false)
   })
 
   it('holds the steps before a review that was abandoned, not the review itself', async () => {

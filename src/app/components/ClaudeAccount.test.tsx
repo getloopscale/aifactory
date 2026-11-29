@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ClaudeLoginState } from '../../shared/panel'
@@ -23,7 +23,10 @@ beforeEach(() => {
   api.post.mockReset()
   api.del.mockReset()
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 const mount = () => {
   const onChanged = vi.fn()
@@ -100,6 +103,60 @@ describe('changing the Claude Code account from the panel', () => {
     expect((await screen.findByRole('status')).textContent).toBe(
       en.account.checking(en.account.oneMinute),
     )
+  })
+})
+
+describe('a login opened while the account is checked', () => {
+  const tick = () => act(() => vi.advanceTimersByTimeAsync(3000))
+
+  it('asks again until the check ends, shows the result and tells the page', async () => {
+    vi.useFakeTimers()
+    api.get
+      .mockResolvedValueOnce({ status: 'checking' })
+      .mockResolvedValueOnce({ status: 'checking' })
+      .mockResolvedValueOnce({ status: 'done' })
+    const onChanged = mount()
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(screen.getByRole('status').textContent).toBe(en.account.checking(en.account.oneMinute))
+    await tick()
+    expect(onChanged).not.toHaveBeenCalled()
+    await tick()
+    expect(screen.getByText(en.account.claude.done)).toBeTruthy()
+    expect(onChanged).toHaveBeenCalledTimes(1)
+    await tick()
+    expect(api.get).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows a check that failed and stops asking', async () => {
+    vi.useFakeTimers()
+    api.get
+      .mockResolvedValueOnce({ status: 'checking' })
+      .mockResolvedValueOnce({ status: 'error', message: 'That account does not answer.' })
+    const onChanged = mount()
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    await tick()
+    expect(screen.getByRole('alert').textContent).toBe('That account does not answer.')
+    await tick()
+    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(onChanged).not.toHaveBeenCalled()
+  })
+
+  it('stops asking once the page leaves', async () => {
+    vi.useFakeTimers()
+    api.get.mockResolvedValue({ status: 'checking' })
+    mount()
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    cleanup()
+    await act(() => vi.advanceTimersByTimeAsync(9000))
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not ask while nothing is being checked', async () => {
+    vi.useFakeTimers()
+    api.get.mockResolvedValueOnce(waiting)
+    mount()
+    await act(() => vi.advanceTimersByTimeAsync(9000))
+    expect(api.get).toHaveBeenCalledTimes(1)
   })
 })
 

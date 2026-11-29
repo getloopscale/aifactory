@@ -152,7 +152,7 @@ describe('runSuite', () => {
         calls.push(id)
         const first = calls.filter((c) => c === id).length === 1
         return id === 'a' && first
-          ? { ...result(id, 0.2), passed: false, reason: 'fetch failed' }
+          ? { ...result(id, 0.2), passed: false, reason: 'fetch failed', cause: 'environment' as const }
           : result(id, 0.1)
       },
       { budgetUsd: 10, concurrency: 1, sandboxUsdPerMs: 0 },
@@ -176,10 +176,24 @@ describe('runSuite', () => {
     expect(calls).toEqual(['a'])
   })
 
+  it('does not run again a case whose failed check printed a word of an environment error', async () => {
+    const calls: string[] = []
+    await runSuite(
+      ['a'],
+      async (id) => {
+        calls.push(id)
+        return { ...result(id, 0.1), passed: false, reason: 'checks failed: socket reconnects' }
+      },
+      { budgetUsd: 10, concurrency: 1, sandboxUsdPerMs: 0 },
+    )
+
+    expect(calls).toEqual(['a'])
+  })
+
   it('counts what the first, failed run of a case cost against the budget', async () => {
     const ran = await runSuite(
       ['a', 'b'],
-      async (id) => ({ ...result(id, 0.6), passed: false, reason: 'ETIMEDOUT' }),
+      async (id) => ({ ...result(id, 0.6), passed: false, reason: 'ETIMEDOUT', cause: 'environment' as const }),
       { budgetUsd: 1, concurrency: 1, sandboxUsdPerMs: 0 },
     )
 
@@ -334,7 +348,7 @@ describe('runSuite time limit', () => {
       async (id) => {
         calls.push(id)
         clock += 100 * MIN
-        return { ...result(id, 0), passed: false, reason: 'fetch failed' }
+        return { ...result(id, 0), passed: false, reason: 'fetch failed', cause: 'environment' as const }
       },
       {
         budgetUsd: 10,
@@ -449,6 +463,7 @@ describe('checkBeforeDeploy', () => {
       passed: false,
       reason:
         '[unavailable] the connection to sandbox x ended before the stream completed: The sandbox was killed or reached its end of life while the request was in flight.',
+      cause: 'environment' as const,
     }
     const checked = await checkBeforeDeploy({
       quickIds: ['a', 'b', 'c', 'd'],
@@ -564,6 +579,18 @@ describe('checkBeforeDeploy with the quick set named', () => {
       quickIds,
       runQuick: async () => results,
     })
+
+  it('fails when a quick case fails now on a check that printed "socket" (#904)', async () => {
+    const checked = await run(['a', 'b', 'c', 'd'], [
+      result('a', 0.5),
+      result('b', 0.5),
+      result('c', 0.5),
+      { ...result('d', 0.5), passed: false, reason: 'checks failed: socket reconnects' },
+    ])
+
+    expect(checked.ok).toBe(false)
+    expect(checked.reasons.join('\n')).toContain('passed in the baseline and failed now: d')
+  })
 
   it('fails when one quick case that passed in the baseline fails now', async () => {
     const checked = await run(['a', 'b', 'c', 'd'], [

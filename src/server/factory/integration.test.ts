@@ -77,3 +77,52 @@ describe('integrate on another repository', () => {
     expect(api.callsTo('mergePullRequest')).toHaveLength(1)
   })
 })
+
+describe('integrate a pull request that is not the expected one', () => {
+  const REPO = 'paulo/app'
+  const untouched = () => {
+    expect(api.callsTo('markReadyForReview')).toEqual([])
+    expect(api.callsTo('enableAutoMerge')).toEqual([])
+    expect(api.callsTo('mergePullRequest')).toEqual([])
+  }
+
+  it('refuses one into another base, and touches nothing', async () => {
+    const pr = { ...open(REPO), baseRef: 'main', draft: true, title: '[needs a person] Fix' }
+
+    expect(await integrate(work(REPO), SHA, pr)).toEqual({
+      error: 'pull request #5 goes into main, not into workspace',
+    })
+    untouched()
+  })
+
+  it('refuses one from a fork, or from a fork that was deleted', async () => {
+    const pr = open(REPO)
+
+    expect(await integrate(work(REPO), SHA, { ...pr, headRepo: 'stranger/app' })).toEqual({
+      error: 'pull request #5 comes from stranger/app, not from paulo/app',
+    })
+    expect(await integrate(work(REPO), SHA, { ...pr, headRepo: undefined })).toEqual({
+      error: 'pull request #5 comes from a repository that no longer exists, not from paulo/app',
+    })
+    untouched()
+  })
+
+  it('merges the one into the integration branch when the same head has another into another base', async () => {
+    api.repo(REPO).prepare()
+    api.repo(REPO).pullRequest({ number: 4, headRef: 'factory/95', baseRef: 'develop' })
+    api.repo(REPO).pullRequest({ number: 5, headRef: 'factory/95', baseRef: 'workspace' })
+    api.repo(REPO).heads.set('factory/95', SHA)
+
+    const opened = await api.openPullRequest(REPO, 't', {
+      head: 'factory/95',
+      base: 'workspace',
+      title: 'Fix (#95)',
+      body: '',
+    })
+    await integrate(work(REPO), SHA, opened)
+
+    expect(opened.number).toBe(5)
+    expect(api.callsTo('mergePullRequest').map(([number]) => number)).toEqual([5])
+    expect(api.repo(REPO).pull(4)?.merged).toBe(false)
+  })
+})

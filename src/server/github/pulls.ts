@@ -42,6 +42,10 @@ export type PullRequestState = {
   merged: boolean
   /** When it was merged, for a merged one. */
   mergedAt?: Date
+  /** The branch it goes into. */
+  baseRef: string
+  /** `owner/name` of the repository the head branch lives in; undefined when that fork was deleted. */
+  headRepo: string | undefined
 }
 
 /** An open pull request, with the branch and repository it comes from and the branch it goes into. */
@@ -95,6 +99,9 @@ const BROKEN_CONCLUSIONS = new Set(['failure', 'timed_out', 'action_required', '
 /** The most pages of 100 reports `commitChecks` reads of one commit before it says it could not read them all. */
 const MAX_CHECK_PAGES = 20
 
+/** The most pages of 100 entries a list (tags, releases, comments) is read to before it says it could not read them all. */
+const MAX_LIST_PAGES = 20
+
 export type CommitChecks = {
   checkRuns: { name: string; status: string; conclusion: string | null; url?: string }[]
   /** The combined state of the older commit statuses. `none` when there are no statuses at all. */
@@ -108,6 +115,32 @@ export type CommitChecks = {
  * one that was already open: one the call opened is as it was asked for.
  */
 export type PullRequest = { number: number; url: string; draft?: boolean; title?: string }
+
+/** A pull request `openPullRequest` opened or found, with the branch it goes into and where its head lives. */
+export type OpenedPullRequest = PullRequest & {
+  /** The branch it goes into. */
+  baseRef: string
+  /** `owner/name` of the repository the head branch lives in; undefined when that fork was deleted. */
+  headRepo: string | undefined
+}
+
+/**
+ * Why a pull request is not the one the factory expects, or undefined when it is: it must go into `base`
+ * and come from a branch of `repository` itself, never a fork. A lookup by head names only a branch, so
+ * this is checked before anything marks, pins or merges what it found.
+ */
+export function pullRequestMismatch(
+  pull: { number: number; baseRef: string; headRepo: string | undefined },
+  expected: { repository: string; base: string },
+): string | undefined {
+  if (pull.headRepo === undefined)
+    return `pull request #${pull.number} comes from a repository that no longer exists, not from ${expected.repository}`
+  if (pull.headRepo.toLowerCase() !== expected.repository.toLowerCase())
+    return `pull request #${pull.number} comes from ${pull.headRepo}, not from ${expected.repository}`
+  if (pull.baseRef !== expected.base)
+    return `pull request #${pull.number} goes into ${pull.baseRef}, not into ${expected.base}`
+  return undefined
+}
 
 /** A pull request read by its number, as the wait for the repository's checks needs it. */
 export type PullRequestDetail = {
@@ -230,13 +263,13 @@ export type GithubApi = {
   createCheckRun(repo: string, token: string, check: CheckRun): Promise<void>
   /**
    * Opens a pull request from `head` into `base`, or into the default branch when `base` is not given,
-   * or returns the one already open for it.
+   * or returns the one already open for it: into `base` only, when it is given.
    */
   openPullRequest(
     repo: string,
     token: string,
     pull: { head: string; base?: string; title: string; body: string; draft?: boolean },
-  ): Promise<PullRequest>
+  ): Promise<OpenedPullRequest>
   /**
    * Creates a release and the tag it points at. A tag that already has a release is not an error:
    * the existing release comes back, so a repeated call delivers once.
@@ -274,8 +307,13 @@ export type GithubApi = {
   workflowRunsOnTag(repo: string, token: string, tag: string): Promise<TagWorkflowRun[]>
   /** Whether `ancestor` is in the history of `descendant`. */
   contains(repo: string, token: string, descendant: string, ancestor: string): Promise<boolean>
-  /** The pull request opened from `head`, open or not, if there is one. */
-  findPullRequest(repo: string, token: string, head: string): Promise<PullRequestState | undefined>
+  /** The pull request opened from `head`, into `base` when it is given, open or not, if there is one. */
+  findPullRequest(
+    repo: string,
+    token: string,
+    head: string,
+    base?: string,
+  ): Promise<PullRequestState | undefined>
   /** The open pull requests from the branch `head` of the repository's owner into `base`. */
   openPullRequestsBetween(
     repo: string,
@@ -440,6 +478,27 @@ const pullRequestFile = (f: {
   ...(f.patch === undefined ? {} : { patch: f.patch }),
 })
 
+/** A pull request as GitHub lists it, with what says where it goes and where it comes from. */
+type ListedPull = {
+  number: number
+  html_url: string
+  draft?: boolean
+  title?: string
+  base?: { ref: string }
+  head?: { repo?: { full_name: string } | null }
+}
+
+/** The query of a lookup of the pull requests from a branch of the repository's owner, into `base` when given. */
+const pullsQuery = (repo: string, state: 'open' | 'all', head: string, base?: string) =>
+  `state=${state}&head=${repo.split('/')[0]}:${encodeURIComponent(head)}` +
+  (base === undefined ? '' : `&base=${encodeURIComponent(base)}`)
+
+/** The base and head repository of a listed pull request; a deleted fork has no head repository. */
+const identity = (pull: ListedPull) => ({
+  baseRef: pull.base?.ref ?? '',
+  headRepo: pull.head?.repo?.full_name,
+})
+
 /** The most files GitHub's compare lists for one comparison. */
 const MAX_COMPARE_FILES = 3000
 
@@ -474,6 +533,62 @@ export function createGithubApi(
       throw new Error(`GitHub answered ${response.status} ${action}: ${detail}`)
     }
     return response
+  }
+
+  const paged = (path: string, page: number) =>
+    `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`
+
+  /**
+   * Every page of a list of check reports (check runs, commit statuses), read up to its `total_count`: a report
+   * left on a later page would make the evidence look complete when it is not. With no `total_count`, a page
+   * shorter than 100 is the last. A list past `MAX_CHECK_PAGES`, or one that ends before its total, throws.
+   */
+  async function reportPages<T>(
+    repo: string,
+    token: string,
+    path: string,
+    what: string,
+    take: (body: any) => T[],
+  ) {
+    const items: T[] = []
+    for (let page = 1; page <= MAX_CHECK_PAGES; page++) {
+      const response = await ensure(await call(repo, token, paged(path, page)), what, [200])
+      const body = await response.json()
+      const got = take(body)
+      items.push(...got)
+      const total: number | undefined = body.total_count
+      if (total === undefined ? got.length < 100 : items.length >= total) return { items, body }
+      if (got.length === 0)
+        throw new Error(
+          `${what}: GitHub listed ${items.length} of ${total} reports, not all of them read`,
+        )
+    }
+    throw new Error(`${what}: more than ${MAX_CHECK_PAGES * 100} reports, not all of them read`)
+  }
+
+  /**
+   * Every page of a list GitHub answers as a plain array, until a page shorter than 100. With `key`, a page
+   * that adds nothing new also ends it, for an endpoint that may answer every page with the whole list.
+   * A list past `MAX_LIST_PAGES` throws rather than be read as complete.
+   */
+  async function listPages<T>(
+    repo: string,
+    token: string,
+    path: string,
+    what: string,
+    key?: (item: T) => string,
+  ) {
+    const items: T[] = []
+    const seen = new Set<string>()
+    for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+      const response = await ensure(await call(repo, token, paged(path, page)), what, [200])
+      const got = (await response.json()) as T[]
+      const fresh = key ? got.filter((item) => !seen.has(key(item))) : got
+      for (const item of fresh) if (key) seen.add(key(item))
+      items.push(...fresh)
+      if (got.length < 100 || fresh.length === 0) return items
+    }
+    throw new Error(`${what}: more than ${MAX_LIST_PAGES * 100} entries, not all of them read`)
   }
 
   /** Runs a GraphQL mutation on a pull request, by its node id. Returns the answer and what went wrong. */
@@ -540,21 +655,17 @@ export function createGithubApi(
     },
 
     async openPullRequest(repo, token, pull) {
-      const owner = repo.split('/')[0]
       const open = (await (
         await ensure(
-          await call(
-            repo,
-            token,
-            `/pulls?state=open&head=${owner}:${encodeURIComponent(pull.head)}`,
-          ),
+          await call(repo, token, `/pulls?${pullsQuery(repo, 'open', pull.head, pull.base)}`),
           `listing pull requests of ${repo}`,
           [200],
         )
-      ).json()) as { number: number; html_url: string; draft?: boolean; title?: string }[]
-      if (open[0]) {
-        const { number, html_url: url, draft, title } = open[0]
-        return { number, url, draft, title }
+      ).json()) as ListedPull[]
+      const found = open.find((p) => pull.base === undefined || p.base?.ref === pull.base)
+      if (found) {
+        const { number, html_url: url, draft, title } = found
+        return { number, url, draft, title, ...identity(found) }
       }
 
       const base =
@@ -580,7 +691,7 @@ export function createGithubApi(
           [201],
         )
       ).json()) as { number: number; html_url: string }
-      return { number: created.number, url: created.html_url }
+      return { number: created.number, url: created.html_url, baseRef: base, headRepo: repo }
     },
 
     async createRelease(repo, token, release) {
@@ -618,13 +729,14 @@ export function createGithubApi(
     },
 
     async versionTags(repo, token) {
-      const refs = (await (
-        await ensure(
-          await call(repo, token, '/git/matching-refs/tags/v'),
-          `listing the version tags of ${repo}`,
-          [200],
-        )
-      ).json()) as { ref: string }[]
+      // Whether this endpoint pages is not documented; reading by ref copes with either answer.
+      const refs = await listPages<{ ref: string }>(
+        repo,
+        token,
+        '/git/matching-refs/tags/v',
+        `listing the version tags of ${repo}`,
+        (r) => r.ref,
+      )
       return refs.map((r) => r.ref.slice('refs/tags/'.length))
     },
 
@@ -706,23 +818,20 @@ export function createGithubApi(
       return (await ensure(response, `reading ${path} at ${ref} on ${repo}`, [200])).text()
     },
 
-    async findPullRequest(repo, token, head) {
-      const owner = repo.split('/')[0]
+    async findPullRequest(repo, token, head, base) {
       const found = (await (
         await ensure(
-          await call(repo, token, `/pulls?state=all&head=${owner}:${encodeURIComponent(head)}`),
+          await call(repo, token, `/pulls?${pullsQuery(repo, 'all', head, base)}`),
           `listing pull requests of ${repo}`,
           [200],
         )
-      ).json()) as {
-        number: number
-        html_url: string
+      ).json()) as (ListedPull & {
         head: { sha: string }
         draft: boolean
         state: 'open' | 'closed'
         merged_at: string | null
-      }[]
-      const pr = found[0]
+      })[]
+      const pr = found.find((p) => base === undefined || p.base?.ref === base)
       return pr
         ? {
             number: pr.number,
@@ -732,6 +841,7 @@ export function createGithubApi(
             state: pr.state,
             merged: pr.merged_at !== null,
             mergedAt: pr.merged_at ? new Date(pr.merged_at) : undefined,
+            ...identity(pr),
           }
         : undefined
     },
@@ -780,19 +890,13 @@ export function createGithubApi(
     },
 
     async releasesSince(repo, token, since) {
-      const releases = (await (
-        await ensure(
-          await call(repo, token, '/releases?per_page=100'),
-          `listing the releases of ${repo}`,
-          [200],
-        )
-      ).json()) as {
+      const releases = await listPages<{
         tag_name: string
         html_url: string
         prerelease: boolean
         draft: boolean
         published_at: string | null
-      }[]
+      }>(repo, token, '/releases', `listing the releases of ${repo}`)
       return releases
         .filter((r) => !r.prerelease && !r.draft && r.published_at !== null)
         .map((r) => ({ tag: r.tag_name, url: r.html_url, publishedAt: new Date(r.published_at!) }))
@@ -988,32 +1092,7 @@ export function createGithubApi(
     },
 
     async commitChecks(repo, token, sha) {
-      // Every page is read: a failure left on a later page would make the evidence look complete when it is not.
-      const pages = async <T>(path: string, what: string, take: (body: any) => T[]) => {
-        const items: T[] = []
-        for (let page = 1; page <= MAX_CHECK_PAGES; page++) {
-          const response = await ensure(
-            await call(
-              repo,
-              token,
-              `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`,
-            ),
-            what,
-            [200],
-          )
-          const body = await response.json()
-          const got = take(body)
-          items.push(...got)
-          const total = body.total_count ?? 0
-          if (items.length >= total) return { items, body }
-          if (got.length === 0)
-            throw new Error(
-              `${what}: GitHub listed ${items.length} of ${total} reports, not all of them read`,
-            )
-        }
-        throw new Error(`${what}: more than ${MAX_CHECK_PAGES * 100} reports, not all of them read`)
-      }
-      const runs = await pages<{
+      const runs = await reportPages<{
         name: string
         status: string
         conclusion: string | null
@@ -1021,11 +1100,15 @@ export function createGithubApi(
         app?: { slug?: string } | null
         check_suite?: { id?: number } | null
       }>(
+        repo,
+        token,
         `/commits/${sha}/check-runs`,
         `reading the check runs of ${sha.slice(0, 7)} on ${repo}`,
         (b) => b.check_runs ?? [],
       )
-      const combined = await pages<{ context: string; state: string }>(
+      const combined = await reportPages<{ context: string; state: string }>(
+        repo,
+        token,
         `/commits/${sha}/status`,
         `reading the statuses of ${sha.slice(0, 7)} on ${repo}`,
         (b) => b.statuses ?? [],
@@ -1192,43 +1275,39 @@ export function createGithubApi(
     },
 
     async checkReports(repo, token, sha) {
-      const runs = (await (
-        await ensure(
-          await call(repo, token, `/commits/${sha}/check-runs?per_page=100`),
-          `reading the check runs of ${sha.slice(0, 7)} on ${repo}`,
-          [200],
-        )
-      ).json()) as {
-        check_runs: {
-          name: string
-          status: string
-          conclusion: string | null
-          html_url: string | null
-          output?: { summary?: string | null; text?: string | null }
-        }[]
-      }
-      const combined = (await (
-        await ensure(
-          await call(repo, token, `/commits/${sha}/status`),
-          `reading the statuses of ${sha.slice(0, 7)} on ${repo}`,
-          [200],
-        )
-      ).json()) as {
-        statuses?: {
-          context: string
-          state: string
-          description: string | null
-          target_url: string | null
-        }[]
-      }
+      const runs = await reportPages<{
+        name: string
+        status: string
+        conclusion: string | null
+        html_url: string | null
+        output?: { summary?: string | null; text?: string | null }
+      }>(
+        repo,
+        token,
+        `/commits/${sha}/check-runs`,
+        `reading the check runs of ${sha.slice(0, 7)} on ${repo}`,
+        (b) => b.check_runs ?? [],
+      )
+      const statuses = await reportPages<{
+        context: string
+        state: string
+        description: string | null
+        target_url: string | null
+      }>(
+        repo,
+        token,
+        `/commits/${sha}/status`,
+        `reading the statuses of ${sha.slice(0, 7)} on ${repo}`,
+        (b) => b.statuses ?? [],
+      )
       return [
-        ...runs.check_runs.map((r) => ({
+        ...runs.items.map((r) => ({
           name: r.name,
           state: runState(r.status, r.conclusion),
           detail: [r.output?.summary, r.output?.text].filter(Boolean).join('\n'),
           url: r.html_url ?? '',
         })),
-        ...(combined.statuses ?? []).map((s) => ({
+        ...statuses.items.map((s) => ({
           name: s.context,
           state: statusState(s.state),
           detail: s.description ?? '',
@@ -1329,22 +1408,18 @@ export function createGithubApi(
           createdAt: c.createdAt,
         }))
       }
-      const response = await ensure(
-        await call(
-          repo,
-          token,
-          `/issues/${issueNumber}/comments?per_page=100&since=${encodeURIComponent(since.toISOString())}`,
-        ),
-        `listing comments on ${repo}#${issueNumber}`,
-        [200],
-      )
-      const comments = (await response.json()) as {
+      const comments = await listPages<{
         id: number
         body?: string
         user?: { login: string; type: string } | null
         author_association: string
         created_at: string
-      }[]
+      }>(
+        repo,
+        token,
+        `/issues/${issueNumber}/comments?since=${encodeURIComponent(since.toISOString())}`,
+        `listing comments on ${repo}#${issueNumber}`,
+      )
       return comments.map((c) => ({
         id: String(c.id),
         body: c.body ?? '',

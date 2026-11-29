@@ -390,28 +390,16 @@ describe('repositories', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
 
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved.'))
+    // Only what the owner changed: a field left alone is never put back over a change made elsewhere (#891).
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
       checks: [
         { name: 'unit', command: 'pnpm test' },
         { name: 'types', command: 'pnpm typecheck' },
       ],
-      integrationChecks: [],
       fixes: ['pnpm eslint --fix .', 'pnpm prettier --write .'],
-      riskPatterns: [],
       egress: ['pypi.org', 'crates.io'],
-      baseBranch: null,
-      releaseBranch: null,
-      linearTeamId: null,
-      linearLabel: null,
-      askQuestions: true,
-      reviewExternalPulls: false,
-      harness: 'codex',
       reviewer: 'claude-code',
       releaseMode: null,
-      runLimitMinutes: null,
-      sandboxImage: 'default',
-      leadTimeAtRiskMinutes: null,
-      leadTimeOverdueMinutes: null,
     })
   })
 
@@ -769,6 +757,76 @@ describe('a plan', () => {
         'Created 1, then GitHub refused: GitHub answered 502 creating an issue',
       ),
     )
+  })
+
+  it('never shows the text from before a save while the plan is read again', async () => {
+    let saved = false
+    let answerRead: ((r: Response) => void) | undefined
+    serve({
+      'GET /api/panel/plans/3': () => {
+        if (!saved) return new Response(JSON.stringify(plan()))
+        return new Promise<Response>((resolve) => (answerRead = resolve))
+      },
+      'PUT /api/panel/plans/3/items': () => {
+        saved = true
+        return new Response(JSON.stringify({ ok: true }))
+      },
+    })
+    mount()
+    await waitFor(() => expect(screen.getByLabelText('Title of issue 2')).toBeDefined())
+    const title = () => (screen.getByLabelText('Title of issue 2') as HTMLInputElement).value
+    const body = () =>
+      (screen.getByLabelText('Description of issue 2') as HTMLTextAreaElement).value
+    fireEvent.change(screen.getByLabelText('Title of issue 2'), {
+      target: { value: 'Print usage' },
+    })
+    fireEvent.change(screen.getByLabelText('Description of issue 2'), {
+      target: { value: 'Usage: app' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => expect(answerRead).toBeDefined())
+    expect(title()).toBe('Print usage')
+    expect(body()).toBe('Usage: app')
+
+    const after = plan()
+    after.items[1] = { ...after.items[1]!, title: 'Print usage', body: 'Usage: app' }
+    answerRead!(new Response(JSON.stringify(after)))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved.'))
+    expect(title()).toBe('Print usage')
+    expect(body()).toBe('Usage: app')
+  })
+
+  it('keeps an edit typed while a save waits for the plan', async () => {
+    let saved = false
+    let answerRead: ((r: Response) => void) | undefined
+    serve({
+      'GET /api/panel/plans/3': () => {
+        if (!saved || answerRead) return new Response(JSON.stringify(plan()))
+        return new Promise<Response>((resolve) => (answerRead = resolve))
+      },
+      'PUT /api/panel/plans/3/items': () => {
+        saved = true
+        return new Response(JSON.stringify({ ok: true }))
+      },
+    })
+    mount()
+    await waitFor(() => expect(screen.getByLabelText('Title of issue 2')).toBeDefined())
+    const title = () => (screen.getByLabelText('Title of issue 2') as HTMLInputElement).value
+    fireEvent.change(screen.getByLabelText('Title of issue 2'), {
+      target: { value: 'Print usage' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(answerRead).toBeDefined())
+    fireEvent.change(screen.getByLabelText('Title of issue 2'), { target: { value: 'Print more' } })
+
+    const after = plan()
+    after.items[1] = { ...after.items[1]!, title: 'Print usage' }
+    answerRead!(new Response(JSON.stringify(after)))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved.'))
+    // The reload after the action answers too; the edit made during the save is still the owner's.
+    await new Promise((r) => setTimeout(r, 20))
+    expect(title()).toBe('Print more')
   })
 
   it('reorders and removes items before they are sent', async () => {

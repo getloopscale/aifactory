@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
-# Builds and restarts the service, the workers and the feeder, then waits for the server to answer. The
-# tunnel is not touched.
+# Installs, builds and restarts the service, the workers and the feeder, then waits for the server and every
+# worker that came back to answer. The tunnel is not touched.
 #
 # A restart does not cut the runs in progress: systemd signals loopzero only (KillMode=mixed), which stops
 # taking jobs, waits for the run it is on (up to four hours, see src/server/factory/drain.ts) and exits.
 # The workers are restarted without waiting for that (--no-block): each one comes back on the new build once
-# its run ends, and the deploy, which holds no lock past its own commands, never waits hours behind a run.
+# its run ends, and the deploy, which holds its lock only for its own commands, never waits hours behind a run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# One deploy at a time: two would build in one directory and migrate the same database twice. The lock is held
+# by this shell's descriptor 9 and released when it exits.
+mkdir -p .state
+exec 9>.state/deploy.lock
+flock -n 9 || {
+  echo "another deploy is running; nothing was changed" >&2
+  exit 1
+}
 
 working="select count(*) from task where stage in ('sandbox','build','push','verify','review','pr')"
 if busy=$(docker compose exec -T postgres psql -U factory -d factory -At -c "$working" 2>/dev/null); then
@@ -35,11 +44,12 @@ scripts/write-units.sh --check || exit 1
 # cannot read: it runs on a copy of the database that is migrated, and production is migrated only after the
 # evaluation and the build passed, right before the restart. A failure up to there changes nothing in production.
 pg() { docker compose exec -T postgres "$@"; }
-{ read -r db_user; read -r db_name; read -r eval_db; read -r eval_url; } < <(node scripts/deploy-db.mjs names "$DATABASE_URL") || {
+{ read -r db_user; read -r db_name; read -r eval_db; read -r eval_url; } < <(node scripts/deploy-db.mjs names) || {
   echo "could not read the database name from DATABASE_URL; nothing was changed" >&2
   exit 1
 }
 
+# The URL reaches the helper by its environment, never as an argument, where `ps` would show the password.
 # Drizzle's own rule: what the journal holds that is newer than the newest applied migration. A history that
 # cannot be read stops the deploy, since the report and the copy would be guesses.
 if ! applied=$(pg psql -U "$db_user" -d "$db_name" -At -c "select coalesce(max(created_at), 0) from drizzle.__drizzle_migrations"); then
@@ -50,6 +60,13 @@ pending=$(node scripts/deploy-db.mjs pending "$applied") || {
   echo "could not tell which migrations are pending; nothing was changed" >&2
   exit 1
 }
+
+# The dependencies the lockfile names, as the CI installs them: a merge that changed pnpm-lock.yaml is evaluated
+# and built with what it names, never with the node_modules of the build before it.
+if ! pnpm install --frozen-lockfile; then
+  echo "the install failed (see above); the database was not migrated and nothing was built or restarted" >&2
+  exit 1
+fi
 
 eval_created=
 drop_eval() {
@@ -99,6 +116,15 @@ if [ -n "$pending" ]; then
 else
   echo "no migrations are pending" >&2
 fi
+# A build that does not start on the migrated schema has no way back but a dump taken right before it. The dump
+# is made in the same container and of the same database the copy above was made from, and checked readable.
+if [ -n "$pending" ]; then
+  container=$(docker compose ps -q postgres) && [ -n "$container" ] &&
+    BACKUP_CONTAINER="$container" BACKUP_PG_USER="$db_user" BACKUP_DB="$db_name" node scripts/backup.mjs || {
+    echo "could not back up the database before migrating it (see above); it was not migrated and nothing was restarted" >&2
+    exit 1
+  }
+fi
 if ! pnpm db:migrate; then
   echo "the migrations failed (see above); nothing was restarted" >&2
   exit 1
@@ -111,6 +137,9 @@ fi
 # so it is started on purpose, never here: try-restart restarts it only when it already runs.
 mapfile -t workers < <(systemctl --user list-dependencies --plain --no-legend default.target |
   grep -oE 'aifactory-worker@[0-9]+\.service' | sort -u)
+# The process each worker runs now, so an answer from it is never taken for the new build's.
+declare -A before
+for w in "${workers[@]}"; do before[$w]=$(systemctl --user show -p MainPID --value "$w" 2>/dev/null || echo 0); done
 systemctl --user restart aifactory.service &
 pids=($!)
 if [ "${#workers[@]}" -gt 0 ]; then
@@ -120,10 +149,53 @@ fi
 systemctl --user try-restart aifactory-feeder.service &
 pids+=($!)
 for pid in "${pids[@]}"; do wait "$pid"; done
-for _ in $(seq 1 40); do
-  curl -fs -o /dev/null http://127.0.0.1:3000/api/health && { echo "aifactory is up"; exit 0; }
+
+healthy() { curl -fs -o /dev/null "http://127.0.0.1:$1/api/health"; }
+wait_seconds="${DEPLOY_WAIT_SECONDS:-40}"
+up=
+for _ in $(seq 1 "$wait_seconds"); do
+  healthy 3000 && { up=1; break; }
   sleep 1
 done
-echo "aifactory did not answer on :3000" >&2
-journalctl --user -u aifactory.service -n 30 --no-pager >&2
-exit 1
+if [ -z "$up" ]; then
+  echo "aifactory did not answer on :3000" >&2
+  journalctl --user -u aifactory.service -n 30 --no-pager >&2
+  exit 1
+fi
+echo "aifactory is up"
+
+# Each worker listens on 300<instance> (aifactory-worker@.service). One still draining its run (deactivating)
+# comes back once the run ends, which may be hours away, so it is named and not waited for. Any other must be
+# running a new process that answers; one that does not, a crash loop included, fails the deploy by its name.
+down=()
+for w in "${workers[@]}"; do
+  n=${w#aifactory-worker@}
+  n=${n%.service}
+  status=down
+  for _ in $(seq 1 "$wait_seconds"); do
+    state=$(systemctl --user show -p ActiveState --value "$w" 2>/dev/null || true)
+    if [ "$state" = deactivating ]; then
+      status=draining
+      break
+    fi
+    pid=$(systemctl --user show -p MainPID --value "$w" 2>/dev/null || echo 0)
+    if [ "$state" = active ] && [ "$pid" != 0 ] && [ "$pid" != "${before[$w]}" ] && healthy "300$n"; then
+      status=up
+      break
+    fi
+    sleep 1
+  done
+  case $status in
+  up) echo "$w is up" ;;
+  draining) echo "$w is still draining its run; it comes back on the new build once the run ends, unchecked" >&2 ;;
+  *)
+    echo "$w did not come back on :300$n" >&2
+    journalctl --user -u "$w" -n 30 --no-pager >&2
+    down+=("$w")
+    ;;
+  esac
+done
+if [ "${#down[@]}" -gt 0 ]; then
+  echo "the deploy finished, but these workers are not running: ${down[*]}" >&2
+  exit 1
+fi
