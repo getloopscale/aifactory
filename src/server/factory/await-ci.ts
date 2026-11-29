@@ -1,4 +1,5 @@
-import { and, desc, eq, isNotNull, notLike } from 'drizzle-orm'
+import { and, desc, eq, gt, isNotNull, notExists, notLike, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import { LENS_PREFIX } from './lens-review'
 import type { Database } from '../db'
@@ -23,6 +24,7 @@ import { createPreRelease, type ReleaseMode } from './deliver'
 import { readRisk } from './risk'
 import {
   advancePreRelease,
+  type Advanced,
   describeDelivery,
   describeIntegration,
   releaseByMode,
@@ -77,6 +79,8 @@ export type AwaitCiResult = {
   waitingOnBase: number[]
   /** Tasks run again to merge the integration branch, which passes now the checks it had failed, into their branch. */
   baseFixed: number[]
+  /** Tasks whose integration a pass claimed and did not complete (an error, a restart), completed on this one. */
+  resumed: number[]
   /** What stopped a task on this pass; it is looked at again on the next one. */
   errors: string[]
   /** Failed checks whose evidence GitHub would not give: the work went back with their links only. */
@@ -100,17 +104,13 @@ const pullNumber = (url: string | null): number => {
 
 /**
  * GitHub merged the verified commit: the integration finishes as a direct merge does, from the same code.
- * The task is claimed by clearing its wait, so a second pass that sees the same merge does nothing.
+ * The task is claimed by clearing its wait, in the same transaction as the `done` event that records the merge
+ * as pending, so a second pass that sees the same merge does nothing and one that follows a failure completes it.
  */
 async function finish(deps: AwaitCiDeps, w: Waiting, mergedSha: string): Promise<boolean> {
-  const { row, verifiedSha } = w
-  const claimed = await deps.db
-    .update(task)
-    .set({ mergedSha, awaitingCiSha: null, integrationHeld: false })
-    .where(and(eq(task.id, row.id), eq(task.awaitingCiSha, verifiedSha)))
-    .returning({ id: task.id })
-  if (claimed.length === 0) return false
-  await completeIntegration(deps, w, mergedSha, 'auto-merge')
+  const pending = await claimIntegration(deps.db, w, mergedSha, 'auto-merge')
+  if (!pending) return false
+  await completeIntegration(deps, pending)
   return true
 }
 
@@ -118,25 +118,123 @@ async function finish(deps: AwaitCiDeps, w: Waiting, mergedSha: string): Promise
 type IntegratedBy = 'auto-merge' | 'person'
 
 /**
- * What follows a merge into the integration branch, once the task is claimed: the branch goes, the pre-release
- * branch advances and the pre-release is made. Only the factory's own merge starts a release by mode; work a
- * person merged waits for the release train, or for a person, like any other integrated work.
+ * What a claimed integration still has to do, kept on its `done` event (`detail.pendingCompletion`) until the
+ * pre-release is recorded: what the pre-release needs from the run, and where the pre-release branch went once
+ * it advanced, so a retry makes the pre-release on the same commit (the same tag) instead of advancing again.
  */
-async function completeIntegration(
-  deps: IntegrationDeps,
+export type PendingCompletion = {
+  integratedBy: IntegratedBy
+  attempts: number
+  agentSummary: string
+  advanced?: Advanced
+}
+
+/** The completion a `done` event's detail says is still pending, or none. */
+export function pendingCompletionOf(detail: unknown): PendingCompletion | null {
+  const record = (detail ?? {}) as Record<string, unknown>
+  const pending = record.pendingCompletion as Partial<PendingCompletion> | null | undefined
+  if (!pending || typeof pending !== 'object') return null
+  const integratedBy: IntegratedBy = record.integratedBy === 'person' ? 'person' : 'auto-merge'
+  return {
+    integratedBy,
+    attempts: Number(pending.attempts ?? 1) || 1,
+    agentSummary: String(pending.agentSummary ?? ''),
+    ...(pending.advanced && typeof pending.advanced === 'object'
+      ? { advanced: pending.advanced }
+      : {}),
+  }
+}
+
+/** A claimed integration: its task, the pending `done` event and what is left to do. */
+type Claimed = {
+  row: typeof task.$inferSelect
+  verifiedSha: string
+  mergedSha: string
+  token: string
+  eventId: number
+  detail: Record<string, unknown>
+  pending: PendingCompletion
+}
+
+/**
+ * Claims the task (its wait cleared for GitHub's auto-merge, its handoff ended for a person's merge) and records
+ * the merge on a pending `done` event in one transaction: either both happen or neither does, so no claimed task
+ * is left without the event a later pass completes.
+ */
+async function claimIntegration(
+  db: Database,
   w: Waiting,
   mergedSha: string,
   integratedBy: IntegratedBy,
-): Promise<void> {
+): Promise<Claimed | null> {
   const { row, verifiedSha, token } = w
+  const risk = readRisk(w.done.risk)
+  const pending: PendingCompletion = {
+    integratedBy,
+    attempts: Number(w.done.attempts ?? 1),
+    agentSummary: String(w.done.agentSummary ?? ''),
+  }
+  const detail: Record<string, unknown> = {
+    sha: verifiedSha,
+    pullRequestUrl: row.pullRequestUrl,
+    integratedBy,
+    ...(risk ? { risk } : {}),
+    mergedSha,
+    pendingCompletion: pending,
+  }
+  return db.transaction(async (tx) => {
+    const claimed = await tx
+      .update(task)
+      .set(
+        integratedBy === 'person'
+          ? { stage: 'done', mergedSha }
+          : { mergedSha, awaitingCiSha: null, integrationHeld: false },
+      )
+      .where(
+        integratedBy === 'person'
+          ? and(eq(task.id, row.id), eq(task.stage, 'handoff'))
+          : and(eq(task.id, row.id), eq(task.awaitingCiSha, verifiedSha)),
+      )
+      .returning({ id: task.id })
+    if (claimed.length === 0) return null
+    const [event] = await tx
+      .insert(stageEvent)
+      .values({ taskId: row.id, stage: 'done', detail })
+      .returning({ id: stageEvent.id })
+    return { row, verifiedSha, mergedSha, token, eventId: event.id, detail, pending }
+  })
+}
+
+/**
+ * What follows a merge into the integration branch, once the task is claimed: the branch goes, the pre-release
+ * branch advances and the pre-release is made. Each step is recorded on the pending `done` event as it is done,
+ * so a pass that resumes a failed completion repeats only what is left. Only the factory's own merge starts a
+ * release by mode; work a person merged waits for the release train, or for a person, like any other
+ * integrated work.
+ */
+async function completeIntegration(deps: IntegrationDeps, c: Claimed): Promise<void> {
+  const { row, verifiedSha, mergedSha, token, pending } = c
+  let detail = c.detail
+  const record = async (next: Record<string, unknown>) => {
+    await deps.db.update(stageEvent).set({ detail: next }).where(eq(stageEvent.id, c.eventId))
+    detail = next
+  }
   await deps.api.deleteBranch(row.repository, token, `factory/${row.issueNumber}`).catch(() => {})
   const repo = await loadRepoConfig(deps.db, row.repository)
-  const advanced = await advancePreRelease(deps, {
-    repository: row.repository,
-    token,
-    integration: integrationBranch(repo),
-    mergedSha,
-  })
+  let advanced = pending.advanced
+  if (!advanced) {
+    advanced = await advancePreRelease(deps, {
+      repository: row.repository,
+      token,
+      integration: integrationBranch(repo),
+      mergedSha,
+    })
+    await record({
+      ...detail,
+      ...describeIntegration({ mergedSha, ...advanced }),
+      pendingCompletion: { ...pending, advanced },
+    })
+  }
   let handed: Handed
   try {
     handed = await createPreRelease(
@@ -151,29 +249,21 @@ async function completeIntegration(
         sha: verifiedSha,
         tagSha: advanced.developSha ?? mergedSha,
         pullRequestUrl: row.pullRequestUrl ?? undefined,
-        attempts: Number(w.done.attempts ?? 1),
+        attempts: pending.attempts,
         costUsd: row.costUsd,
-        agentSummary: String(w.done.agentSummary ?? ''),
-        risk: readRisk(w.done.risk),
+        agentSummary: pending.agentSummary,
+        risk: readRisk(detail.risk),
       },
     )
   } catch (error) {
     handed = { error: errorMessage(error) }
   }
-  await deps.db.insert(stageEvent).values({
-    taskId: row.id,
-    stage: 'done',
-    detail: {
-      sha: verifiedSha,
-      pullRequestUrl: row.pullRequestUrl,
-      integratedBy,
-      ...(readRisk(w.done.risk) ? { risk: readRisk(w.done.risk) } : {}),
-      ...describeIntegration({ mergedSha, ...advanced }),
-      ...describeDelivery(handed),
-    },
-  })
-  // A release follows only a delivery that was made, as after a direct merge.
-  if ('tag' in handed && integratedBy === 'auto-merge') {
+  const completed = { ...detail }
+  delete completed.pendingCompletion
+  await record({ ...completed, ...describeDelivery(handed) })
+  // A release follows only a delivery that was made, as after a direct merge. One lost to a crash here is left
+  // to the release train, which releases integrated work: repeating it could release twice.
+  if ('tag' in handed && pending.integratedBy === 'auto-merge') {
     const [reviewed] = await deps.db
       .select({ reviewer: review.reviewer })
       .from(review)
@@ -189,6 +279,59 @@ async function completeIntegration(
         actor: `agent:${reviewed?.reviewer ?? 'reviewer'}`,
       },
     )
+  }
+}
+
+/**
+ * Completes the integrations a pass claimed and did not finish (an error, a restart): every `done` task whose
+ * last `done` event is still pending. Each is completed from the step it stopped at.
+ */
+async function resumeCompletions(deps: IntegrationDeps, result: AwaitCiResult): Promise<void> {
+  const later = alias(stageEvent, 'later')
+  const rows = await deps.db
+    .select({ row: task, eventId: stageEvent.id, detail: stageEvent.detail })
+    .from(stageEvent)
+    .innerJoin(task, eq(task.id, stageEvent.taskId))
+    .where(
+      and(
+        eq(stageEvent.stage, 'done'),
+        eq(task.stage, 'done'),
+        isNotNull(task.mergedSha),
+        sql`(${stageEvent.detail} -> 'pendingCompletion') is not null`,
+        notExists(
+          deps.db
+            .select({ id: later.id })
+            .from(later)
+            .where(
+              and(
+                eq(later.taskId, stageEvent.taskId),
+                eq(later.stage, 'done'),
+                gt(later.id, stageEvent.id),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(task.id)
+  for (const { row, eventId, detail } of rows) {
+    const pending = pendingCompletionOf(detail)
+    if (!pending) continue
+    const recorded = (detail ?? {}) as Record<string, unknown>
+    try {
+      const { token } = await deps.github.installationToken(row.repository)
+      await completeIntegration(deps, {
+        row,
+        verifiedSha: String(recorded.sha ?? row.headSha ?? ''),
+        mergedSha: row.mergedSha!,
+        token,
+        eventId,
+        detail: recorded,
+        pending,
+      })
+      result.resumed.push(row.id)
+    } catch (error) {
+      result.errors.push(`task ${row.id}: ${errorMessage(error)}`)
+    }
   }
 }
 
@@ -511,9 +654,12 @@ export async function pollAwaitingIntegrations(deps: AwaitCiDeps): Promise<Await
     waiting: 0,
     waitingOnBase: [],
     baseFixed: [],
+    resumed: [],
     errors: [],
     unreadEvidence: [],
   }
+  // First: an integration claimed and left incomplete is finished before anything new is claimed.
+  await resumeCompletions(deps, result)
   const rows = await deps.db
     .select()
     .from(task)
@@ -575,13 +721,6 @@ async function adopt(deps: IntegrationDeps, row: typeof task.$inferSelect): Prom
     .where(and(eq(stageEvent.taskId, row.id), eq(stageEvent.stage, 'handoff')))
     .orderBy(desc(stageEvent.id))
     .limit(1)
-  // Claimed by its stage, so a second pass that sees the same merge does nothing.
-  const claimed = await deps.db
-    .update(task)
-    .set({ stage: 'done', mergedSha: pull.mergeCommitSha })
-    .where(and(eq(task.id, row.id), eq(task.stage, 'handoff')))
-    .returning({ id: task.id })
-  if (claimed.length === 0) return false
   const w: Waiting = {
     row,
     verifiedSha: pull.headSha,
@@ -589,6 +728,9 @@ async function adopt(deps: IntegrationDeps, row: typeof task.$inferSelect): Prom
     token,
     done: (handed?.detail ?? {}) as Record<string, unknown>,
   }
-  await completeIntegration(deps, w, pull.mergeCommitSha, 'person')
+  // Claimed by its stage, so a second pass that sees the same merge does nothing.
+  const pending = await claimIntegration(deps.db, w, pull.mergeCommitSha, 'person')
+  if (!pending) return false
+  await completeIntegration(deps, pending)
   return true
 }
