@@ -25,7 +25,10 @@ export const OWNER_CATEGORIES = [
 /** What the unblocker may do about a question of the builder that waits. */
 const QUESTION_ACTIONS: UnblockAnswer['action'][] = ['answer', 'escalate']
 
-/** The most unblocker actions applied on one task and head; the next one is an `escalate`. */
+/**
+ * The most unblocker actions applied on one task, whatever their heads: the head of a handoff or a failure is new
+ * at every stop, so a count per head would never end. The next one is an `escalate`.
+ */
 export const MAX_UNBLOCKER_APPLIED = 3
 
 const text = z.string().trim().min(1)
@@ -85,9 +88,9 @@ export function parseUnblock(answer: string): ParsedUnblock {
   return parsed[candidates.indexOf(longest)]
 }
 
-/** The unblocker actions already applied on this task and head. */
-export const unblockerApplied = (recorded: RecordedAction[], head: string) =>
-  recorded.filter((r) => r.by === 'unblocker' && r.outcome === 'applied' && r.headSha === head)
+/** The unblocker actions already applied on this task, on any head. */
+export const unblockerApplied = (recorded: RecordedAction[]) =>
+  recorded.filter((r) => r.by === 'unblocker' && r.outcome === 'applied')
 
 const escalated = (reason: string, answer?: string): Decision => ({
   action: 'escalate',
@@ -131,10 +134,10 @@ export function unblockDecision(
     )
   }
   const a = parsed.answer
-  const applied = unblockerApplied(recorded, exception.head)
+  const applied = unblockerApplied(recorded)
   if (a.action !== 'escalate' && applied.length >= MAX_UNBLOCKER_APPLIED) {
     return escalated(
-      `${escalation.reason}. The unblocker already applied ${applied.length} actions on ${exception.head.slice(0, 7)}: a person decides what comes next`,
+      `${escalation.reason}. The unblocker already applied ${applied.length} actions on this task: a person decides what comes next`,
     )
   }
   const why = `${escalation.reason}. The unblocker investigated: ${a.reason}`
