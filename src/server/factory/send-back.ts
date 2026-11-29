@@ -11,7 +11,7 @@ export type PendingSendBack = {
   /** The event before the send-back, whose detail and time the task goes back to. */
   previous: { detail: unknown; at: Date }
   /** What sending back cleared, as the intake recorded it under the task's lock. */
-  restore: { resolvedSha: string | null; awaitingCiSha: string | null }
+  restore: { resolvedSha: string | null; awaitingCiSha: string | null; autoMerge?: boolean }
 }
 
 const text = (value: unknown) => (typeof value === 'string' ? value : null)
@@ -99,7 +99,12 @@ export async function pendingSendBack(
   if (decisionId === undefined) return undefined
   const kept = detail.restore as Record<string, unknown> | undefined
   const restore = kept
-    ? { resolvedSha: text(kept.resolvedSha), awaitingCiSha: text(kept.awaitingCiSha) }
+    ? {
+        resolvedSha: text(kept.resolvedSha),
+        awaitingCiSha: text(kept.awaitingCiSha),
+        // Whether the send-back turned auto-merge off; an intake that does not say is not known either way.
+        ...(typeof kept.autoMerge === 'boolean' ? { autoMerge: kept.autoMerge } : {}),
+      }
     : await legacyRestore(db, taskId, before)
   if (!restore) return undefined
   return {
