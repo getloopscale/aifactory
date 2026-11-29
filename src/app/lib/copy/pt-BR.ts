@@ -1332,6 +1332,11 @@ export const ptBR: Copy = {
         confirm: 'Apagar este instantâneo? Não dá para recuperá-lo.',
       },
       revert: { label: 'Mostrar como vermelho' },
+      handoff_merge: {
+        label: 'Aceitar o merge',
+        confirm:
+          'Aceitar este merge? Leia antes o pull request no GitHub: a tarefa é integrada a partir do merge, e o pré-lançamento é feito com ele.',
+      },
     },
     cost: {
       title: 'Custo',

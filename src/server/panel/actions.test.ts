@@ -1,6 +1,18 @@
 import { PgDialect } from 'drizzle-orm/pg-core'
 import type { SQL } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+const accepted = vi.hoisted(() => ({
+  calls: [] as number[],
+  answer: { kind: 'integrated' } as { kind: string; reason?: string; error?: string },
+}))
+vi.mock('../factory/await-ci', async (original) => ({
+  ...(await original<typeof import('../factory/await-ci')>()),
+  acceptHandoffMerge: async (_deps: unknown, taskId: number) => {
+    accepted.calls.push(taskId)
+    return accepted.answer
+  },
+}))
 
 import {
   ActionRefused,
@@ -118,12 +130,12 @@ describe('resolveFinding', () => {
    * One open snapshot finding. Each statement runs whole, as Postgres runs it, so two calls interleave only
    * between statements; an update applies only when its condition holds on the row as it is then.
    */
-  function store() {
+  function store(subject = 'snapshot', taskId: number | null = null) {
     const row = {
       id: 1,
-      subject: 'snapshot',
+      subject,
       ref: 'snap-1',
-      taskId: null,
+      taskId,
       resolvedAt: null as Date | null,
     }
     const conditions: string[] = []
@@ -216,6 +228,57 @@ describe('resolveFinding', () => {
     ).rejects.toThrow(ActionRefused)
     expect(conditions).toEqual([])
     expect(row.resolvedAt).toBeNull()
+  })
+
+  describe('accept_merge, on a handoff_merge finding (#1081)', () => {
+    const accept = (subject = 'handoff_merge', taskId: number | null = 5) => {
+      const { row, db } = store(subject, taskId)
+      accepted.calls = []
+      return {
+        row,
+        run: () =>
+          resolveFinding(
+            depsWith(db, async () => undefined),
+            1,
+            'accept_merge',
+          ),
+      }
+    }
+
+    it('integrates the task from the merge and closes the finding', async () => {
+      accepted.answer = { kind: 'integrated' }
+      const { row, run } = accept()
+      await expect(run()).resolves.toEqual({ findingId: 1 })
+      expect(accepted.calls).toEqual([5])
+      expect(row.resolvedAt).not.toBeNull()
+    })
+
+    it('closes the finding when the claim held and only the completion failed, which the next pass finishes', async () => {
+      accepted.answer = { kind: 'pending', error: 'connection lost' }
+      const { row, run } = accept()
+      await expect(run()).resolves.toEqual({ findingId: 1 })
+      expect(row.resolvedAt).not.toBeNull()
+    })
+
+    it('leaves the finding open when the merge cannot be accepted, so it can be tried again', async () => {
+      accepted.answer = { kind: 'refused', reason: 'its pull request is not merged' }
+      const { row, run } = accept()
+      await expect(run()).rejects.toThrow(new ActionRefused('its pull request is not merged'))
+      expect(row.resolvedAt).toBeNull()
+
+      accepted.answer = { kind: 'already' }
+      await expect(run()).resolves.toEqual({ findingId: 1 })
+      expect(row.resolvedAt).not.toBeNull()
+    })
+
+    it('is not something to do about another finding, nor one with no task', async () => {
+      const other = accept('snapshot')
+      await expect(other.run()).rejects.toThrow(/accept_merge is not something to do/)
+      const none = accept('handoff_merge', null)
+      await expect(none.run()).rejects.toThrow(/has no task/)
+      expect(none.row.resolvedAt).toBeNull()
+      expect(accepted.calls).toEqual([])
+    })
   })
 })
 
