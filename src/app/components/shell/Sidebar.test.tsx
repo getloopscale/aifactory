@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import type { ChatSummary } from '../../../shared/panel'
 import { CopyProvider } from '../../lib/copy'
 import { en } from '../../lib/copy/en'
 import type { Install } from '../../lib/install'
@@ -11,7 +12,13 @@ import { ptBR } from '../../lib/copy/pt-BR'
 import { Sidebar } from './Sidebar'
 import type { SetupAttention } from './SetupCount'
 
-afterEach(cleanup)
+const listed = vi.hoisted(() => ({ chats: [] as ChatSummary[] }))
+vi.mock('../../lib/chats', () => ({ useChats: () => ({ chats: listed.chats, reload: () => {} }) }))
+
+afterEach(() => {
+  cleanup()
+  listed.chats = []
+})
 
 const mount = (showOnboarding?: boolean, setup?: SetupAttention, install?: Install) =>
   render(
@@ -148,5 +155,48 @@ describe('the order of the menu', () => {
       .map((l) => l.getAttribute('href'))
       .filter((href) => ['/inbox', '/onboarding', '/floor', '/work', '/plans'].includes(href ?? ''))
     expect(places).toEqual(['/inbox', '/onboarding', '/floor', '/work', '/plans'])
+  })
+})
+
+describe('renaming a chat', () => {
+  const chat = (title: string) => ({
+    id: 'c1',
+    title,
+    pinned: false,
+    model: 'openrouter' as const,
+    updatedAt: '2026-11-29T00:00:00Z',
+  })
+  const tree = (title: string) => {
+    listed.chats = [chat(title)]
+    return (
+      <MemoryRouter>
+        <Sidebar
+          onToggle={vi.fn()}
+          waiting={0}
+          wrong={0}
+          name="paulo"
+          plan="owner"
+          onSignOut={vi.fn()}
+        />
+      </MemoryRouter>
+    )
+  }
+  const startRenaming = (title: string) => {
+    fireEvent.keyDown(screen.getByRole('button', { name: en.chatRow.options(title) }), {
+      key: 'Enter',
+    })
+    fireEvent.click(screen.getByRole('menuitem', { name: en.chatRow.rename }))
+    return screen.getByRole('textbox', { name: en.chatRow.name }) as HTMLInputElement
+  }
+
+  it('opens with the title the server wrote after the row first showed, even after a cancelled edit', () => {
+    const { rerender } = render(tree('New chat'))
+    const box = startRenaming('New chat')
+    expect(box.value).toBe('New chat')
+    fireEvent.change(box, { target: { value: 'half typed' } })
+    fireEvent.keyDown(box, { key: 'Escape' })
+
+    rerender(tree('Release plan'))
+    expect(startRenaming('Release plan').value).toBe('Release plan')
   })
 })

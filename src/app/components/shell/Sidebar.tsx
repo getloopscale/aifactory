@@ -149,7 +149,12 @@ function ChatRow({ chat }: { chat: ChatSummary }) {
             {chat.pinned ? <PinOff className="mr-2 size-4" /> : <Pin className="mr-2 size-4" />}
             {chat.pinned ? t.chatRow.unpin : t.chatRow.pin}
           </DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => setEditing(true)}>
+          <DropdownMenu.Item
+            onSelect={() => {
+              setName(chat.title)
+              setEditing(true)
+            }}
+          >
             <Pencil className="mr-2 size-4" />
             {t.chatRow.rename}
           </DropdownMenu.Item>
