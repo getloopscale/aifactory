@@ -2,7 +2,7 @@ import { and, eq, isNull, sql } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { publication } from '../db/schema'
-import type { GithubApi } from '../github/pulls'
+import { pullRequestMismatch, type GithubApi } from '../github/pulls'
 
 import { versionBranchFor } from './changesets'
 import { requiredState } from './ci-wait'
@@ -53,8 +53,15 @@ export async function stalledPublication(
   token: string,
 ): Promise<string | undefined> {
   if (p.versionPullRequest !== null) return undefined
-  const pr = await api.findPullRequest(p.repository, token, versionBranchFor(p.releaseBranch))
+  const pr = await api.findPullRequest(
+    p.repository,
+    token,
+    versionBranchFor(p.releaseBranch),
+    p.releaseBranch,
+  )
   if (!pr || pr.merged || pr.state !== 'open') return undefined
+  // Another base or a fork is not this publication's Version Packages pull request: it stalls nothing.
+  if (pullRequestMismatch(pr, { repository: p.repository, base: p.releaseBranch })) return undefined
   const seen = await checksOn(api, {
     repo: p.repository,
     token,
