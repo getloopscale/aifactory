@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { getDb } from '../db'
 import { decision } from '../db/schema'
 import { jobDeps } from '../factory/job-deps'
+import { failStoppedTask, logStopped, redelivered } from '../factory/job-redelivery'
 import { withLeaseHeartbeat } from '../factory/lease'
 import { deferJobWhileTerminal, holdJobForTerminal } from '../factory/task-writer'
 import { deferJobAfterRefusal, deferJobWhilePaused } from '../factory/provider-pause-store'
@@ -33,10 +34,20 @@ export default defineJob('run-task', {
   // A run that fails is recorded as the `failed` stage and goes to a person. Retrying it on its
   // own would spend the agent's budget again on the same issue.
   maxAttempts: 1,
-  async handler({ input, signal, extendLease }) {
+  async handler({ input, signal, extendLease, attempt }) {
     // A send-back the owner withdrew does not run, even when a worker took its job before it was removed.
     if (input.decisionId && (await sendBackWithdrawn(getDb(), input.taskId, input.decisionId))) {
       console.log(JSON.stringify({ event: 'task_skipped', taskId: input.taskId, why: 'withdrawn' }))
+      return
+    }
+    // The worker that ran this job stopped and its lease lapsed: the task fails for a person instead of running twice.
+    if (redelivered(attempt)) {
+      const ended = await failStoppedTask(getDb(), input.taskId, {
+        job: 'run-task',
+        attempt,
+        event: 'run_stopped',
+      })
+      logStopped('run-task', attempt, { taskId: input.taskId }, ended)
       return
     }
     // While the sandbox provider refuses for credit, the run waits in the queue instead of failing.

@@ -1,3 +1,4 @@
+import { JobLeaseLostError } from '@getloopscale/loopzero/server/jobs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { withLeaseHeartbeat } from './lease'
@@ -50,9 +51,9 @@ describe('withLeaseHeartbeat', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('stops renewing after a renewal fails, because the lease is gone', async () => {
+  it('stops renewing once the lease is lost to another worker', async () => {
     const extend = vi.fn(async () => {
-      throw new Error('lease lost')
+      throw new JobLeaseLostError('job-1', 'extend')
     })
     const work = deferred()
     const run = withLeaseHeartbeat(extend, () => work.promise, { everyMs: 1_000 })
@@ -62,5 +63,24 @@ describe('withLeaseHeartbeat', () => {
 
     work.resolve()
     await run
+  })
+
+  it('keeps renewing after a renewal fails for any other reason, and says so in the log', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const extend = vi
+      .fn(async () => {})
+      .mockRejectedValueOnce(new Error('Connection terminated unexpectedly'))
+    const work = deferred()
+    const run = withLeaseHeartbeat(extend, () => work.promise, { everyMs: 1_000 })
+
+    await vi.advanceTimersByTimeAsync(3_500)
+    expect(extend).toHaveBeenCalledTimes(3)
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('"error":"Connection terminated unexpectedly"'),
+    )
+
+    work.resolve()
+    await run
+    warn.mockRestore()
   })
 })

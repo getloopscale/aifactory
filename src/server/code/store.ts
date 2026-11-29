@@ -653,6 +653,45 @@ export async function moveSession(
   })
 }
 
+/** The state a held turn (`starting` or `running`) fails to, or undefined for a session that holds no turn. */
+function failedState(state: CodeState): CodeState | undefined {
+  if (state !== 'starting' && state !== 'running') return undefined
+  const failed = transition(state, 'turn_failed')
+  return failed.action === 'move' ? failed.state : undefined
+}
+
+/** Writes the turn marker of the oldest unanswered message, when there is one. */
+async function markUnanswered(tx: Tx, sessionId: string) {
+  const message = await unansweredMessage(sessionId, tx)
+  if (message) await insertEvent(tx, sessionId, { kind: 'state', content: turnMarker(message.seq) })
+}
+
+/**
+ * Fails the turn a worker that stopped held, when its job is delivered again: the session leaves `starting` or
+ * `running` as `failed` with `reason` as its error, instead of the message being run a second time. A turn still in
+ * `starting` had not marked its message yet, so the marker is written here and the next message is not held behind
+ * it; a `running` one wrote it when it started. Answers whether the session moved. Under the row's lock.
+ */
+export async function failStoppedTurn(sessionId: string, reason: string): Promise<boolean> {
+  return getDb().transaction(async (tx) => {
+    const [session] = await tx
+      .select({ state: codeSession.state })
+      .from(codeSession)
+      .where(eq(codeSession.id, sessionId))
+      .for('update')
+    const failed = session && failedState(session.state)
+    if (!failed) return false
+    if (session.state === 'starting') await markUnanswered(tx, sessionId)
+    await insertEvent(tx, sessionId, { kind: 'error', content: reason })
+    await tx
+      .update(codeSession)
+      .set({ state: failed, stopRequestedAt: null, updatedAt: sql`now()` })
+      .where(eq(codeSession.id, sessionId))
+    await insertEvent(tx, sessionId, { kind: 'state', content: endMarker('turn_failed') })
+    return true
+  })
+}
+
 /** Says the worker holding the claim is alive: the claim is stale only when this stops. */
 export async function touchSession(sessionId: string): Promise<void> {
   await getDb()

@@ -23,7 +23,7 @@ import {
 import { AHEAD_OF_RUNS, jobBackend } from './job-backend'
 import { loadRepoConfig } from './repo-config'
 import type { RunResult, RunTaskDeps } from './run-types'
-import { enterStage, refuseUnlessRunMayRecord } from './stages'
+import { enterStageFrom, refuseUnlessRunMayRecord } from './stages'
 import { outcome } from './transitions'
 
 /**
@@ -88,7 +88,7 @@ export async function enterMerge(taskId: number, detail: MergeDetail): Promise<v
 }
 
 /** What the last `merge` stage of the task recorded, or nothing when it never entered one. */
-async function mergeDetailOf(
+export async function mergeDetailOf(
   db: RunTaskDeps['db'],
   taskId: number,
 ): Promise<MergeDetail | undefined> {
@@ -103,6 +103,21 @@ async function mergeDetailOf(
 
 /** Where a merge is, so a failure is recorded at the stage it happened in. */
 type MergeState = { current: 'merge' | 'pr'; pullRequestUrl?: string }
+
+/** The stages a merge job writes from: anything else (a cancel, above all) was written by someone else since. */
+const MERGING = ['merge', 'pr'] as const
+
+/** What the job returns when its task left the stage it was in while the job worked. */
+const leftWhileMerging = (taskId: number, stage: string): MergeResult => ({
+  status: 'skipped',
+  reason: `task ${taskId} left ${stage} while its merge-task job ran`,
+})
+
+/** The task's stage now, read again before a step that cannot be undone. */
+async function stageNow(db: RunTaskDeps['db'], taskId: number): Promise<string | undefined> {
+  const [row] = await db.select({ stage: task.stage }).from(task).where(eq(task.id, taskId))
+  return row?.stage
+}
 
 /**
  * The `merge-task` job: takes approved work that waits in `merge` to its pull request and the integration
@@ -135,7 +150,11 @@ export async function mergeTask(
       const pullRequestUrl = state.pullRequestUrl ?? ''
       return mergedDespite(deps.db, taskId, detail, { mergedSha, pullRequestUrl }, message)
     }
-    await enterStage(deps.db, taskId, 'failed', { failedAt: state.current, error: message })
+    const recorded = await enterStageFrom(deps.db, taskId, MERGING, 'failed', {
+      failedAt: state.current,
+      error: message,
+    })
+    if (!recorded) return leftWhileMerging(taskId, state.current)
     return { status: 'failed', stage: state.current, error: message }
   }
 }
@@ -164,12 +183,13 @@ async function mergedDespite(
   detail: MergeDetail,
   integrated: { mergedSha: string; pullRequestUrl: string },
   error: string,
-): Promise<RunResult> {
+): Promise<MergeResult> {
   const { branch, sha } = detail
   const { mergedSha, pullRequestUrl } = integrated
-  await enterStage(
+  const recorded = await enterStageFrom(
     db,
     taskId,
+    MERGING,
     'done',
     {
       branch,
@@ -183,6 +203,7 @@ async function mergedDespite(
     },
     { pullRequestUrl },
   )
+  if (!recorded) return leftWhileMerging(taskId, 'pr')
   return { status: 'done', branch, sha, pullRequestUrl, summary: detail.agentSummary }
 }
 
@@ -192,7 +213,7 @@ async function openAndIntegrate(
   row: typeof task.$inferSelect,
   detail: MergeDetail,
   state: MergeState,
-): Promise<RunResult> {
+): Promise<MergeResult> {
   const { token } = await deps.github.installationToken(row.repository)
   const repo = await loadRepoConfig(deps.db, row.repository)
   const api: GithubApi = deps.githubApi ?? createGithubApi()
@@ -206,8 +227,13 @@ async function openAndIntegrate(
     integration: integrationBranch(repo),
     title: detail.title,
   }
+  // The claim: a task cancelled since the `merge_due` check is not in `merge` any more, and is left as it is.
+  const claimed = await enterStageFrom(deps.db, row.id, ['merge'], 'pr', {
+    branch: detail.branch,
+    sha: detail.sha,
+  })
+  if (!claimed) return leftWhileMerging(row.id, 'merge')
   state.current = 'pr'
-  await enterStage(deps.db, row.id, 'pr', { branch: detail.branch, sha: detail.sha })
   const pull = await api.openPullRequest(row.repository, token, {
     head: detail.branch,
     base: work.integration,
@@ -215,6 +241,8 @@ async function openAndIntegrate(
     body: detail.pullRequestBody,
   })
   state.pullRequestUrl = pull.url
+  // Opening the pull request took a call to GitHub; a cancel that came in meanwhile keeps it from being merged.
+  if ((await stageNow(deps.db, row.id)) !== 'pr') return leftWhileMerging(row.id, 'pr')
   const integrated = await integrate(work, detail.sha, pull)
   if (integrated.awaitingChecks || integrated.heldUntil) {
     return awaitChecks(work, detail, pull.url, integrated)
@@ -232,11 +260,12 @@ async function awaitChecks(
   detail: MergeDetail,
   pullRequestUrl: string,
   integrated: Integrated,
-): Promise<RunResult> {
+): Promise<MergeResult> {
   const { branch, sha } = detail
-  await enterStage(
+  const recorded = await enterStageFrom(
     work.db,
     work.taskId,
+    ['pr'],
     'done',
     {
       branch,
@@ -254,6 +283,7 @@ async function awaitChecks(
       integrationHeld: integrated.heldUntil !== undefined,
     },
   )
+  if (!recorded) return leftWhileMerging(work.taskId, 'pr')
   return { status: 'done', branch, sha, pullRequestUrl, summary: detail.agentSummary }
 }
 
@@ -268,7 +298,7 @@ async function delivered(
     integrated: Integrated
   },
   repo: Awaited<ReturnType<typeof loadRepoConfig>>,
-): Promise<RunResult> {
+): Promise<MergeResult> {
   const { work, row, detail, pullRequestUrl, integrated } = input
   const { branch, sha } = detail
   const handed = await deliverPreRelease(
@@ -289,9 +319,10 @@ async function delivered(
     },
     integrated,
   )
-  await enterStage(
+  const recorded = await enterStageFrom(
     work.db,
     row.id,
+    ['pr'],
     'done',
     {
       branch,
@@ -305,6 +336,8 @@ async function delivered(
     },
     { pullRequestUrl },
   )
+  // A task cancelled while it was integrated stays cancelled, and nothing releases it.
+  if (!recorded) return leftWhileMerging(row.id, 'pr')
   const preRelease = 'tag' in handed ? handed.tag : undefined
   // A release follows only a delivery that was made.
   const released = preRelease
