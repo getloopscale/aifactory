@@ -170,8 +170,60 @@ export function changedInstallScripts(
   return changedScripts(basePackageJson, headPackageJson, INSTALL_SCRIPTS)
 }
 
-/** The scripts of one manifest a change edits; none, for a manifest whose path was not handed to a shell. */
-export type ScriptChange = { manifest: string; scripts: string[] }
+/**
+ * The manifest keys, besides `scripts`, that a gate or the package manager reads (#977): Prettier's and jscpd's
+ * configuration (`prettier` overrides `.prettierrc`), ESLint's, and what pnpm installs and with which version.
+ */
+export const GATE_KEYS = [
+  'prettier',
+  'jscpd',
+  'eslintConfig',
+  'pnpm',
+  'overrides',
+  'packageManager',
+] as const
+
+/** A JSON value written with its object keys sorted, so the order of a manifest's keys changes nothing. */
+function canonical(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (Array.isArray(value)) return `[${value.map((item) => canonical(item) ?? 'null').join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+/** The top-level object of a package.json; nothing for a missing file or one that is not a JSON object. */
+function manifestOf(packageJson: string | undefined): Record<string, unknown> {
+  if (!packageJson) return {}
+  try {
+    const parsed = JSON.parse(packageJson) as unknown
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+/** The `GATE_KEYS` that differ between two package.json files: changed, added or removed, in `GATE_KEYS` order. */
+export function changedGateKeys(
+  basePackageJson: string | undefined,
+  headPackageJson: string | undefined,
+): string[] {
+  const base = manifestOf(basePackageJson)
+  const head = manifestOf(headPackageJson)
+  return GATE_KEYS.filter((key) => canonical(base[key]) !== canonical(head[key]))
+}
+
+/**
+ * The scripts and the `GATE_KEYS` of one manifest a change edits; none of either, for a manifest whose path was
+ * not handed to a shell.
+ */
+export type ScriptChange = { manifest: string; scripts: string[]; keys?: string[] }
 
 /**
  * Facts about a diff that a person would want to know, and an agent can bend. They do not depend

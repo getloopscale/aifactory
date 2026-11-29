@@ -171,10 +171,6 @@ const isTest = (path: string) => /\.test\.[cm]?[jt]sx?$/.test(path)
 export const QUALITY_GATES = [
   'quality/',
   'scripts/crap.mjs',
-  'stryker.config.json',
-  'vitest.stryker.config.ts',
-  'vitest.config.ts',
-  '.jscpd.json',
   '.github/workflows/',
   'src/server/factory/test-weakening.ts',
   // What applies the hold and the guards, and the words the builder is given (#867).
@@ -193,14 +189,52 @@ export const QUALITY_GATES = [
   'evals/baseline.json',
   'evals/cases.json',
   'scripts/deploy.sh',
-  'eslint.config.mjs',
-  'tsconfig.json',
-  '.prettierignore',
-  '.prettierrc',
-  '.npmrc',
-  '.pnpmfile.cjs',
-  'pnpm-workspace.yaml',
 ]
+
+/**
+ * The configuration files a gate, or the install before the gates, reads, by name in any directory of the
+ * repository (#977): Prettier and EditorConfig (format), TypeScript (types), Vitest and Vite (the test runner of
+ * the root and of each workspace package), ESLint (lint), jscpd (duplication), Stryker (mutation), and pnpm.
+ */
+export const QUALITY_GATE_FILES: readonly RegExp[] = [
+  /^\.prettierrc(\.\w+)?$/,
+  /^prettier\.config\.[cm]?[jt]s$/,
+  /^\.prettierignore$/,
+  /^\.editorconfig$/,
+  /^tsconfig(\.[\w-]+)*\.json$/,
+  /^vitest(\.[\w-]+)*\.config\.[cm]?[jt]s$/,
+  /^vitest\.workspace\.([cm]?[jt]s|json)$/,
+  /^vite\.config\.[cm]?[jt]s$/,
+  /^eslint\.config\.[cm]?[jt]s$/,
+  /^\.eslintrc(\.\w+)?$/,
+  /^\.eslintignore$/,
+  /^\.jscpd\.json$/,
+  /^stryker(\.[\w-]+)*\.config\.(json|[cm]?[jt]s)$/,
+  /^\.npmrc$/,
+  /^\.pnpmfile\.cjs$/,
+  /^pnpm-workspace\.yaml$/,
+]
+
+/** Whether `path` is a quality gate: a path of `QUALITY_GATES`, or a file of `QUALITY_GATE_FILES` anywhere. */
+function isQualityGate(path: string): boolean {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  // A test is held only when a gate names it exactly; one under a gate's folder is not.
+  return (
+    QUALITY_GATES.some((gate) =>
+      gate.endsWith('/') ? !isTest(path) && path.startsWith(gate) : path === gate,
+    ) || QUALITY_GATE_FILES.some((file) => file.test(name))
+  )
+}
+
+/** How a manifest is named in the handover: the scripts and the keys it changes, or that it was not read. */
+function describeManifest({ manifest, scripts, keys = [] }: ScriptChange): string {
+  const quoted = (names: string[]) => names.map((name) => `"${name}"`).join(', ')
+  const parts = [
+    ...(scripts.length > 0 ? [`${quoted(scripts)} scripts`] : []),
+    ...(keys.length > 0 ? [`${quoted(keys)} keys`] : []),
+  ]
+  return `${manifest} (${parts.length > 0 ? parts.join('; ') : 'not read'})`
+}
 
 /** The paths among `changed` that belong to the agents' configuration. */
 export function agentConfigurationChanged(changed: string[]): string[] {
@@ -245,9 +279,9 @@ export function heldForEvaluation(
 /**
  * The quality gates a change of `repository` touches. Like the agent configuration, the factory never
  * integrates such a change on its own; unlike it, no evaluation measures it, so the owner reviews it.
- * `scripts` are the `package.json` scripts a gate or the install before it can run that the change edits, by
- * manifest (`diffFacts`): a manifest is held for them only, never for a dependency version, and always when it
- * was not read.
+ * `scripts` are the `package.json` scripts a gate or the install before it can run that the change edits, and the
+ * other keys a gate or pnpm reads (`GATE_KEYS`), by manifest (`diffFacts`): a manifest is held for them only,
+ * never for a dependency version, and always when it was not read.
  */
 export function heldForReview(
   repository: string,
@@ -256,18 +290,5 @@ export function heldForReview(
   scripts: ScriptChange[] = [],
 ): string[] {
   if (!isFactoryRepository(repository, own)) return []
-  // A test is held only when a gate names it exactly; one under a gate's folder is not.
-  const paths = changed.filter((path) =>
-    QUALITY_GATES.some((gate) =>
-      gate.endsWith('/') ? !isTest(path) && path.startsWith(gate) : path === gate,
-    ),
-  )
-  return [
-    ...paths,
-    ...scripts.map(({ manifest, scripts: names }) =>
-      names.length > 0
-        ? `${manifest} (${names.map((name) => `"${name}"`).join(', ')} scripts)`
-        : `${manifest} (not read)`,
-    ),
-  ]
+  return [...changed.filter(isQualityGate), ...scripts.map(describeManifest)]
 }
