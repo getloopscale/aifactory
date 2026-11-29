@@ -16,6 +16,12 @@ import { StageFailure } from './run-support'
 import { Preparation } from './sandbox-prepared'
 import type { EgressRule } from './sandbox'
 
+const enterMerge = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('./merge-task', async (original) => ({
+  ...(await original<typeof import('./merge-task')>()),
+  enterMerge,
+}))
+
 vi.mock('./stages', async (original) => ({
   ...(await original<typeof import('./stages')>()),
   enterRunStage: async () => {},
@@ -536,5 +542,149 @@ describe('a run waits for a sandbox slot (#405)', () => {
     expect(deleteSnapshot).toHaveBeenCalledWith('snap')
     // The token it held before the wait may be ending, so the restored session starts with one minted after it.
     expect((run.c as { token: string }).token).toBe('after-the-wait')
+  })
+})
+
+describe('the hold over a merge the merge agent resolved (#867)', () => {
+  const WORK = 'a'.repeat(40)
+  const MERGE = 'b'.repeat(40)
+  const APPROVED = { verdict: 'approve' as const, summary: 'fine', findings: [] }
+
+  /** A Run at the approval, whose `mergedBeforeIntegration` does what `merge` says. */
+  function approving(
+    merge: (run: Record<string, unknown>) => string,
+    repository = FACTORY_REPOSITORY,
+  ) {
+    enterMerge.mockClear()
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      deps: {},
+      taskId: 1,
+      row: { repository, issueNumber: 7 },
+      issue: { title: 'T', body: 'B' },
+      repo: {},
+      branch: 'factory/7',
+      state: { current: 'review' },
+    }
+    run.builder = { name: 'builder' }
+    run.reviewer = { name: 'reviewer' }
+    run.cost = 0
+    run.summary = 'did it'
+    run.touched = ['src/server/factory/deliver.ts']
+    run.gateScripts = []
+    run.resolvedMerge = undefined
+    run.resolutionPaths = []
+    run.lensNotes = []
+    run.secured = async () => undefined
+    run.lensed = async () => undefined
+    run.reopenedOrEmpty = async () => undefined
+    run.checksAt = async () => []
+    run.artifactLinksAt = async () => []
+    run.mergedBeforeIntegration = async () => merge(run)
+    const handed: { sha: string; cause?: string; reason?: string }[] = []
+    run.handOver = async (
+      sha: string,
+      _a: number,
+      _h: unknown,
+      _o: unknown,
+      _c: unknown,
+      held?: { cause: string; reason: string },
+    ) => {
+      handed.push({ sha, cause: held?.cause, reason: held?.reason })
+      return { status: 'handoff' }
+    }
+    const approved = () =>
+      (run as unknown as { approved: (...a: unknown[]) => Promise<{ status: string }> }).approved(
+        WORK,
+        1,
+        [],
+        APPROVED,
+      )
+    return { approved, handed }
+  }
+
+  /** What `resolveConflicts` and the review of the resolution leave behind. */
+  const resolved =
+    (paths: string[], touched = ['src/server/factory/deliver.ts'], gateScripts: unknown[] = []) =>
+    (run: Record<string, unknown>) => {
+      run.resolvedMerge = MERGE
+      run.resolutionPaths = paths
+      run.touched = touched
+      run.gateScripts = gateScripts
+      return MERGE
+    }
+
+  it('hands the resolved commit over when the resolution touches a held file', async () => {
+    const { approved, handed } = approving(resolved(['src/server/factory/run.ts']))
+    expect(await approved()).toEqual({ status: 'handoff' })
+    expect(handed).toHaveLength(1)
+    expect(handed[0]).toMatchObject({ sha: MERGE, cause: 'agent_configuration' })
+    expect(handed[0]!.reason).toContain('src/server/factory/run.ts')
+    expect(enterMerge).not.toHaveBeenCalled()
+  })
+
+  it('holds a conflicted file the resolution set to the integration branch version, absent from the diff', async () => {
+    // The diff from the integration branch no longer lists it; the conflict does.
+    const { approved, handed } = approving(
+      resolved(['src/server/factory/guards.ts'], ['src/server/factory/deliver.ts']),
+    )
+    await approved()
+    expect(handed[0]).toMatchObject({ sha: MERGE, cause: 'agent_configuration' })
+    expect(handed[0]!.reason).toContain('src/server/factory/guards.ts')
+  })
+
+  it('holds a protected package script the resolution changed, read by the review of the resolution', async () => {
+    const { approved, handed } = approving(
+      resolved(
+        ['package.json'],
+        ['package.json'],
+        [{ manifest: 'package.json', scripts: ['test'] }],
+      ),
+    )
+    await approved()
+    expect(handed[0]).toMatchObject({ sha: MERGE, cause: 'agent_configuration' })
+    expect(handed[0]!.reason).toContain('package.json ("test" scripts)')
+  })
+
+  it('goes on to merge when the resolution touches no held file', async () => {
+    const { approved, handed } = approving(resolved(['src/server/factory/deliver.ts']))
+    expect(await approved()).toMatchObject({ status: 'merging', sha: MERGE })
+    expect(handed).toEqual([])
+    expect(enterMerge).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not hold a clean merge for the files it brought in from the base', async () => {
+    const { approved, handed } = approving(() => MERGE)
+    expect(await approved()).toMatchObject({ status: 'merging', sha: MERGE })
+    expect(handed).toEqual([])
+  })
+
+  it('holds nothing of the same paths in another repository', async () => {
+    const { approved, handed } = approving(resolved(['src/server/factory/run.ts']), 'o/r')
+    expect(await approved()).toMatchObject({ status: 'merging' })
+    expect(handed).toEqual([])
+  })
+
+  it('reads as resolved the conflicted files and every file the merge leaves unlike both parents', async () => {
+    const backend = new FakeBackend((command) =>
+      command.includes('diff-tree')
+        ? { stdout: 'src/server/factory/run.ts\nREADME.md\n' }
+        : undefined,
+    )
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.sandbox = { backend }
+    run.repoDir = '/work/repo'
+    const paths = await (
+      run as unknown as { resolvedPaths: (f: string[]) => Promise<string[]> }
+    ).resolvedPaths(['README.md', 'src/server/factory/guards.ts'])
+    expect(paths).toEqual([
+      'README.md',
+      'src/server/factory/guards.ts',
+      'src/server/factory/run.ts',
+    ])
+    expect(backend.commands).toHaveLength(1)
+    expect(backend.commands[0]).toMatch(
+      /-C \/work\/repo diff-tree -r -c --no-commit-id --name-only HEAD$/,
+    )
   })
 })

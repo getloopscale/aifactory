@@ -197,7 +197,7 @@ describe('the change the factory holds for an evaluation', () => {
     expect(
       heldForEvaluation(FACTORY_REPOSITORY, [
         'src/server/factory/harness-codex.ts',
-        'src/server/factory/run.ts',
+        'src/server/factory/deliver.ts',
         'src/server/agents/prompts/build.md',
         'src/server/factory/review.test.ts',
       ]),
@@ -214,7 +214,7 @@ describe('the change the factory holds for an evaluation', () => {
   })
 
   it('is nothing for a change that leaves the agent configuration alone', () => {
-    expect(heldForEvaluation(FACTORY_REPOSITORY, ['src/server/factory/run.ts'])).toEqual([])
+    expect(heldForEvaluation(FACTORY_REPOSITORY, ['src/server/factory/deliver.ts'])).toEqual([])
   })
 
   it('is nothing in another repository, whose files of the same name are its own code', () => {
@@ -233,7 +233,7 @@ describe('the change the factory holds for the owner to review', () => {
         'src/server/factory/test-weakening.ts',
         'src/server/factory/test-weakening.test.ts',
         'scripts/crap.test.mjs',
-        'src/server/factory/run.ts',
+        'src/server/factory/deliver.ts',
       ]),
     ).toEqual([
       'quality/crap-baseline.json',
@@ -262,7 +262,22 @@ describe('the change the factory holds for the owner to review', () => {
   })
 
   it('is nothing for a change that leaves the gates alone', () => {
-    expect(heldForReview(FACTORY_REPOSITORY, ['src/server/factory/run.ts', 'README.md'])).toEqual([])
+    expect(heldForReview(FACTORY_REPOSITORY, ['src/server/factory/deliver.ts', 'README.md'])).toEqual(
+      [],
+    )
+  })
+
+  it.each([
+    'src/server/factory/run.ts',
+    'src/server/factory/run-support.ts',
+    'src/server/factory/diff-facts.ts',
+    'src/server/factory/test-proof.ts',
+    'src/server/factory/merge-base.ts',
+    'src/server/factory/base-checks.ts',
+  ])('holds %s, which applies the hold, a guard or the builder prompt (#867)', (path) => {
+    expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
+    expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+    expect(heldForReview(FACTORY_REPOSITORY, [path.replace(/\.ts$/, '.test.ts')])).toEqual([])
   })
 
   it('is nothing in another repository, whose gates are its own to change', () => {
