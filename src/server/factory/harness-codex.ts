@@ -336,7 +336,8 @@ function withExitCode(exitCode: number, text: string): string {
 /**
  * The error types Codex reports in its own error events: the code of the provider's error body it quotes, or the
  * fixed words of its own error (`UsageLimitReached`, a stream that ended before the turn completed, a connection
- * that failed or dropped, a model at capacity).
+ * that failed or dropped, a model at capacity, and the words Codex 0.166 prints for a provider's 5xx, which name
+ * no status).
  */
 const ERROR_TYPES: [RegExp, ProviderRefusal][] = [
   [
@@ -345,7 +346,7 @@ const ERROR_TYPES: [RegExp, ProviderRefusal][] = [
   ],
   [/\btoken_expired\b/, 'unauthorized'],
   [
-    /^(?:stream disconnected before completion|Connection failed:|Error while reading the server response:)|\bSelected model is at capacity\b|^socket hang up$/i,
+    /^(?:stream disconnected before completion|Connection failed:|Error while reading the server response:)|\bSelected model is at capacity\b|^socket hang up$|^We['’]re currently experiencing high demand\b/i,
     'transient',
   ],
 ]
@@ -371,12 +372,13 @@ function refusalOfMessage(message: string): ProviderRefusal | undefined {
 }
 
 /**
- * A stderr line that is Codex's own error: after its optional `ERROR:` or `Error:` prefix, the line opens the way
+ * A stderr line that is Codex's own error: after its optional `ERROR:` or `Error:` prefix, or the tracing prefix it
+ * logs its errors with (`2026-11-29T15:32:00.441182Z ERROR codex_api::endpoint: `), the line opens the way
  * Codex's errors open (a status it got, a retry limit, a failed request, the usage limit, or the JSON body it
  * quotes). A line that quotes the status of something else (`fetch of https://example.com failed: HTTP 429`) is not.
  */
 const CODEX_ERROR_LINE =
-  /^(?:(?:ERROR|Error):\s*)?(?:unexpected status\b|HTTP\s+\d{3}\b|exceeded retry limit\b|request failed\b|You['’]ve hit your usage limit|\{)/
+  /^(?:(?:ERROR|Error):\s*|\d{4}-\d\d-\d\dT[\d:.]+Z\s+ERROR\s+[\w:]+:\s*)?(?:unexpected status\b|HTTP\s+\d{3}\b|exceeded retry limit\b|request failed\b|You['’]ve hit your usage limit|\{)/
 
 /**
  * A refusal of the login or the quota Codex printed only on stderr, line by line, when its stream had no error

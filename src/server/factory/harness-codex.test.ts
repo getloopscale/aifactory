@@ -186,6 +186,15 @@ describe('a refusal of the provider, from the error event Codex prints (#1045)',
     expect(providerRefusal(parseCodexResult(1, '', stderr))).toBeUndefined()
   })
 
+  it('reads a refusal from a stderr line in the tracing format Codex 0.166 logs its errors in (#1063)', () => {
+    // The prefix is the one Codex 0.166.0 printed when recorded; the message after it is written by hand.
+    const prefix = '2026-11-29T15:32:00.441182Z ERROR codex_api::endpoint::responses: '
+    const refused = `${prefix}unexpected status 401 Unauthorized\n`
+    expect(providerRefusal(parseCodexResult(1, '', refused))).toBe('unauthorized')
+    const quoted = `${prefix}fetch of https://example.com failed: HTTP 429\n`
+    expect(providerRefusal(parseCodexResult(1, '', quoted))).toBeUndefined()
+  })
+
   it('reads no refusal from stderr of a pass cut at its limit (#1063)', () => {
     const result = parseCodexResult(124, '', 'ERROR: HTTP 401 Unauthorized\n')
     expect(result).toMatchObject({ ok: false, timedOut: true })
