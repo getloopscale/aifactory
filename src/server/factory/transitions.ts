@@ -250,6 +250,11 @@ const release: Rule = (task) => {
 const NOT_RUN_AGAIN = refuse(
   'only a failed task, or one whose pull request was never merged, runs again on its own',
 )
+/** A failure after the merge: the work is in the integration branch, so running it again would build it twice (#797). */
+const INTEGRATED_NOT_RUN_AGAIN = refuse(
+  'this work is already integrated, so it does not run again on its own: open a new job for what should change',
+)
+const unlessIntegrated: Rule = (task) => (task.mergedSha ? INTEGRATED_NOT_RUN_AGAIN : START_OVER)
 const NOT_AWAITING_CHECKS = refuse(
   'only work that waits for the repository checks is sent back on its own',
 )
@@ -436,7 +441,7 @@ const TRANSITIONS: Record<TransitionEvent, Record<TaskStage, Rule>> = {
       ['intake', ...WORKING, 'waiting', 'done', 'released', 'handoff', 'cancelled'],
       NOT_RUN_AGAIN,
     ),
-    failed: START_OVER,
+    failed: unlessIntegrated,
   },
   conflict_rerun: {
     ...each(
