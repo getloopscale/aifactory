@@ -65,6 +65,31 @@ describe('withLeaseHeartbeat', () => {
     await run
   })
 
+  it('stops renewing for a lost lease made by another copy of the class', async () => {
+    // The package bundles `JobLeaseLostError` in two chunks; this one is not the class imported here.
+    class JobLeaseLostError extends Error {
+      code = 'JOB_LEASE_LOST'
+      constructor() {
+        super('Cannot extend job "job-1": its lease expired')
+        this.name = 'JobLeaseLostError'
+      }
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const extend = vi.fn(async () => {
+      throw new JobLeaseLostError()
+    })
+    const work = deferred()
+    const run = withLeaseHeartbeat(extend, () => work.promise, { everyMs: 1_000 })
+
+    await vi.advanceTimersByTimeAsync(5_500)
+    expect(extend).toHaveBeenCalledTimes(1)
+    expect(warn).not.toHaveBeenCalled()
+
+    work.resolve()
+    await run
+    warn.mockRestore()
+  })
+
   it('keeps renewing after a renewal fails for any other reason, and says so in the log', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const extend = vi
