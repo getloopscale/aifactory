@@ -3,13 +3,19 @@ import { z } from 'zod'
 
 import { login } from '../../panel/session'
 
+/**
+ * Every caller counts as one client. The handler gets no socket address, and a forwarded header is
+ * whatever the caller typed, so keying on it would let a caller skip the limit by changing it (#825).
+ * Wrong guesses from anyone share one budget; the right token always signs in.
+ */
+const CLIENT = 'panel'
+
 export const POST = route()
   // Nobody is signed in yet; the token in the body is what proves the owner.
   .policy('public')
   .body(z.object({ token: z.string().min(1).max(500) }))
-  .handler(async ({ request, body }) => {
-    const client = request.headers.get('x-forwarded-for') ?? 'local'
-    const outcome = await login(body.token, client)
+  .handler(async ({ body }) => {
+    const outcome = await login(body.token, CLIENT)
     if (!outcome.ok) {
       return Response.json(
         { error: 'login_refused', message: outcome.reason },
