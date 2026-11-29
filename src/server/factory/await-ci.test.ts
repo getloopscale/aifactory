@@ -68,4 +68,10 @@ describe('who merged a handed-over pull request (#1073)', () => {
       'GitHub did not say who merged it',
     )
   })
+
+  it('names the action that exists: revert on GitHub, or accept the merge here (#1081)', () => {
+    const { detail } = handoffMergeFinding(5, 'https://github.com/paulo/app/pull/12', app, 4242)
+    expect(detail).toContain('revert it there, or accept the merge with "Accept the merge"')
+    expect(detail).not.toContain('integrate it.')
+  })
 })

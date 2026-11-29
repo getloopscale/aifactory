@@ -24,6 +24,7 @@ import { answerMarker } from '../factory/waiting'
 import { latestSendBackDecision, pendingSendBack } from '../factory/send-back'
 import { storedSession } from '../factory/agent-session'
 import { fileOnce } from '../coordinator/file-once'
+import { acceptHandoffMerge } from '../factory/await-ci'
 import type { IssuesApi } from '../github/issues-api'
 import {
   outcome,
@@ -894,13 +895,15 @@ export async function acknowledgeWatch(deps: ActionDeps, watchId: number) {
 }
 
 /** What a person can do about a supervisor finding, and which findings each one is for. */
-export type FindingAction = 'retry' | 'resume' | 'delete_snapshot' | 'mark_revert_unknown'
+export type FindingAction =
+  'retry' | 'resume' | 'delete_snapshot' | 'mark_revert_unknown' | 'accept_merge'
 
 const ALLOWED: Record<FindingAction, string[]> = {
   retry: ['run', 'queued_run'],
   resume: ['answer_resume'],
   delete_snapshot: ['snapshot'],
   mark_revert_unknown: ['revert'],
+  accept_merge: ['handoff_merge'],
 }
 
 /**
@@ -964,6 +967,8 @@ async function act(
   } else if (action === 'delete_snapshot') {
     if (!found.ref) throw new ActionRefused('this finding names no snapshot')
     await deps.deleteSnapshot(found.ref)
+  } else if (action === 'accept_merge') {
+    await acceptMerge(deps, found.taskId)
   } else {
     // The revert may or may not have been opened. Say so, in the place a person reads it.
     const done = await deps.db
@@ -977,6 +982,25 @@ async function act(
       .where(and(eq(watch.id, Number(found.ref)), eq(watch.status, 'reverting')))
       .returning({ id: watch.id })
     if (done.length === 0) throw new ActionRefused('this revert is no longer stuck')
+  }
+}
+
+/**
+ * The owner accepts the merge a `handoff_merge` finding names (#1081): the task is integrated from it. Only the
+ * release follows the train, as after a person's merge. A completion that fails after the claim is finished by
+ * the next `integrate-after-ci` pass, so the finding is closed all the same; a refusal leaves it open.
+ */
+async function acceptMerge(deps: ActionDeps, taskId: number | null) {
+  if (taskId === null) throw new ActionRefused('this finding has no task')
+  const accepted = await acceptHandoffMerge(
+    { db: deps.db, github: deps.github, api: deps.api, releaseMode: undefined },
+    taskId,
+  )
+  if (accepted.kind === 'refused') throw new ActionRefused(accepted.reason)
+  if (accepted.kind === 'pending') {
+    console.warn(
+      JSON.stringify({ event: 'handoff_merge_accept_pending', taskId, error: accepted.error }),
+    )
   }
 }
 
