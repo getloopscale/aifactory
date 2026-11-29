@@ -9,6 +9,7 @@ import { ingress, question, schedulerDecision, stageEvent, task } from '../db/sc
 import { FakeGithub } from '../../test/fake-github'
 import { holdRepository, releaseHolds } from '../coordinator/queue-apply'
 import { jobBackend } from '../factory/job-backend'
+import { withdrawTask } from '../ingest/withdraw'
 import { pollAnswers } from '../factory/waiting'
 import { queueViews } from '../panel/queue-view'
 
@@ -135,6 +136,31 @@ const jobs = async () =>
   ).rows
 const dequeue = async () => (await jobBackend().dequeue({ batchSize: 1 })).map((l) => l.jobId)
 const decisions = () => getDb().select().from(schedulerDecision).orderBy(asc(schedulerDecision.id))
+/** Closes the issue on GitHub's behalf: the delivery's transaction, which cancels the task (`withdrawTask`). */
+const closeIssue = (issueNumber: number) =>
+  getDb().transaction((tx) =>
+    withdrawTask(
+      tx as never,
+      {
+        kind: 'issue_closed',
+        repository: REPO,
+        issueNumber,
+        actorLogin: 'paulo',
+      } as never,
+    ),
+  )
+/** What `work` settles to, or 'still waiting' once `ms` passed first. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | 'still waiting'> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<'still waiting'>((resolve) => {
+    timer = setTimeout(() => resolve('still waiting'), ms)
+  })
+  try {
+    return await Promise.race([work, late])
+  } finally {
+    clearTimeout(timer)
+  }
+}
 const stageOf = async (id: number) =>
   (await getDb().select({ stage: task.stage }).from(task).where(eq(task.id, id)))[0].stage
 
@@ -512,17 +538,98 @@ describe('the readiness of a newly queued issue', () => {
     expect(await stageOf(t.id)).toBe('intake')
   })
 
-  it('leaves the run queued when GitHub refuses the question', async () => {
+  it('gives the run back its time when GitHub refuses the question, so the next pass asks again', async () => {
     const t = await seed()
     judge.answers.set(t.issue, NOT_READY)
     await enqueue(t.id, 30)
-    api.fail('commentOnIssue', new Error('GitHub answered 502'))
+    const [before] = await jobs()
+    api.fail('commentOnIssue', new Error('GitHub answered 502'), { times: 1 })
 
-    await expect(schedule(deps(), AUTO)).rejects.toThrow('GitHub answered 502')
+    const result = await schedule(deps(), { order: 'off', readiness: 'auto' })
 
+    expect(result).toMatchObject({ asked: 0, failed: 1 })
     expect(await stageOf(t.id)).toBe('intake')
-    expect((await jobs()).map((j) => j.id)).toEqual([`job-${t.id}`])
+    expect(await jobs()).toEqual([before])
     expect(await getDb().select().from(question)).toEqual([])
+
+    expect(await schedule(deps(), { order: 'off', readiness: 'auto' })).toMatchObject({
+      judged: 0,
+      asked: 1,
+    })
+    expect(await stageOf(t.id)).toBe('waiting')
+  })
+
+  it('asks the other owners and orders the queue when GitHub refuses one question', async () => {
+    const refused = await seed({ body: 'Make it faster.' })
+    const vague = await seed({ body: 'Make it better.' })
+    const urgent = await seed({ labels: ['priority:1'] })
+    judge.answers.set(refused.issue, NOT_READY)
+    judge.answers.set(vague.issue, NOT_READY)
+    await enqueue(refused.id, 40)
+    await enqueue(vague.id, 30)
+    await enqueue(urgent.id, 10)
+    api.fail('commentOnIssue', new Error('GitHub answered 502'), {
+      when: (issue) => issue === refused.issue,
+    })
+
+    const result = await schedule(deps(), AUTO)
+
+    expect(result).toMatchObject({ judged: 3, asked: 1, failed: 1, moved: 2 })
+    expect(await stageOf(refused.id)).toBe('intake')
+    expect(await stageOf(vague.id)).toBe('waiting')
+    expect((await getDb().select().from(question)).map((q) => q.taskId)).toEqual([vague.id])
+    const verdict = (await decisions()).find(
+      (d) => d.kind === 'readiness' && d.taskId === refused.id,
+    )
+    expect(verdict?.detail).not.toHaveProperty('questionId')
+    expect((await jobs()).map((j) => j.input)).not.toContainEqual(
+      expect.objectContaining({ askingFrom: expect.anything() }),
+    )
+    expect(await dequeue()).toEqual([`job-${urgent.id}`])
+  })
+
+  it('holds no lock while GitHub posts the question: the issue is closed meanwhile and its task stays cancelled', async () => {
+    const t = await seed({ body: 'Make it better.' })
+    judge.answers.set(t.issue, NOT_READY)
+    await enqueue(t.id, 30)
+    let answer!: () => void
+    const slow = new Promise<void>((resolve) => (answer = resolve))
+    let posting!: () => void
+    const posted = new Promise<void>((resolve) => (posting = resolve))
+    api.before('commentOnIssue', async () => {
+      posting()
+      await slow
+    })
+
+    const pass = schedule(deps(), AUTO)
+    await posted
+    const closed = await within(
+      closeIssue(t.issue).then(() => 'closed' as const),
+      2_000,
+    )
+    answer()
+    const result = await pass
+
+    expect(closed).toBe('closed')
+    expect(result).toMatchObject({ asked: 0, failed: 0 })
+    expect(await stageOf(t.id)).toBe('cancelled')
+    expect(await jobs()).toEqual([])
+    expect(await getDb().select().from(question)).toEqual([])
+  })
+
+  it('revives no run when the issue is closed and GitHub then refuses the question', async () => {
+    const t = await seed({ body: 'Make it better.' })
+    judge.answers.set(t.issue, NOT_READY)
+    await enqueue(t.id, 30)
+    api.before('commentOnIssue', async () => {
+      await closeIssue(t.issue)
+      throw new Error('GitHub answered 502')
+    })
+
+    expect(await schedule(deps(), AUTO)).toMatchObject({ asked: 0, failed: 1 })
+
+    expect(await stageOf(t.id)).toBe('cancelled')
+    expect(await jobs()).toEqual([])
   })
 
   it('queues the first run again once the owner answers, with the task back in intake', async () => {
@@ -705,6 +812,34 @@ describe('the readiness of a run a worker took before any pass saw it queued (#7
     expect(await readinessOfHeldRun(open, await held(t), 'auto')).toBe(true)
 
     expect(await stageOf(t.id)).toBe('failed')
+  })
+
+  it('lets the run start when GitHub refuses the question, leaving the worker its job', async () => {
+    const t = await seed({ body: 'Make it better.' })
+    judge.answers.set(t.issue, NOT_READY)
+    const run = await held(t)
+    const [before] = await jobs()
+    api.fail('commentOnIssue', new Error('GitHub answered 502'))
+
+    expect(await readinessOfHeldRun(deps(), run, 'auto')).toBe(false)
+
+    expect(await stageOf(t.id)).toBe('intake')
+    expect(await jobs()).toEqual([before])
+    expect(await getDb().select().from(question)).toEqual([])
+  })
+
+  it('holds nothing for a task cancelled while its question was posted', async () => {
+    const t = await seed({ body: 'Make it better.' })
+    judge.answers.set(t.issue, NOT_READY)
+    const run = await held(t)
+    api.before('commentOnIssue', async () => {
+      await closeIssue(t.issue)
+    })
+
+    expect(await readinessOfHeldRun(deps(), run, 'auto')).toBe(false)
+
+    expect(await stageOf(t.id)).toBe('cancelled')
+    expect(await getDb().select().from(question)).toEqual([])
   })
 
   it('holds nothing for a task that left intake while it was judged', async () => {
