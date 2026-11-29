@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,6 +19,7 @@ import {
 } from './credential-renewal'
 import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
+import { LocalBackend } from '../../test/local-backend'
 import { CONFLICT_NOTE_OPENING } from './merge-base'
 import { budgetsOf, heldFor, Run } from './run'
 import { Asked, MAX_CHECK_REWORKS, StageFailure } from './run-support'
@@ -783,6 +785,104 @@ describe('the push of a run', () => {
     const made = pushing('', { refused: true })
     await expect(made.push()).rejects.toThrow(/refused/)
     expect(attachesGithubCredential(made.fake.inForce)).toBe(false)
+  })
+})
+
+describe('the checkout after the checks (#868)', () => {
+  let dir: string
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'verify-'))
+    git('init', '-q')
+    git('config', 'user.email', 't@example.com')
+    git('config', 'user.name', 'T')
+    writeFileSync(join(dir, 'lock.txt'), 'locked\n')
+    writeFileSync(join(dir, '.gitignore'), 'deps/\n')
+    git('add', '-A')
+    git('commit', '-qm', 'init')
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const runOn = (commands: string[]) => {
+    const stored: unknown[] = []
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    const chain: Record<string, unknown> = {
+      from: () => chain,
+      where: () => chain,
+      orderBy: async () => [],
+    }
+    run.c = {
+      deps: {
+        db: {
+          insert: () => ({ values: async (row: unknown) => void stored.push(row) }),
+          select: () => chain,
+        },
+        sandbox: {},
+      },
+      taskId: 1,
+      row: { repository: 'o/r' },
+      repo: { checks: commands.map((command, i) => ({ name: `c${i}`, command })) },
+      state: { current: 'build' },
+    }
+    run.sandbox = { backend: new LocalBackend() }
+    run.repoDir = dir
+    run.usesChangesets = false
+    const verify = (sha: string) =>
+      (
+        run as unknown as {
+          verify: (
+            sha: string,
+            attempt: number,
+            o: { publish: boolean },
+          ) => Promise<{ results: { name: string; passed: boolean }[] }>
+        }
+      ).verify(sha, 1, { publish: false })
+    const mergeHead = (head: string) =>
+      (
+        run as unknown as { mergeHead: (h: string, a: number, d: object) => Promise<unknown> }
+      ).mergeHead(head, 1, {})
+    return { verify, mergeHead, stored }
+  }
+
+  it('puts the checkout back at the verified commit after a check that writes', async () => {
+    const sha = git('rev-parse', 'HEAD')
+    const { verify } = runOn([
+      'echo rewritten > lock.txt && echo new > snapshot.txt && mkdir -p deps && echo d > deps/x',
+    ])
+    const checked = await verify(sha)
+    expect(checked.results.map((r) => r.passed)).toEqual([true])
+    expect(git('rev-parse', 'HEAD')).toBe(sha)
+    expect(git('status', '--porcelain')).toBe('')
+    expect(git('show', `${sha}:lock.txt`)).toBe('locked')
+    expect(execFileSync('cat', [join(dir, 'lock.txt')], { encoding: 'utf8' })).toBe('locked\n')
+    // What git ignores (the dependencies) stays for the next step.
+    expect(execFileSync('cat', [join(dir, 'deps/x')], { encoding: 'utf8' })).toBe('d\n')
+  })
+
+  it('puts it back after a failing check too, and keeps the failure', async () => {
+    const sha = git('rev-parse', 'HEAD')
+    const { verify, stored } = runOn(['echo broken > lock.txt && echo junk > new.txt && exit 1'])
+    const checked = await verify(sha)
+    expect(checked.results.map((r) => r.passed)).toEqual([false, false])
+    expect(stored).toHaveLength(2)
+    expect(git('status', '--porcelain')).toBe('')
+  })
+
+  it('fails the verification when the checkout cannot be put back', async () => {
+    const sha = git('rev-parse', 'HEAD')
+    // The check removes the repository, so neither reset nor clean can run.
+    const { verify } = runOn([`rm -rf ${dir}/.git`])
+    await expect(verify(sha)).rejects.toThrow()
+  })
+
+  it('refuses to merge into a checkout with uncommitted changes', async () => {
+    const head = git('rev-parse', 'HEAD')
+    writeFileSync(join(dir, 'lock.txt'), 'leftover\n')
+    const { mergeHead } = runOn([])
+    await expect(mergeHead(head)).rejects.toThrow(StageFailure)
+    await expect(mergeHead(head)).rejects.toThrow(/uncommitted changes.*lock\.txt/)
   })
 })
 
