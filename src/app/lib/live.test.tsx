@@ -75,3 +75,104 @@ describe('onStreamOpen', () => {
     leave()
   })
 })
+
+describe('a stream closed for good', () => {
+  type Fake = {
+    readyState: number
+    closed: boolean
+    onopen?: () => void
+    onerror?: () => void
+    close: () => void
+  }
+  function fakeSources() {
+    const sources: Fake[] = []
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        static CLOSED = 2
+        readyState = 0
+        closed = false
+        onopen?: () => void
+        onerror?: () => void
+        close() {
+          this.closed = true
+          this.readyState = 2
+        }
+        constructor() {
+          sources.push(this)
+        }
+      },
+    )
+    return sources
+  }
+  const fail = (s: Fake) => {
+    s.readyState = 2
+    s.onerror?.()
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is opened again after a second, then after twice as long each time, up to 30 seconds', () => {
+    vi.useFakeTimers()
+    const sources = fakeSources()
+    const leave = subscribe(() => {})
+    const waits: number[] = []
+    for (let i = 0; i < 7; i++) {
+      fail(sources.at(-1)!)
+      expect(sources.at(-1)!.closed).toBe(true)
+      const before = sources.length
+      let waited = 0
+      while (sources.length === before) {
+        vi.advanceTimersByTime(500)
+        waited += 500
+      }
+      waits.push(waited)
+    }
+    expect(waits).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000])
+    leave()
+  })
+
+  it('waits a second again once a connection opened', () => {
+    vi.useFakeTimers()
+    const sources = fakeSources()
+    const leave = subscribe(() => {})
+    fail(sources[0]!)
+    vi.advanceTimersByTime(1_000)
+    fail(sources[1]!)
+    vi.advanceTimersByTime(2_000)
+    expect(sources).toHaveLength(3)
+    sources[2]!.onopen?.()
+    fail(sources[2]!)
+    vi.advanceTimersByTime(1_000)
+    expect(sources).toHaveLength(4)
+    leave()
+  })
+
+  it('is left to the browser while it is only reconnecting', () => {
+    vi.useFakeTimers()
+    const sources = fakeSources()
+    const leave = subscribe(() => {})
+    sources[0]!.onerror?.()
+    vi.advanceTimersByTime(60_000)
+    expect(sources).toHaveLength(1)
+    expect(sources[0]!.closed).toBe(false)
+    leave()
+  })
+
+  it('is not opened again once the last listener left', () => {
+    vi.useFakeTimers()
+    const sources = fakeSources()
+    const leave = subscribe(() => {})
+    fail(sources[0]!)
+    leave()
+    vi.advanceTimersByTime(60_000)
+    expect(sources).toHaveLength(1)
+
+    const back = subscribe(() => {})
+    expect(sources).toHaveLength(2)
+    back()
+    expect(sources[1]!.closed).toBe(true)
+  })
+})

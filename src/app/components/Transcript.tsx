@@ -6,15 +6,16 @@ import { PERSONAS } from '../../shared/personas'
 import { get } from '../lib/api'
 import { useCopy } from '../lib/copy'
 import { ago } from '../lib/format'
-import { subscribe } from '../lib/live'
+import { onStreamOpen, subscribe } from '../lib/live'
 import { mergeSteps, transcriptRows, type TranscriptRow } from '../lib/transcript'
 
 import { Quiet } from './ui/Surface'
 
 /**
  * Every step of a task's agents: the stored ones a page at a time, and the new ones from the page's one
- * event stream as they happen. The stream is listened to before the first page is asked for, and what it
- * brings meanwhile is kept, so a step written between the two is not lost.
+ * event stream as they happen. The stream is listened to before the first page is asked for, and each
+ * step it brings is merged as it comes, so a step written between the two is not lost. Each time the
+ * stream connects again, the steps written while it was down are read from where the last read ended.
  */
 export function useTranscript(taskId: number) {
   const [events, setEvents] = useState<TranscriptEvent[]>([])
@@ -22,40 +23,59 @@ export function useTranscript(taskId: number) {
 
   useEffect(() => {
     let alive = true
-    let loaded = false
-    let early: TranscriptEvent[] = []
+    // Advanced only by pages read: a step from the stream may be ahead of steps that were missed.
+    let cursor = 0
+    let busy = false
+    let again = false
     setEvents([])
-    const unsubscribe = subscribe((e) => {
-      if (e.type !== 'agent' || e.taskId !== taskId) return
-      if (!loaded) early.push(e.event)
-      else setEvents((known) => mergeSteps(known, [e.event]))
-    })
-    const load = async () => {
-      let all: TranscriptEvent[] = []
-      for (let after = 0; ;) {
+    setError(undefined)
+
+    const readFrom = async (from: number) => {
+      let found: TranscriptEvent[] = []
+      let after = from
+      for (;;) {
         const page = await get<TranscriptPage>(
           `/api/panel/tasks/${taskId}/transcript?after=${after}`,
         )
-        all = mergeSteps(all, page.events)
+        found = mergeSteps(found, page.events)
         const last = page.events.at(-1)
-        if (!page.more || !last) break
-        after = last.seq
+        if (last) after = last.seq
+        if (!page.more || !last) return { found, after }
       }
-      return all
     }
-    load()
-      .then((all) => {
-        if (!alive) return
-        loaded = true
-        setEvents(mergeSteps(all, early))
-        early = []
-      })
-      .catch((e: unknown) => {
+
+    const catchUp = async () => {
+      if (busy) {
+        again = true
+        return
+      }
+      busy = true
+      try {
+        do {
+          again = false
+          const { found, after } = await readFrom(cursor)
+          if (!alive) return
+          cursor = after
+          setEvents((known) => mergeSteps(known, found))
+          setError(undefined)
+        } while (again && alive)
+      } catch (e: unknown) {
         if (alive) setError(e instanceof Error ? e.message : String(e))
-      })
+      } finally {
+        busy = false
+      }
+    }
+
+    const unsubscribe = subscribe((e) => {
+      if (!alive || e.type !== 'agent' || e.taskId !== taskId) return
+      setEvents((known) => mergeSteps(known, [e.event]))
+    })
+    const unopen = onStreamOpen(() => void catchUp())
+    void catchUp()
     return () => {
       alive = false
       unsubscribe()
+      unopen()
     }
   }, [taskId])
 
