@@ -10,6 +10,7 @@ import {
 import { ClaudeStreamBackend, FakeSandbox, type ClaudeScript } from '../factory/fake-sandbox'
 import { claudeCodeHarness, RESULT_QUIET_MS } from '../factory/harness-claude'
 import type { CodingHarness, HarnessInput, HarnessResult } from '../factory/harness'
+import type { StopOptions } from '../factory/sandbox'
 
 import { transition, type CodeTransitionEvent } from './transitions'
 import { runTurn, type TurnDeps, type TurnStore } from './turn'
@@ -497,6 +498,21 @@ describe('runTurn', () => {
     t.scripted.fn = (c) => (c.includes('status --porcelain') ? { exitCode: 128 } : undefined)
     expect((await runTurn(t.deps, 's1')).status).toBe('failed')
     expect(t.events.at(-1)?.content).toContain('not saved')
+  })
+
+  it('keeps the snapshot the workspace was restored from when the revert fails', async () => {
+    const t = setup('ask', undefined, { snapshotId: 'snap-9' })
+    const stops: (StopOptions | undefined)[] = []
+    const create = t.sandbox.create.bind(t.sandbox)
+    t.sandbox.create = async (spec) => {
+      const sandbox = await create(spec)
+      return { ...sandbox, stop: async (options) => (stops.push(options), sandbox.stop(options)) }
+    }
+    t.scripted.fn = (c) => (c.includes('status --porcelain') ? { exitCode: 128 } : undefined)
+    expect((await runTurn(t.deps, 's1')).status).toBe('failed')
+    expect(t.sandbox.restored).toEqual(['snap-9'])
+    expect(t.events.at(-1)?.content).toContain('could not be reverted')
+    expect(stops).toEqual([{ keepOrigin: true }])
   })
 
   it('fails the session with the error of a harness that throws', async () => {

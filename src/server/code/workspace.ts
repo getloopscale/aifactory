@@ -162,7 +162,8 @@ export async function openWorkspace(deps: WorkspaceDeps, session: Opening): Prom
     open.set(session.id, { workspace, baseBranch: session.baseBranch })
     return workspace
   } catch (error) {
-    await created.stop().catch(() => undefined)
+    // Nothing replaced the snapshot this sandbox was restored from, so it is still the session's work.
+    await created.stop({ keepOrigin: true }).catch(() => undefined)
     throw error
   }
 }
@@ -228,7 +229,8 @@ async function captureDiff(
 /**
  * Saves the disk, keeps the snapshot id on the session and stops the sandbox. A provider's snapshot stops the
  * sandbox itself, so a stop that fails after a saved snapshot is not an error. When the snapshot cannot be kept
- * the sandbox is stopped anyway, the error is thrown and the session is not marked saved.
+ * the sandbox is stopped anyway, keeping the snapshot it was restored from, the error is thrown and the session is
+ * not marked saved.
  */
 export async function closeWorkspace(
   deps: Pick<WorkspaceDeps, 'store'>,
@@ -240,14 +242,15 @@ export async function closeWorkspace(
   open.delete(session.id)
   workspace.feed.stop()
   if (!sandbox.snapshot) {
-    await sandbox.stop().catch(() => undefined)
+    await sandbox.stop({ keepOrigin: true }).catch(() => undefined)
     throw new Error('this sandbox provider cannot snapshot, so the workspace was not saved')
   }
   let snapshotId: string
   try {
     snapshotId = await sandbox.snapshot()
   } catch (error) {
-    await sandbox.stop().catch(() => undefined)
+    // The session still names the snapshot this sandbox was restored from, so it must outlive the sandbox.
+    await sandbox.stop({ keepOrigin: true }).catch(() => undefined)
     throw new Error(`the workspace was not saved: ${errorMessage(error)}`)
   }
   try {

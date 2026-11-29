@@ -186,7 +186,8 @@ async function putBackReadOnly(
     return undefined
   } catch (error) {
     workspace.feed.stop()
-    await workspace.sandbox.stop().catch(() => undefined)
+    // Unsaved, so the snapshot it was restored from is still the session's work.
+    await workspace.sandbox.stop({ keepOrigin: true }).catch(() => undefined)
     return `The checkout could not be reverted in ${session.mode} mode, so the workspace was not saved: ${errorMessage(error)}`
   }
 }
