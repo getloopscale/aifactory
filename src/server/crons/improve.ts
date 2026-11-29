@@ -22,6 +22,7 @@ const LOCK = 'improver-pass'
 
 export default defineCron('improve', {
   schedule: '17 4 * * *',
+  concurrency: 'forbid',
   handler: mainProcessOnly(
     githubPass('improve', async () => {
       const mode = modeFromEnv(process.env, 'FACTORY_IMPROVER_MODE')
