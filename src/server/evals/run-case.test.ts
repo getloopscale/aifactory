@@ -959,6 +959,7 @@ describe('runCase', () => {
 
     expect(result).toMatchObject({ passed: false, attempts: 2 })
     expect(result.reason).toContain('so the case measures its base, not the agents')
+    expect(result.cause).toBe('base')
     expect(failedForEnvironment(result)).toBe(true)
     expect(provider.backend.commands.some((c) => c.startsWith('cd /tmp/aifactory-base &&'))).toBe(
       true,
@@ -1750,6 +1751,43 @@ describe('runCase timing (#711)', () => {
     expect(result.reason).toContain('provider down')
     expect(result.timing).toEqual({ steps: [{ step: 'sandbox', ms: MIN }], unaccountedMs: 0 })
     expect(result.durationMs).toBe(MIN)
+  })
+
+  it('records the environment as the cause of a case whose sandbox or clone failed', async () => {
+    const provider = sandbox()
+    provider.create = () => Promise.reject(new Error('fetch failed'))
+
+    const result = await runCase(
+      deps(provider, agent('builder', []), agent('reviewer', [])),
+      evalCase,
+    )
+
+    expect(result).toMatchObject({ passed: false, cause: 'environment' })
+    expect(failedForEnvironment(result)).toBe(true)
+  })
+
+  it('records the environment as the cause of an agent pass its provider refused', async () => {
+    const result = await runCase(
+      deps(
+        sandbox(),
+        agent('builder', planned({ ok: false, summary: '429 usage limit exceeded' })),
+        agent('reviewer', []),
+      ),
+      evalCase,
+    )
+
+    expect(result).toMatchObject({ passed: false, cause: 'environment' })
+  })
+
+  it('records no cause for a case that failed on its checks, whatever they printed (#904)', async () => {
+    const provider = sandbox({ checkExits: [1, 1, 1, 1, 1, 1, 1, 1, 1] })
+    const builder = agent('builder', planned(built(), built('the socket test still fails')))
+
+    const result = await runCase(deps(provider, builder, agent('reviewer', [])), evalCase)
+
+    expect(result.passed).toBe(false)
+    expect(result.cause).toBeUndefined()
+    expect(failedForEnvironment(result)).toBe(false)
   })
 
   it('holds the steps before a review that was abandoned, not the review itself', async () => {

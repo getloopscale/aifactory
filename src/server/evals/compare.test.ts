@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   THRESHOLDS,
+  MEASURED_ITS_BASE,
+  errorCause,
   failedForEnvironment,
   regressionPValue,
   caseOutcome,
@@ -284,14 +286,47 @@ describe('caseOutcome', () => {
 })
 
 describe('environment failures and paired cases', () => {
-  const failedFor = (id: string, reason: string): CaseResult => ({ ...result(id, false), reason })
+  const failedFor = (id: string, reason: string): CaseResult => ({
+    ...result(id, false),
+    reason,
+    cause: 'environment',
+  })
   const many = (prefix: string, count: number, passed: boolean) =>
     Array.from({ length: count }, (_, i) => result(`${prefix}${i}`, passed))
 
-  it('tells a case the environment failed from one the agents failed', () => {
+  it('tells a case the environment failed from one the agents failed, by the cause it recorded', () => {
     expect(failedForEnvironment(failedFor('a', '403: team is blocked: spend_limit'))).toBe(true)
-    expect(failedForEnvironment(failedFor('a', 'the agent made no change'))).toBe(false)
+    expect(failedForEnvironment({ ...failedFor('a', 'tests'), cause: 'base' })).toBe(true)
+    expect(failedForEnvironment({ ...result('a', false), reason: 'the agent made no change' })).toBe(
+      false,
+    )
     expect(failedForEnvironment(result('a', true))).toBe(false)
+  })
+
+  it('measures a case whose failed check printed a word of an environment error (#904)', () => {
+    const socket = {
+      ...result('a', false),
+      reason: 'checks failed: tests: socket.test.ts > closes the socket on a 502 (ECONNRESET, heap)',
+    }
+
+    expect(failedForEnvironment(socket)).toBe(false)
+    const compared = compareWithBaseline([socket], baseline([result('a', true)]))
+    expect(compared.unmeasured).toEqual([])
+    expect(compared.regressions).toEqual(['a'])
+  })
+
+  it('still leaves out a result recorded before the cause, whose checks failed on its base', () => {
+    const legacy = {
+      ...result('a', false),
+      reason: `"tests" failed on the case's base abc1234 too, ${MEASURED_ITS_BASE}`,
+    }
+
+    expect(failedForEnvironment(legacy)).toBe(true)
+  })
+
+  it('reads the environment only from an error of the factory, never from a reason', () => {
+    expect(errorCause('fetch failed')).toBe('environment')
+    expect(errorCause('the agent made no change')).toBeUndefined()
   })
 
   it('leaves out of the comparison a case the environment failed, and names it', () => {
