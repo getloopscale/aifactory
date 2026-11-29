@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
-import type { CommitChecks } from '../github/pulls'
+import type { Database } from '../db'
+import { watch } from '../db/schema'
+import type { GithubApp } from '../github/app'
+import type { CommitChecks, GithubApi } from '../github/pulls'
 
-import { blameRelease, classify, releaseState } from './watch'
+import { blameRelease, classify, pollWatches, releaseState, watchLog } from './watch'
 
 const run = (name: string, status: string, conclusion: string | null) => ({
   name,
@@ -176,5 +179,181 @@ describe('blameRelease', () => {
 
   it('passes a merge that is not red through', () => {
     expect(blameRelease(green, failed('ci'))).toEqual({ state: 'green', failing: [], base: [] })
+  })
+})
+
+type StubWatch = {
+  id: number
+  repository: string
+  sha: string
+  pullRequestNumber: number
+  tag: string | null
+  startedAt: Date
+}
+
+/**
+ * A database that answers the one select with these watches, in this order, and every update with the
+ * row it was asked about, recording what it was set to.
+ */
+function stubDb(watches: StubWatch[]) {
+  const updates: Record<string, unknown>[] = []
+  const rows = watches.map((w) => ({ w, title: 'Add truncate', issueNumber: w.id }))
+  const db = {
+    select: () => ({ from: () => ({ innerJoin: () => ({ where: async () => rows }) }) }),
+    update: () => ({
+      set: (fields: Record<string, unknown>) => {
+        updates.push(fields)
+        const where = () => Object.assign(Promise.resolve(), { returning: async () => [{ id: 0 }] })
+        return { where }
+      },
+    }),
+  }
+  return { db: db as unknown as Database, updates }
+}
+
+const at = (iso: string) => new Date(iso)
+const watchRow = (id: number, repository: string, startedAt: Date): StubWatch => ({
+  id,
+  repository,
+  sha: `sha${id}`,
+  pullRequestNumber: 12,
+  tag: null,
+  startedAt,
+})
+
+const green: CommitChecks = { checkRuns: [run('ci', 'completed', 'success')], statuses: 'none' }
+
+function stubApi(answer: (repository: string) => CommitChecks) {
+  const reverted: string[] = []
+  const api = {
+    commitChecks: async (repository: string) => answer(repository),
+    firstParent: async () => null,
+    revertPullRequest: async (repository: string) => {
+      reverted.push(repository)
+      return { number: 41, url: 'u' }
+    },
+  }
+  return { api: api as unknown as GithubApi, reverted }
+}
+
+const tokenFor =
+  (broken: string): GithubApp['installationToken'] =>
+  async (repository) => {
+    if (repository === broken) throw new Error('App not installed')
+    return { token: 't', expiresAt: new Date() }
+  }
+
+describe('pollWatches, one watch at a time', () => {
+  it('goes on with the next watch when the first cannot get a token', async () => {
+    const { db } = stubDb([
+      watchRow(1, 'o/broken', at('2026-11-04T10:50:00Z')),
+      watchRow(2, 'o/fine', at('2026-11-04T10:50:00Z')),
+    ])
+    const { api } = stubApi(() => green)
+
+    const result = await pollWatches({
+      db,
+      github: { installationToken: tokenFor('o/broken') },
+      api,
+      now: () => at('2026-11-04T11:00:00Z'),
+    })
+
+    expect(result).toEqual({
+      green: [2],
+      red: [],
+      silent: [],
+      waiting: 0,
+      errors: [{ id: 1, repository: 'o/broken', error: 'App not installed' }],
+    })
+  })
+
+  it('ends a watch silent, keeping the error, once its read has failed past the window', async () => {
+    const { db, updates } = stubDb([watchRow(1, 'o/broken', at('2026-11-04T09:00:00Z'))])
+    const { api, reverted } = stubApi(() => green)
+
+    const result = await pollWatches({
+      db,
+      github: { installationToken: tokenFor('o/broken') },
+      api,
+      now: () => at('2026-11-04T11:00:00Z'),
+      windowMs: 60 * 60_000,
+    })
+
+    expect(result.silent).toEqual([1])
+    expect(result.errors).toHaveLength(1)
+    expect(updates).toEqual([
+      {
+        status: 'silent',
+        endedAt: at('2026-11-04T11:00:00Z'),
+        detail: 'the checks could not be read after 60 minutes: App not installed',
+      },
+    ])
+    expect(reverted).toEqual([])
+  })
+
+  it('leaves a watch open, opening nothing, when its read fails inside the window', async () => {
+    const { db, updates } = stubDb([watchRow(1, 'o/app', at('2026-11-04T10:50:00Z'))])
+    const { api, reverted } = stubApi(() => {
+      throw new Error('GitHub answered 502')
+    })
+
+    const result = await pollWatches({
+      db,
+      github: { installationToken: tokenFor('none') },
+      api,
+      now: () => at('2026-11-04T11:00:00Z'),
+    })
+
+    expect(result).toMatchObject({ silent: [], waiting: 0, errors: [{ id: 1 }] })
+    expect(updates).toEqual([])
+    expect(reverted).toEqual([])
+  })
+
+  it('reports a watch whose ending fails and goes on with the others', async () => {
+    const { db } = stubDb([
+      watchRow(1, 'o/a', at('2026-11-04T10:50:00Z')),
+      watchRow(2, 'o/b', at('2026-11-04T10:50:00Z')),
+    ])
+    let calls = 0
+    const update = db.update.bind(db)
+    ;(db as unknown as { update: unknown }).update = () => {
+      calls += 1
+      if (calls === 1) throw new Error('connection reset')
+      return update(watch)
+    }
+    const { api } = stubApi(() => green)
+
+    const result = await pollWatches({
+      db,
+      github: { installationToken: tokenFor('none') },
+      api,
+      now: () => at('2026-11-04T11:00:00Z'),
+    })
+
+    expect(result.green).toEqual([2])
+    expect(result.errors).toEqual([{ id: 1, repository: 'o/a', error: 'connection reset' }])
+  })
+})
+
+describe('watchLog', () => {
+  const quiet = { green: [], red: [], silent: [], waiting: 2, errors: [] }
+
+  it('logs nothing for a pass where nothing ended and nothing failed', () => {
+    expect(watchLog(quiet)).toBeNull()
+  })
+
+  it('logs a pass where only a read failed', () => {
+    const errors = [{ id: 3, repository: 'o/r', error: 'boom' }]
+    expect(JSON.parse(watchLog({ ...quiet, errors }) ?? '')).toEqual({
+      event: 'watch_main',
+      ...quiet,
+      errors,
+    })
+  })
+
+  it('logs a pass where a watch ended', () => {
+    for (const ended of ['green', 'red', 'silent'] as const) {
+      expect(watchLog({ ...quiet, [ended]: [1] })).toContain('"watch_main"')
+    }
   })
 })
