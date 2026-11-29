@@ -1,4 +1,5 @@
 import type { CheckSpec } from '../factory/evidence'
+import type { ScriptChange } from '../factory/guards'
 
 /** A task the factory delivered, as the database recorded its last run. */
 export type Candidate = {
@@ -183,6 +184,13 @@ export const QUALITY_GATES = [
   'evals/baseline.json',
   'evals/cases.json',
   'scripts/deploy.sh',
+  'eslint.config.mjs',
+  'tsconfig.json',
+  '.prettierignore',
+  '.prettierrc',
+  '.npmrc',
+  '.pnpmfile.cjs',
+  'pnpm-workspace.yaml',
 ]
 
 /** The paths among `changed` that belong to the agents' configuration. */
@@ -228,17 +236,29 @@ export function heldForEvaluation(
 /**
  * The quality gates a change of `repository` touches. Like the agent configuration, the factory never
  * integrates such a change on its own; unlike it, no evaluation measures it, so the owner reviews it.
+ * `scripts` are the `package.json` scripts a gate or the install before it can run that the change edits, by
+ * manifest (`diffFacts`): a manifest is held for them only, never for a dependency version, and always when it
+ * was not read.
  */
 export function heldForReview(
   repository: string,
   changed: string[],
   own?: string,
+  scripts: ScriptChange[] = [],
 ): string[] {
   if (!isFactoryRepository(repository, own)) return []
   // A test is held only when a gate names it exactly; one under a gate's folder is not.
-  return changed.filter((path) =>
+  const paths = changed.filter((path) =>
     QUALITY_GATES.some((gate) =>
       gate.endsWith('/') ? !isTest(path) && path.startsWith(gate) : path === gate,
     ),
   )
+  return [
+    ...paths,
+    ...scripts.map(({ manifest, scripts: names }) =>
+      names.length > 0
+        ? `${manifest} (${names.map((name) => `"${name}"`).join(', ')} scripts)`
+        : `${manifest} (not read)`,
+    ),
+  ]
 }
