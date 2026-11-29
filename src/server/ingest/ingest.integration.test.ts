@@ -20,6 +20,8 @@ import { recordDelivery, type Delivery } from './record'
 import { handleGithubDelivery } from './webhook'
 
 const SECRET = 'test-secret'
+/** GitHub's answer for every issue these cases read: open, with the factory label. */
+const labelledNow = async () => ({ state: 'open' as const, labels: ['factory'] })
 
 const backend = PostgresJobBackend.fromStorageManager(getStorageManager(), 'main', createPool)
 const queue = createQueueClient(backend, createOutbox())
@@ -307,7 +309,7 @@ describe('what is written on the factory pull request', () => {
   ) =>
     handleGithubDelivery(delivery(payload, { id, event: 'pull_request_review' }), {
       secret: SECRET,
-      record: (d: Delivery) => recordAndQueue(d, queue, followUp),
+      record: (d: Delivery) => recordAndQueue(d, queue, followUp, labelledNow),
     })
   const jobs = async () =>
     (
@@ -318,7 +320,12 @@ describe('what is written on the factory pull request', () => {
 
   /** A task for issue 7 in `stage` with its pull request 12 and no job queued. */
   async function taskIn(stage: string, mergedSha: string | null = null): Promise<number> {
-    await recordAndQueue({ deliveryId: 'take', event: 'issues', payload: labeledIssue() }, queue)
+    await recordAndQueue(
+      { deliveryId: 'take', event: 'issues', payload: labeledIssue() },
+      queue,
+      undefined,
+      labelledNow,
+    )
     const [{ id }] = await getDb().select().from(task)
     await getPool().query(
       'update task set stage = $1, merged_sha = $2, head_sha = $3, pull_request_url = $4 where id = $5',

@@ -12,6 +12,7 @@ import { createPool, getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
 import { ingress, stageEvent, task } from '../db/schema'
 
+import type { CurrentIssue } from './current-issue'
 import { recordAndQueue } from './queue'
 import type { Delivery } from './record'
 
@@ -43,13 +44,38 @@ const delivery = (id: string, payload: unknown = labeled(), event = 'issues'): D
   payload,
 })
 
+/** What the issue looks like on GitHub now, when a test says so; otherwise what the delivery says of it. */
+let issueNow: CurrentIssue | Error | undefined
+const reads: string[] = []
+beforeEach(() => {
+  issueNow = undefined
+  reads.length = 0
+})
+
+/** The issue as the delivery describes it: GitHub agrees with it unless a test pinned `issueNow`. */
+function asDelivered(payload: unknown): CurrentIssue {
+  const p = payload as { action?: string; issue?: { labels?: { name: string }[] } }
+  const labels = (p.issue?.labels ?? []).map((l) => l.name)
+  if (p.action === 'closed') return { state: 'closed', labels }
+  if (p.action === 'unlabeled')
+    return { state: 'open', labels: labels.filter((l) => l !== 'factory') }
+  return { state: 'open', labels }
+}
+
+const record = (d: Delivery, q = queue) =>
+  recordAndQueue(d, q, undefined, async (repo, number) => {
+    reads.push(`${repo}#${number}`)
+    if (issueNow instanceof Error) throw issueNow
+    return issueNow ?? asDelivered(d.payload)
+  })
+
 const jobs = async () =>
   (await getPool().query<{ name: string; input: unknown }>('select name, input from loopzero_jobs'))
     .rows
 
 describe('a delivery and its job', () => {
   it('queues exactly one run-task job for the task it created', async () => {
-    const result = await recordAndQueue(delivery('d-1'), queue)
+    const result = await record(delivery('d-1'), queue)
 
     expect(result.status).toBe('task_created')
     const [{ id }] = await getDb().select().from(task)
@@ -57,23 +83,23 @@ describe('a delivery and its job', () => {
   })
 
   it('queues nothing for a redelivery', async () => {
-    await recordAndQueue(delivery('d-1'), queue)
-    const again = await recordAndQueue(delivery('d-1'), queue)
+    await record(delivery('d-1'), queue)
+    const again = await record(delivery('d-1'), queue)
 
     expect(again).toEqual({ status: 'duplicate' })
     expect(await jobs()).toHaveLength(1)
   })
 
   it('queues nothing when the issue already has a task', async () => {
-    await recordAndQueue(delivery('d-1'), queue)
-    const again = await recordAndQueue(delivery('d-2'), queue)
+    await record(delivery('d-1'), queue)
+    const again = await record(delivery('d-2'), queue)
 
     expect(again.status).toBe('task_exists')
     expect(await jobs()).toHaveLength(1)
   })
 
   it('queues nothing for a delivery that is ignored', async () => {
-    const result = await recordAndQueue(delivery('d-1', labeled(7, 'bug')), queue)
+    const result = await record(delivery('d-1', labeled(7, 'bug')), queue)
 
     expect(result.status).toBe('ignored')
     expect(await jobs()).toHaveLength(0)
@@ -81,7 +107,7 @@ describe('a delivery and its job', () => {
 
   it('queues nothing for a delivery that is routed', async () => {
     const closed = { ...(labeled() as object), action: 'closed', sender: { login: 'alice' } }
-    const result = await recordAndQueue(delivery('d-1', closed), queue)
+    const result = await record(delivery('d-1', closed), queue)
 
     expect(result.status).toBe('routed')
     expect(await jobs()).toHaveLength(0)
@@ -95,7 +121,7 @@ describe('a delivery and its job', () => {
       },
     } as unknown as typeof queue
 
-    await expect(recordAndQueue(delivery('d-1'), broken)).rejects.toThrow('queue is down')
+    await expect(record(delivery('d-1'), broken)).rejects.toThrow('queue is down')
 
     const db = getDb()
     expect((await db.select({ n: count() }).from(ingress))[0].n).toBe(0)
@@ -110,9 +136,9 @@ describe('a delivery and its job', () => {
         throw new Error('queue is down')
       },
     } as unknown as typeof queue
-    await recordAndQueue(delivery('d-1'), broken).catch(() => {})
+    await record(delivery('d-1'), broken).catch(() => {})
 
-    const result = await recordAndQueue(delivery('d-1'), queue)
+    const result = await record(delivery('d-1'), queue)
 
     expect(result.status).toBe('task_created')
     expect(await jobs()).toHaveLength(1)
@@ -131,7 +157,7 @@ describe('an issue that no longer asks for the work', () => {
 
   /** A task for issue 7 in `stage`, with a `run-task` job queued for it that no worker took. */
   async function taskIn(stage: string): Promise<number> {
-    await recordAndQueue(delivery('take'), queue)
+    await record(delivery('take'), queue)
     const [{ id }] = await getDb().select().from(task)
     await getPool().query('update task set stage = $1 where id = $2', [stage, id])
     return id
@@ -152,7 +178,7 @@ describe('an issue that no longer asks for the work', () => {
   it('cancels a queued task when its issue is closed, and deletes its queued run', async () => {
     const id = await taskIn('intake')
 
-    const result = await recordAndQueue(delivery('close', closed()), queue)
+    const result = await record(delivery('close', closed()), queue)
 
     expect(result).toMatchObject({ status: 'routed', code: 'issue_closed' })
     expect(await stageOf(id)).toBe('cancelled')
@@ -166,7 +192,7 @@ describe('an issue that no longer asks for the work', () => {
   it('cancels a failed task, so it does not run again on its own', async () => {
     const id = await taskIn('failed')
 
-    await recordAndQueue(delivery('close', closed()), queue)
+    await record(delivery('close', closed()), queue)
 
     expect(await stageOf(id)).toBe('cancelled')
     expect(await jobs()).toEqual([])
@@ -175,7 +201,7 @@ describe('an issue that no longer asks for the work', () => {
   it('cancels a queued task when the factory label is removed', async () => {
     const id = await taskIn('intake')
 
-    const result = await recordAndQueue(delivery('unlabel', unlabeled()), queue)
+    const result = await record(delivery('unlabel', unlabeled()), queue)
 
     expect(result).toMatchObject({ status: 'routed', code: 'issue_unlabeled' })
     expect(await stageOf(id)).toBe('cancelled')
@@ -191,7 +217,7 @@ describe('an issue that no longer asks for the work', () => {
     await getPool().query(`delete from loopzero_jobs`)
     await queue.enqueue('merge-task', { taskId: id, sha: 'abc1234' })
 
-    await recordAndQueue(delivery('close', closed()), queue)
+    await record(delivery('close', closed()), queue)
 
     expect(await stageOf(id)).toBe('cancelled')
     expect(await jobs()).toEqual([])
@@ -202,7 +228,7 @@ describe('an issue that no longer asks for the work', () => {
     await getPool().query(`delete from loopzero_jobs`)
     await queue.enqueue('resume-task', { taskId: id, questionId: 1 })
 
-    await recordAndQueue(delivery('close', closed()), queue)
+    await record(delivery('close', closed()), queue)
 
     expect(await stageOf(id)).toBe('cancelled')
     expect(await jobs()).toEqual([])
@@ -212,7 +238,7 @@ describe('an issue that no longer asks for the work', () => {
     const id = await taskIn('build')
     await getPool().query(`update loopzero_jobs set locked_until = now() + interval '2 minutes'`)
 
-    await recordAndQueue(delivery('close', closed()), queue)
+    await record(delivery('close', closed()), queue)
 
     expect(await stageOf(id)).toBe('cancelled')
     expect(await jobs()).toEqual([{ name: 'run-task', input: { taskId: id } }])
@@ -224,7 +250,7 @@ describe('an issue that no longer asks for the work', () => {
       `update loopzero_jobs set locked_until = now() - interval '1 minute', attempts = 1`,
     )
 
-    await recordAndQueue(delivery('close', closed()), queue)
+    await record(delivery('close', closed()), queue)
 
     expect(await stageOf(id)).toBe('cancelled')
     expect(await jobs()).toEqual([{ name: 'run-task', input: { taskId: id } }])
@@ -234,8 +260,8 @@ describe('an issue that no longer asks for the work', () => {
     const id = await taskIn(stage)
     const before = await lastEvent(id)
 
-    await recordAndQueue(delivery('close', closed()), queue)
-    await recordAndQueue(delivery('unlabel', unlabeled()), queue)
+    await record(delivery('close', closed()), queue)
+    await record(delivery('unlabel', unlabeled()), queue)
 
     expect(await stageOf(id)).toBe(stage)
     expect(await lastEvent(id)).toEqual(before)
@@ -245,7 +271,7 @@ describe('an issue that no longer asks for the work', () => {
   it('leaves the task of another issue alone', async () => {
     const id = await taskIn('intake')
 
-    await recordAndQueue(
+    await record(
       delivery('close', changed('closed', { issue: { number: 8, title: 'Other', labels: [] } })),
       queue,
     )
@@ -256,9 +282,9 @@ describe('an issue that no longer asks for the work', () => {
 
   it('brings nothing back when the issue is reopened after it was cancelled', async () => {
     const id = await taskIn('intake')
-    await recordAndQueue(delivery('close', closed()), queue)
+    await record(delivery('close', closed()), queue)
 
-    const result = await recordAndQueue(delivery('reopen', changed('reopened')), queue)
+    const result = await record(delivery('reopen', changed('reopened')), queue)
 
     expect(result).toMatchObject({ status: 'routed', code: 'issue_reopened' })
     expect(await stageOf(id)).toBe('cancelled')
@@ -267,8 +293,8 @@ describe('an issue that no longer asks for the work', () => {
 
   it('cancels nothing twice when the same close is delivered again', async () => {
     const id = await taskIn('intake')
-    await recordAndQueue(delivery('close', closed()), queue)
-    await recordAndQueue(delivery('close-2', closed()), queue)
+    await record(delivery('close', closed()), queue)
+    await record(delivery('close-2', closed()), queue)
 
     const cancelled = await getDb()
       .select()
@@ -279,9 +305,9 @@ describe('an issue that no longer asks for the work', () => {
 
   it('starts a cancelled task over when the factory label is added again, and queues its run', async () => {
     const id = await taskIn('intake')
-    await recordAndQueue(delivery('unlabel', unlabeled()), queue)
+    await record(delivery('unlabel', unlabeled()), queue)
 
-    const result = await recordAndQueue(delivery('relabel', changed('labeled')), queue)
+    const result = await record(delivery('relabel', changed('labeled')), queue)
 
     expect(result).toEqual({ status: 'task_restarted', taskId: id })
     expect(await stageOf(id)).toBe('intake')
@@ -296,7 +322,7 @@ describe('an issue that no longer asks for the work', () => {
     const id = await taskIn('failed')
     await getPool().query(`update loopzero_jobs set failed_at = now(), attempts = 1`)
 
-    const result = await recordAndQueue(delivery('relabel', changed('labeled')), queue)
+    const result = await record(delivery('relabel', changed('labeled')), queue)
 
     expect(result).toEqual({ status: 'task_restarted', taskId: id })
     expect(await stageOf(id)).toBe('intake')
@@ -306,13 +332,106 @@ describe('an issue that no longer asks for the work', () => {
 
   it('starts a task over once when the same label delivery arrives twice', async () => {
     await taskIn('intake')
-    await recordAndQueue(delivery('unlabel', unlabeled()), queue)
-    await recordAndQueue(delivery('relabel', changed('labeled')), queue)
+    await record(delivery('unlabel', unlabeled()), queue)
+    await record(delivery('relabel', changed('labeled')), queue)
 
-    const again = await recordAndQueue(delivery('relabel', changed('labeled')), queue)
+    const again = await record(delivery('relabel', changed('labeled')), queue)
 
     expect(again).toEqual({ status: 'duplicate' })
     expect(await jobs()).toHaveLength(1)
+  })
+})
+
+describe('a delivery the issue no longer says (#909)', () => {
+  const changed = (action: string, extra: object = {}): unknown => ({
+    ...(labeled() as object),
+    action,
+    sender: { login: 'alice' },
+    ...extra,
+  })
+  const unlabeled = () => changed('unlabeled', { label: { name: 'factory' } })
+  const stageOf = async (id: number) =>
+    (await getDb().select().from(task).where(eq(task.id, id)))[0].stage
+  const lastIngress = async () =>
+    (await getDb().select().from(ingress).orderBy(desc(ingress.id)).limit(1))[0]
+
+  async function taskInIntake(): Promise<number> {
+    await record(delivery('take'))
+    return (await getDb().select().from(task))[0].id
+  }
+
+  it('cancels nothing for an unlabeled delivery when the issue has the factory label again', async () => {
+    const id = await taskInIntake()
+    issueNow = { state: 'open', labels: ['factory'] }
+
+    const result = await record(delivery('unlabel', unlabeled()))
+
+    expect(result).toMatchObject({ status: 'routed', code: 'issue_unlabeled' })
+    expect(await stageOf(id)).toBe('intake')
+    expect(await jobs()).toEqual([{ name: 'run-task', input: { taskId: id } }])
+    expect((await lastIngress()).reason).toContain('nothing is cancelled')
+  })
+
+  it('cancels nothing for a closed delivery when the issue is open again', async () => {
+    const id = await taskInIntake()
+    issueNow = { state: 'open', labels: ['factory'] }
+
+    await record(delivery('close', changed('closed')))
+
+    expect(await stageOf(id)).toBe('intake')
+    expect(await jobs()).toHaveLength(1)
+  })
+
+  it('takes no task for a labeled delivery when the issue was closed since', async () => {
+    issueNow = { state: 'closed', labels: ['factory'] }
+
+    const result = await record(delivery('d-1'))
+
+    expect(result).toMatchObject({ status: 'ignored', code: 'issue_changed' })
+    expect(await getDb().select().from(task)).toEqual([])
+    expect(await jobs()).toEqual([])
+    expect(await lastIngress()).toMatchObject({ outcome: 'ignored', code: 'issue_changed' })
+  })
+
+  it('does not start a cancelled task over when the issue lost the label again since', async () => {
+    const id = await taskInIntake()
+    await record(delivery('unlabel', unlabeled()))
+    issueNow = { state: 'open', labels: [] }
+
+    const result = await record(delivery('relabel', changed('labeled')))
+
+    expect(result).toMatchObject({ status: 'ignored', code: 'issue_changed' })
+    expect(await stageOf(id)).toBe('cancelled')
+    expect(await jobs()).toEqual([])
+  })
+
+  it('records nothing and changes no task when the issue cannot be read, so the delivery can come again', async () => {
+    const id = await taskInIntake()
+    issueNow = new Error('GitHub answered 502')
+
+    await expect(record(delivery('unlabel', unlabeled()))).rejects.toThrow('GitHub answered 502')
+    await expect(record(delivery('d-2', labeled(8)))).rejects.toThrow('GitHub answered 502')
+
+    expect(await stageOf(id)).toBe('intake')
+    expect(await getDb().select().from(task)).toHaveLength(1)
+    const [{ n }] = await getDb().select({ n: count() }).from(ingress)
+    expect(n).toBe(1)
+
+    issueNow = undefined
+    const again = await record(delivery('unlabel', unlabeled()))
+    expect(again).toMatchObject({ status: 'routed' })
+    expect(await stageOf(id)).toBe('cancelled')
+  })
+
+  it('reads nothing for a redelivery, a reopen or a close with no task to cancel', async () => {
+    await taskInIntake()
+    await record(delivery('take'))
+    await record(delivery('reopen', changed('reopened')))
+    await record(
+      delivery('other', changed('closed', { issue: { number: 8, title: 'Other', labels: [] } })),
+    )
+
+    expect(reads).toEqual(['paulo/app#7'])
   })
 })
 
@@ -339,7 +458,7 @@ describe('a pull request the factory did not open', () => {
     repository: { full_name: 'paulo/app' },
   })
   const send = (id: string, payload: unknown) =>
-    recordAndQueue(delivery(id, payload, 'pull_request'), queue)
+    record(delivery(id, payload, 'pull_request'), queue)
   const reviewJobs = async () => (await jobs()).filter((j) => j.name === 'review-pull-request')
   const on = () =>
     getPool().query(
