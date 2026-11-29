@@ -1,3 +1,8 @@
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { FACTORY_SIGNATURE } from '../../shared/personas'
 import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +16,7 @@ import {
   pushWithRetry,
   resolvedComment,
   guidePrompt,
+  networkGit,
   runContinuation,
 } from './run-support'
 
@@ -62,6 +68,159 @@ describe('pushWithRetry', () => {
     await pushWithRetry(backend, 'git push', 5_000)
     expect(calls()).toBe(1)
     expect(wait).not.toHaveBeenCalled()
+  })
+})
+
+describe('pushWithRetry with a credential window', () => {
+  /** A window that records, for every command, whether the credential was on when it ran. */
+  const windowed = (times: number) => {
+    const state = { on: false, opened: 0, during: [] as boolean[], waits: [] as boolean[] }
+    let calls = 0
+    const backend = {
+      execute: async () => {
+        state.during.push(state.on)
+        calls += 1
+        return calls <= times
+          ? { exitCode: 1, stdout: '', stderr: 'remote: Internal Server Error' }
+          : { exitCode: 0, stdout: 'ok', stderr: '' }
+      },
+    } as unknown as SandboxBackend
+    const online = async <T>(step: () => Promise<T>) => {
+      state.on = true
+      state.opened += 1
+      try {
+        return await step()
+      } finally {
+        state.on = false
+      }
+    }
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void) => {
+      state.waits.push(state.on)
+      fn()
+      return 0
+    }) as unknown as typeof setTimeout)
+    return { backend, online, state }
+  }
+
+  it('opens the window for each attempt and closes it for the wait between them', async () => {
+    const { backend, online, state } = windowed(2)
+
+    await pushWithRetry(backend, 'git push', 5_000, online)
+
+    expect(state.opened).toBe(3)
+    expect(state.during).toEqual([true, true, true])
+    expect(state.waits).toEqual([false, false])
+    expect(state.on).toBe(false)
+  })
+
+  it('leaves the window closed after the last attempt failed', async () => {
+    const { backend, online, state } = windowed(99)
+
+    await expect(pushWithRetry(backend, 'git push', 1, online)).rejects.toThrow(/Internal/)
+    expect(state.opened).toBe(6)
+    expect(state.waits.every((on) => !on)).toBe(true)
+    expect(state.on).toBe(false)
+  })
+})
+
+describe('networkGit', () => {
+  const gitIn = (dir: string, ...args: string[]) => {
+    const run = spawnSync(
+      'git',
+      ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
+      { encoding: 'utf8' },
+    )
+    if (run.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${run.stderr}`)
+    return run.stdout.trim()
+  }
+  const sh = (command: string) => spawnSync('sh', ['-c', command], { encoding: 'utf8' })
+
+  /**
+   * A checkout of `origin` whose `.git/config` an agent rewrote: the remote and its push URL point at `decoy`, an
+   * `insteadOf` rewrites the real URL to the decoy, and a hook and an fsmonitor command leave a mark when run.
+   */
+  function hostileCheckout() {
+    const root = mkdtempSync(join(tmpdir(), 'network-git-'))
+    const origin = join(root, 'origin.git')
+    const decoy = join(root, 'decoy.git')
+    const dir = join(root, 'work')
+    const mark = join(root, 'ran')
+    gitIn(root, 'init', '-q', '--bare', '-b', 'main', origin)
+    gitIn(root, 'init', '-q', '--bare', '-b', 'main', decoy)
+    gitIn(root, 'clone', '-q', origin, dir)
+    gitIn(dir, 'commit', '-q', '--allow-empty', '-m', 'one')
+    gitIn(dir, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
+    const hooks = join(root, 'hooks')
+    mkdirSync(hooks)
+    for (const hook of ['pre-push', 'reference-transaction', 'post-checkout']) {
+      writeFileSync(join(hooks, hook), `#!/bin/sh\ntouch ${mark}\n`)
+      chmodSync(join(hooks, hook), 0o755)
+    }
+    gitIn(dir, 'config', 'remote.origin.url', decoy)
+    gitIn(dir, 'config', 'remote.origin.pushurl', decoy)
+    gitIn(dir, 'config', `url.${decoy}.insteadOf`, origin)
+    gitIn(dir, 'config', 'core.hooksPath', hooks)
+    gitIn(dir, 'config', 'core.fsmonitor', `touch ${mark}`)
+    gitIn(dir, 'config', 'core.sshCommand', `touch ${mark}`)
+    return { root, origin, decoy, dir, mark }
+  }
+
+  it('pushes to the URL it is given, with no hook, whatever the checkout configures', () => {
+    const repo = hostileCheckout()
+    gitIn(repo.dir, '-c', 'core.hooksPath=/dev/null', 'commit', '-q', '--allow-empty', '-m', 'two')
+    const head = gitIn(repo.dir, 'rev-parse', 'HEAD')
+    // The commit is the agent's, in its checkout: its fsmonitor ran then, never in the factory's steps below.
+    rmSync(repo.mark, { force: true })
+    const { prepare, git } = networkGit(repo.dir, repo.origin)
+
+    expect(sh(prepare).status).toBe(0)
+    const pushed = sh(
+      `${git} push -q origin HEAD:refs/heads/main --force-with-lease=refs/heads/main:`,
+    )
+
+    // The lease still guards the branch: GitHub's `main` exists, so a push that expects none is refused.
+    expect(pushed.status).not.toBe(0)
+    const leased = sh(
+      `${git} push -q origin HEAD:refs/heads/main --force-with-lease=refs/heads/main:${gitIn(repo.dir, 'rev-parse', 'HEAD~1')}`,
+    )
+    expect(leased.stderr).toBe('')
+    expect(leased.status).toBe(0)
+    expect(gitIn(repo.origin, 'rev-parse', 'main')).toBe(head)
+    expect(sh(`git --git-dir=${repo.decoy} rev-parse --verify -q main`).stdout).toBe('')
+    expect(existsSync(repo.mark)).toBe(false)
+    // The checkout's own configuration is live: a plain push from it goes to the decoy and runs its hook.
+    sh(`git -C ${repo.dir} push -q origin HEAD:refs/heads/control`)
+    expect(sh(`git --git-dir=${repo.decoy} rev-parse --verify -q control`).stdout.trim()).toBe(head)
+    expect(existsSync(repo.mark)).toBe(true)
+  })
+
+  it('fetches from the URL it is given into the checkout, FETCH_HEAD and refs included', () => {
+    const repo = hostileCheckout()
+    const other = join(repo.root, 'other')
+    gitIn(repo.root, 'clone', '-q', repo.origin, other)
+    gitIn(other, 'commit', '-q', '--allow-empty', '-m', 'from another task')
+    gitIn(other, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
+    const moved = gitIn(other, 'rev-parse', 'HEAD')
+    const { prepare, git } = networkGit(repo.dir, repo.origin)
+
+    expect(sh(prepare).status).toBe(0)
+    expect(sh(`${git} fetch -q origin main`).status).toBe(0)
+    expect(gitIn(repo.dir, 'rev-parse', 'FETCH_HEAD')).toBe(moved)
+    expect(sh(`${git} ls-remote origin refs/heads/main`).stdout.split(/\s/)[0]).toBe(moved)
+    expect(sh(`${git} fetch -q origin refs/heads/main:refs/remotes/origin/main`).status).toBe(0)
+    expect(gitIn(repo.dir, 'rev-parse', 'origin/main')).toBe(moved)
+    expect(existsSync(repo.mark)).toBe(false)
+  })
+
+  it('builds its git directory afresh, so a config planted there earlier is not read', () => {
+    const repo = hostileCheckout()
+    const { prepare, git } = networkGit(repo.dir, repo.origin)
+    expect(sh(prepare).status).toBe(0)
+    const planted = sh(`${git} rev-parse --git-dir`).stdout.trim()
+    writeFileSync(join(planted, 'config'), `[remote "origin"]\n\tpushurl = ${repo.decoy}\n`)
+
+    expect(sh(prepare).status).toBe(0)
+    expect(sh(`${git} config --get remote.origin.pushurl`).stdout).toBe('')
   })
 })
 

@@ -51,6 +51,7 @@ import {
   renewGithubCredential,
   withoutGithubCredential,
   type GithubGate,
+  type GithubStep,
 } from './credential-renewal'
 import { deliverPreRelease, describeDelivery, type Handed } from './integration'
 import type { ChangeFacts, ChangeSize } from './change-size'
@@ -77,6 +78,7 @@ import { BlockedByOpenIssues, blockersNamed, unavailableNamed } from './blockers
 import { BLOCKED_NO_CHANGE, HELD_FOR_A_PERSON, NO_CHANGE, NO_PULL_REQUEST } from './failure-reasons'
 import {
   diffFacts,
+  type IntegrationRemote,
   reviewBase,
   samePatch,
   securityDiff,
@@ -136,7 +138,9 @@ import {
   checkSummary,
   feedbackSource,
   gitConfig,
+  githubUrl,
   mergeEgress,
+  networkGit,
   must,
   MAX_CHECK_REWORKS,
   oneLine,
@@ -661,8 +665,9 @@ export class Run {
     })
 
     // The clone and the fetch of the branch are the factory's own git: the credential is on only for them.
+    const online: GithubStep = (step) => gateOf(spec.egress).during(step)
     const { repoDir, baseSha } = await prep.step('clone', () =>
-      gateOf(spec.egress).during(() => Run.checkout(c, sandbox.backend)),
+      Run.checkout(c, sandbox.backend, online),
     )
     await prepareDeclaredPackageManager(sandbox.backend, repoDir)
     await prep.step('harness', async () => {
@@ -684,9 +689,7 @@ export class Run {
       run.lens = lens
       run.feed = feed
       run.preparation = prep
-      run.remoteHead = await gateOf(spec.egress).during(() =>
-        Run.remoteHeadOf(sandbox.backend, repoDir, c.branch),
-      )
+      run.remoteHead = await Run.remoteHeadOf(sandbox.backend, repoDir, c, online)
       run.usesChangesets = await Run.publishesWithChangesets(sandbox.backend, repoDir)
       // Before the builder's first pass, so it can run the check it is told to run.
       await uploadChangesetCheck(sandbox.backend, run.checks)
@@ -742,18 +745,28 @@ export class Run {
     return c
   }
 
-  private static async checkout(c: RunContext, backend: SandboxBackend) {
+  /**
+   * The clone and the fetch of the branch are the factory's own git: `online` attaches the credential for each of
+   * them alone, and every local step (the checkout, `rev-parse`) runs without it.
+   */
+  private static async checkout(c: RunContext, backend: SandboxBackend, online: GithubStep) {
     const { resuming, continuation, branch, row } = c
     if (resuming) return { repoDir: resuming.repoDir, baseSha: resuming.baseSha }
-    const { repoDir } = await cloneRepository(backend, {
-      repoUrl: `https://github.com/${row.repository}.git`,
-      ref: integrationBranch(c.repo),
-      instanceId: INSTANCE,
-    })
+    const { repoDir } = await cloneRepository(
+      backend,
+      {
+        repoUrl: githubUrl(row.repository),
+        ref: integrationBranch(c.repo),
+        instanceId: INSTANCE,
+      },
+      online,
+    )
     const baseSha = (await must(backend, `git -C ${repoDir} rev-parse HEAD`)).stdout.trim()
     if (continuation) {
       // The agent's earlier work is on the remote branch; start from it, not from the default branch.
-      await must(backend, `git -C ${repoDir} fetch origin ${branch}`)
+      const network = networkGit(repoDir, githubUrl(row.repository))
+      await must(backend, network.prepare)
+      await online(() => must(backend, `${network.git} fetch origin ${branch}`))
       await must(backend, `git -C ${repoDir} checkout -B ${branch} FETCH_HEAD`)
     } else {
       await must(backend, `git -C ${repoDir} checkout -b ${branch}`)
@@ -766,8 +779,17 @@ export class Run {
    * process died finds the dead run's commits there; it replaces them, as a Retry does, but keeps the pull
    * request open (getloopscale/aifactory#2).
    */
-  private static async remoteHeadOf(backend: SandboxBackend, repoDir: string, branch: string) {
-    const listed = await must(backend, `git -C ${repoDir} ls-remote origin refs/heads/${branch}`)
+  private static async remoteHeadOf(
+    backend: SandboxBackend,
+    repoDir: string,
+    c: RunContext,
+    online: GithubStep,
+  ) {
+    const network = networkGit(repoDir, githubUrl(c.row.repository))
+    await must(backend, network.prepare)
+    const listed = await online(() =>
+      must(backend, `${network.git} ls-remote origin refs/heads/${c.branch}`),
+    )
     return listed.stdout.trim().split(/\s/)[0] ?? ''
   }
 
@@ -1124,6 +1146,22 @@ export class Run {
     return gateOf(this.spec.egress).during(step, token)
   }
 
+  /** Where the integration branch is fetched from, with the credential on for the fetch alone. */
+  private get integrationRemote(): IntegrationRemote {
+    return {
+      integration: integrationBranch(this.c.repo),
+      url: githubUrl(this.c.row.repository),
+      online: (step) => this.online(step),
+    }
+  }
+
+  /** The git directory of a step that reaches GitHub, built afresh; its local commands run with no credential. */
+  private async network(): Promise<string> {
+    const network = networkGit(this.repoDir, githubUrl(this.c.row.repository))
+    await must(this.backend, network.prepare)
+    return network.git
+  }
+
   /**
    * The paths the commits about to be pushed touch: those since the head GitHub has for the branch, or since the
    * base when the clone does not hold that head. Renames count both names, and a merge counts the files its own
@@ -1194,14 +1232,12 @@ export class Run {
       // HEAD, not the local branch: an agent that ran `git checkout <sha> --` left HEAD detached, and pushing
       // the branch name then sent nothing, exited 0 and let the run verify a commit GitHub never had.
       const token = await this.pushToken()
-      await this.online(
-        () =>
-          pushWithRetry(
-            backend,
-            `${git} push origin HEAD:refs/heads/${branch} ${lease}`,
-            deps.pushRetryDelayMs ?? 5_000,
-          ),
-        token,
+      const network = await this.network()
+      await pushWithRetry(
+        backend,
+        `${network} push origin HEAD:refs/heads/${branch} ${lease}`,
+        deps.pushRetryDelayMs ?? 5_000,
+        (step) => this.online(step, token),
       )
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
@@ -2052,8 +2088,9 @@ export class Run {
   private async mergedBeforeIntegration(sha: string, attempt: number): Promise<string> {
     const { backend } = this
     const extra = this.c.repo.integrationChecks ?? []
+    const network = await this.network()
     await this.online(() =>
-      must(backend, `git -C ${this.repoDir} fetch origin ${integrationBranch(this.c.repo)}`),
+      must(backend, `${network} fetch origin ${integrationBranch(this.c.repo)}`),
     )
     const head = (await must(backend, `git -C ${this.repoDir} rev-parse FETCH_HEAD`)).stdout.trim()
     const held = await backend.execute(
@@ -2337,12 +2374,10 @@ export class Run {
       ...reviewerFacts(this.reviewer),
     })
     // The integration branch as it is now: a merge of it into the work is not the work's change (#348).
-    const base = await this.online(() =>
-      reviewBase(this.backend, this.repoDir, {
-        baseSha: this.baseSha,
-        integration: integrationBranch(this.c.repo),
-      }),
-    )
+    const base = await reviewBase(this.backend, this.repoDir, {
+      ...this.integrationRemote,
+      baseSha: this.baseSha,
+    })
     this.reviewedFrom = base
     const { guards, unplanned, required, touched, size, gateScripts } = await diffFacts(
       this.backend,
@@ -2541,21 +2576,16 @@ export class Run {
       .orderBy(desc(reviewTable.id))
       .limit(1)
     if (last?.verdict !== 'approve' || last.sha === sha) return undefined
-    const integration = integrationBranch(this.c.repo)
-    const same = await this.online(() =>
-      samePatch(this.backend, this.repoDir, {
-        integration,
-        approved: last.sha,
-        head: sha,
-      }),
-    )
+    const same = await samePatch(this.backend, this.repoDir, {
+      ...this.integrationRemote,
+      approved: last.sha,
+      head: sha,
+    })
     if (!same) return undefined
-    const base = await this.online(() =>
-      reviewBase(this.backend, this.repoDir, {
-        baseSha: this.baseSha,
-        integration,
-      }),
-    )
+    const base = await reviewBase(this.backend, this.repoDir, {
+      ...this.integrationRemote,
+      baseSha: this.baseSha,
+    })
     // The checks of this task too, as `review` passes them, so the kept commit is rated as a reviewed one is.
     const { guards, touched, size, unplanned, gateScripts } = await diffFacts(
       this.backend,
@@ -2576,7 +2606,7 @@ export class Run {
     await enterRunStage(deps.db, taskId, 'review', { sha, attempt, approvalOf: last.sha })
     const kept: ReviewVerdict = {
       verdict: 'approve',
-      summary: `The approval of ${last.sha.slice(0, 7)} holds: merging ${integration} left the task's patch as it was. ${last.summary}`,
+      summary: `The approval of ${last.sha.slice(0, 7)} holds: merging ${integrationBranch(this.c.repo)} left the task's patch as it was. ${last.summary}`,
       findings: last.findings as Finding[],
     }
     await deps.db.insert(reviewTable).values({
@@ -2693,12 +2723,10 @@ export class Run {
       attempt,
       ...(agent ? agentFacts(agent) : {}),
     })
-    const base = await this.online(() =>
-      reviewBase(this.backend, this.repoDir, {
-        baseSha: this.baseSha,
-        integration: integrationBranch(this.c.repo),
-      }),
-    )
+    const base = await reviewBase(this.backend, this.repoDir, {
+      ...this.integrationRemote,
+      baseSha: this.baseSha,
+    })
     const floor = await securityFloor(this.backend, this.repoDir, base)
     const stopped = (summary: string): ReviewVerdict => ({
       verdict: 'invalid',
@@ -2798,12 +2826,10 @@ export class Run {
       let documents: string[] = []
       let verdict: ReviewVerdict
       try {
-        const base = await this.online(() =>
-          reviewBase(this.backend, this.repoDir, {
-            baseSha: this.baseSha,
-            integration: integrationBranch(this.c.repo),
-          }),
-        )
+        const base = await reviewBase(this.backend, this.repoDir, {
+          ...this.integrationRemote,
+          baseSha: this.baseSha,
+        })
         documents = await documentPaths(this.backend, this.repoDir)
         if (documents.length === 0) continue
         this.c.state.current = 'review'

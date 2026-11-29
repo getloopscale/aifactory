@@ -28,6 +28,34 @@ const options = { repoUrl: 'https://github.com/o/r.git', ref: 'workspace', insta
 const stalled = { exitCode: 124, stderr: 'timed out after 180000 ms' }
 
 describe('cloneRepository', () => {
+  it("attaches the credential for each clone alone, never for the provisioner's local steps", async () => {
+    const backend = new CloneBackend([stalled, { exitCode: 0 }])
+    const state = { on: false, opened: 0 }
+    const ran: { command: string; on: boolean }[] = []
+    const execute = backend.execute.bind(backend)
+    backend.execute = async (command, opts) => {
+      ran.push({ command, on: state.on })
+      return execute(command, opts)
+    }
+    const online = async <T>(step: () => Promise<T>) => {
+      state.on = true
+      state.opened += 1
+      try {
+        return await step()
+      } finally {
+        state.on = false
+      }
+    }
+
+    await cloneRepository(backend, options, online)
+
+    expect(state.opened).toBe(2)
+    for (const { command, on } of ran)
+      expect([command, on]).toEqual([command, / clone /.test(command)])
+    expect(ran.some(({ command }) => command.includes('checkout'))).toBe(true)
+    expect(state.on).toBe(false)
+  })
+
   it('clones once and returns the checkout when the first clone works', async () => {
     const backend = new CloneBackend([{ exitCode: 0 }])
 

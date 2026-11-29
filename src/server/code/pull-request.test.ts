@@ -105,6 +105,42 @@ describe('openSessionPullRequest', () => {
     expect(on(/ fetch /)).toEqual([true])
     expect(on(/ push /)).toEqual([true])
     expect(on(/ (add|commit) /)).toEqual([false, false])
+    // Every command but the fetch and the push runs with it off, the local reads of git included.
+    for (const { command, on: was } of credential.ran) {
+      expect([command, was]).toEqual([command, / (fetch|push) /.test(command)])
+    }
+    expect(on(/ (merge-base|diff|ls-files|status) /)).toHaveLength(4)
+    expect(credential.on).toBe(false)
+  })
+
+  it('fetches and pushes the URL of the session repository, never the checkout remote', async () => {
+    const { deps, backend } = setup(['a.txt'])
+    await openSessionPullRequest(deps, session(), { title: 'Add a', body: 'Why' })
+    const network = backend.commands.filter((c) => / (fetch|push) /.test(c))
+    expect(network).toHaveLength(2)
+    for (const command of network) {
+      expect(command).toContain("-c 'remote.origin.url=https://github.com/acme/app.git'")
+      expect(command).toContain('GIT_CONFIG_GLOBAL=/dev/null')
+      expect(command).not.toContain(' -C ')
+    }
+  })
+
+  it('opens the window again for each attempt of the push', async () => {
+    const { deps, credential } = setup(['a.txt'])
+    let refused = 1
+    const execute = credential.ran
+    const { backend } = await deps.workspace(session()).then((w) => w.workspace)
+    const original = backend.execute.bind(backend)
+    backend.execute = async (command: string) => {
+      if (/ push /.test(command) && refused-- > 0) {
+        execute.push({ command, on: credential.on })
+        return { exitCode: 1, stdout: '', stderr: 'remote: Internal Server Error', timedOut: false }
+      }
+      return original(command)
+    }
+    await openSessionPullRequest(deps, session(), { title: 'Add a', body: 'Why' })
+    const pushed = execute.filter(({ command }) => / push /.test(command))
+    expect(pushed.map(({ on }) => on)).toEqual([true, true])
     expect(credential.on).toBe(false)
   })
 
@@ -227,7 +263,9 @@ describe('changedPaths', () => {
             ? { stdout: 'abc\n' }
             : undefined,
     )
-    expect(await changedPaths(backend, '/home/work', 'workspace')).toEqual([
+    const online = async <T>(step: () => Promise<T>) => step()
+    const url = 'https://github.com/acme/app.git'
+    expect(await changedPaths(backend, '/home/work', 'workspace', { url, online })).toEqual([
       'a b.txt',
       'new.txt',
       'z.txt',

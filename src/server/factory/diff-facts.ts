@@ -19,7 +19,8 @@ import {
   type CheckRun,
   type RequiredByCheck,
 } from './required-files'
-import { must } from './run-support'
+import type { GithubStep } from './credential-renewal'
+import { must, networkGit } from './run-support'
 import { securitySurfaces } from './security-review'
 import { auditBlockers, secretsAdded } from './security-scan'
 import { TEST_PATHSPECS } from './test-weakening'
@@ -239,6 +240,12 @@ export function cutPatch(patch: string, max: number): string {
 const PLAIN_BRANCH = /^[\w.][\w./-]*$/
 
 /**
+ * Where the integration branch is fetched from: the repository's URL on GitHub, and the window that attaches the
+ * GitHub credential for the fetch alone (none in a test, where the URL is a local path).
+ */
+export type IntegrationRemote = { integration: string; url: string; online?: GithubStep }
+
+/**
  * Where the change on HEAD starts, measured again before each review: the merge base of HEAD and the head of
  * the integration branch as it is now, fetched. The head the run cloned (`baseSha`) goes stale once the work
  * branch merges the integration branch after it moved, and the diff from it then holds other tasks' commits,
@@ -248,9 +255,9 @@ const PLAIN_BRANCH = /^[\w.][\w./-]*$/
 export async function reviewBase(
   backend: SandboxBackend,
   repoDir: string,
-  input: { baseSha: string; integration: string },
+  input: IntegrationRemote & { baseSha: string },
 ): Promise<string> {
-  const git = await fetchIntegration(backend, repoDir, input.integration)
+  const git = await fetchIntegration(backend, repoDir, input)
   const merged = await backend.execute(`${git} merge-base FETCH_HEAD HEAD`)
   // git answers 1, and prints nothing, for two commits with no common ancestor; anything else is an error.
   if (merged.exitCode !== 0 && merged.exitCode !== 1) {
@@ -261,20 +268,25 @@ export async function reviewBase(
 
 const COMMIT_HASH = /^[0-9a-f]{7,64}$/
 
-/** Fetches the integration branch into `FETCH_HEAD`, and answers the git command prefix for `repoDir`. */
+/**
+ * Fetches the integration branch into `FETCH_HEAD`, and answers the git command prefix for `repoDir`. Only the
+ * fetch runs inside the credential window, from `url` and with none of the checkout's configuration; what reads
+ * `FETCH_HEAD` after it runs once the window is closed.
+ */
 async function fetchIntegration(
   backend: SandboxBackend,
   repoDir: string,
-  integration: string,
+  { integration, url, online = (step) => step() }: IntegrationRemote,
 ): Promise<string> {
   if (!PLAIN_BRANCH.test(integration)) {
     throw new Error(
       `the integration branch ${JSON.stringify(integration)} is not a plain branch name, so it is not handed to a shell`,
     )
   }
-  const git = `git -C ${repoDir}`
-  await must(backend, `${git} fetch -q origin ${integration}`)
-  return git
+  const network = networkGit(repoDir, url)
+  await must(backend, network.prepare)
+  await online(() => must(backend, `${network.git} fetch -q origin ${integration}`))
+  return `git -C ${repoDir}`
 }
 
 /**
@@ -286,12 +298,12 @@ async function fetchIntegration(
 export async function samePatch(
   backend: SandboxBackend,
   repoDir: string,
-  input: { integration: string; approved: string; head: string },
+  input: IntegrationRemote & { approved: string; head: string },
 ): Promise<boolean> {
   for (const sha of [input.approved, input.head]) {
     if (!COMMIT_HASH.test(sha)) throw new Error(`${JSON.stringify(sha)} is not a commit hash`)
   }
-  const git = await fetchIntegration(backend, repoDir, input.integration)
+  const git = await fetchIntegration(backend, repoDir, input)
   const patchOf = async (sha: string): Promise<string> => {
     const base = (await must(backend, `${git} merge-base FETCH_HEAD ${sha}`)).stdout.trim()
     if (!COMMIT_HASH.test(base)) return ''

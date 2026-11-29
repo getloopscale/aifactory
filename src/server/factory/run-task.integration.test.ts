@@ -364,6 +364,46 @@ function deps(sandbox: FakeSandbox, overrides: Partial<RunTaskDeps> = {}): RunTa
   }
 }
 
+/**
+ * Whether `command` is one of the factory's own git steps that reach GitHub: the provisioner's clone, or a fetch,
+ * push or ls-remote in the factory's own git directory (`networkGit`). Nothing else may run with the credential.
+ */
+const factoryNetworkStep = (command: string) =>
+  /^git(?: -c \S+)* clone /.test(command) ||
+  (command.startsWith('GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_DIR=') &&
+    / (fetch|push|ls-remote) /.test(command))
+
+/**
+ * Fails when any command ran with the GitHub credential on the firewall but the factory's own network git steps,
+ * or one of those ran without it, and when the sandbox is left with the credential.
+ */
+function expectCredentialOnlyForNetworkSteps(sandbox: FakeSandbox) {
+  expect(sandbox.ran.some(({ command }) => factoryNetworkStep(command))).toBe(true)
+  for (const { command, egress } of sandbox.ran) {
+    expect([command, attachesGithubCredential(egress)]).toEqual([
+      command,
+      factoryNetworkStep(command),
+    ])
+  }
+  expect(attachesGithubCredential(sandbox.inForce)).toBe(false)
+}
+
+/** `harness`, recording in `seen` whether the GitHub credential was on the firewall as each of its passes started. */
+function watchingCredential(
+  sandbox: FakeSandbox,
+  harness: CodingHarness,
+  seen: { role: string; github: boolean }[],
+  role: string,
+): CodingHarness {
+  return {
+    ...harness,
+    run: async (backend, input) => {
+      seen.push({ role: input.role ?? role, github: attachesGithubCredential(sandbox.inForce) })
+      return harness.run(backend, input)
+    },
+  }
+}
+
 /** A sandbox that behaves like a repository the agent changed. */
 const changed = (extra?: (command: string) => Reply | undefined) => {
   let commits = 0
@@ -1303,17 +1343,31 @@ describe('runTask', () => {
     expect(result).toMatchObject({ status: 'done' })
     expect(atAgent.length).toBeGreaterThanOrEqual(2)
     expect(atAgent.filter((pass) => pass.github)).toEqual([])
-    const remote = / (clone|fetch|push|ls-remote) /
-    const gitSteps = sandbox.ran.filter(
-      ({ command }) => command.includes('git') && remote.test(command),
-    )
-    expect(gitSteps.some(({ command }) => command.includes('push origin'))).toBe(true)
-    for (const step of gitSteps) expect(attachesGithubCredential(step.egress)).toBe(true)
-    // Every command that is not git (the checks, the install, the harness) runs with no credential to GitHub.
-    const others = sandbox.ran.filter(({ command }) => !/\bgit\b/.test(command))
-    expect(others.length).toBeGreaterThan(0)
-    for (const step of others) expect(attachesGithubCredential(step.egress)).toBe(false)
-    expect(attachesGithubCredential(sandbox.inForce)).toBe(false)
+    const pushed = sandbox.ran.filter(({ command }) => command.includes('push origin'))
+    expect(pushed.length).toBeGreaterThan(0)
+    expect(sandbox.ran.some(({ command }) => / clone /.test(command))).toBe(true)
+    // Every command but those, local git included (the checkout, the merge base, the patch id), runs without it.
+    expect(sandbox.ran.some(({ command }) => / merge-base /.test(command))).toBe(true)
+    expectCredentialOnlyForNetworkSteps(sandbox)
+  })
+
+  it('fetches, pushes and lists the branch from the repository URL, with none of the checkout configuration', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    await runTask(deps(sandbox), id)
+
+    const network = sandbox.ran
+      .map(({ command }) => command)
+      .filter((command) => / (fetch|push|ls-remote) /.test(command) && /\bgit\b/.test(command))
+    expect(network.some((command) => command.includes(' ls-remote origin '))).toBe(true)
+    expect(network.some((command) => command.includes(' fetch '))).toBe(true)
+    expect(network.some((command) => command.includes(' push origin '))).toBe(true)
+    for (const command of network) {
+      expect(factoryNetworkStep(command)).toBe(true)
+      expect(command).toContain("-c 'remote.origin.url=https://github.com/paulo/app.git'")
+      expect(command).toContain("-c 'core.hooksPath=/dev/null'")
+      expect(command).not.toContain(' -C ')
+    }
   })
 
   it('keeps text from the issue out of every shell command', async () => {
@@ -8282,6 +8336,24 @@ describe('the security review of approved work', () => {
     )
   })
 
+  it('runs the security pass with no GitHub credential, which only the network git steps hold', async () => {
+    const id = await seedTask()
+    const sandbox = touchingSurface()
+    const seen: { role: string; github: boolean }[] = []
+    const security = watchingCredential(
+      sandbox,
+      securitySaying(verdictJson('approve', [], 'nothing found')),
+      seen,
+      'security',
+    )
+
+    const result = await runOnly(deps(sandbox, { security: () => security }), id)
+
+    expect(result).toMatchObject({ status: 'merging' })
+    expect(seen).toEqual([{ role: 'security', github: false }])
+    expectCredentialOnlyForNetworkSteps(sandbox)
+  })
+
   it('passes a clean change through the security step and merges as before', async () => {
     const id = await seedTask()
     const security = securitySaying(verdictJson('approve', [], 'nothing found'))
@@ -8525,6 +8597,33 @@ describe('runTask merging the integration branch before integrating (#227)', () 
     expect(sandbox.backend.commands.some((c) => c.includes('merge --no-edit'))).toBe(false)
   })
 
+  it('runs the merge agent with no GitHub credential, which only the network git steps hold', async () => {
+    await configured({ integrationChecks: [] })
+    const id = await seedTask()
+    const world = behind({ conflict: true })
+    const seen: { role: string; github: boolean }[] = []
+    const merger = watchingCredential(
+      world.sandbox,
+      {
+        name: 'fake-merger',
+        egress: agentEgress,
+        run: async () => {
+          world.ran()
+          return { ok: true, summary: 'Kept both.' }
+        },
+      },
+      seen,
+      'merger',
+    )
+    const reviewer = reviewerSaying(verdictJson('approve'), verdictJson('approve'))
+
+    const result = await runTask(deps(world.sandbox, { merger, reviewer }), id)
+
+    expect(result).toMatchObject({ status: 'done', sha: merge })
+    expect(seen).toEqual([{ role: 'merger', github: false }])
+    expectCredentialOnlyForNetworkSteps(world.sandbox)
+  })
+
   it('has the merge agent resolve a conflict found before integrating, and integrates only an approved resolution', async () => {
     await configured({ integrationChecks: [] })
     const id = await seedTask()
@@ -8637,6 +8736,27 @@ describe('the docs lens over approved work', () => {
     expect(reviewer.prompts).toHaveLength(1)
     const runs = await getDb().select().from(agentRun).where(eq(agentRun.taskId, id))
     expect(runs.map((r) => r.role)).not.toContain('lens')
+  })
+
+  it('runs the lens with no GitHub credential, which only the network git steps hold', async () => {
+    vi.stubEnv('FACTORY_LENS_MODE', 'trial')
+    const id = await seedTask()
+    const sandbox = withDocuments()
+    const seen: { role: string; github: boolean }[] = []
+    const reviewer = watchingCredential(
+      sandbox,
+      reviewerSaying(verdictJson('approve'), MAJOR),
+      seen,
+      'reviewer',
+    )
+
+    const result = await runOnly(deps(sandbox, { reviewer }), id)
+
+    expect(result).toMatchObject({ status: 'merging' })
+    expect((await lensRows(id)).map((r) => r.reviewer)).toEqual(['lens:docs (fake-reviewer)'])
+    expect(seen).toHaveLength(2)
+    expect(seen.filter((pass) => pass.github)).toEqual([])
+    expectCredentialOnlyForNetworkSteps(sandbox)
   })
 
   it('records a major finding by name in trial and merges without a rework', async () => {
