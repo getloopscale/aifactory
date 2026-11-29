@@ -1838,14 +1838,32 @@ describe('runCase timing (#711)', () => {
     expect(failedForEnvironment(result)).toBe(true)
   })
 
-  it.each([
-    ['its quota ran out', { quota: { message: 'usage limit reached' } }],
-    ['it refused the login', { unauthorized: true }],
-  ])('records the environment as the cause of an agent pass whose provider refused it: %s', async (_, refusal) => {
+  it('records the environment as the cause of an agent pass its provider refused', async () => {
     const result = await runCase(
       deps(
         sandbox(),
-        agent('builder', planned({ ok: false, summary: 'stopped', ...refusal })),
+        agent(
+          'builder',
+          planned({
+            ok: false,
+            summary: '429 usage limit exceeded',
+            quota: { message: '429 usage limit exceeded' },
+          }),
+        ),
+        agent('reviewer', []),
+      ),
+      evalCase,
+    )
+
+    expect(result).toMatchObject({ passed: false, cause: 'environment' })
+    expect(failedForEnvironment(result)).toBe(true)
+  })
+
+  it('records the environment as the cause of an agent pass whose login its provider refused', async () => {
+    const result = await runCase(
+      deps(
+        sandbox(),
+        agent('builder', planned({ ok: false, summary: 'stopped', unauthorized: true })),
         agent('reviewer', []),
       ),
       evalCase,
