@@ -70,8 +70,11 @@ export type Decision = {
  */
 export const MAX_APPLIED = 2
 
-/** What an action on the task answers: its checks (and its base), or its review (and a run that stalled). */
-type Family = 'checks' | 'review'
+/**
+ * What an action on the task answers: its checks (and its base), its review (and a run that stalled), or an advisory
+ * the security review blocked on.
+ */
+type Family = 'checks' | 'review' | 'security'
 
 const FAMILY: Partial<Record<ExceptionKind, Family>> = {
   checks_unchanged: 'checks',
@@ -87,6 +90,7 @@ const FAMILY: Partial<Record<ExceptionKind, Family>> = {
   review_unusable: 'review',
   stalled: 'review',
   orphaned: 'review',
+  security: 'security',
 }
 
 /** A fact unreadable this long is for a person; until then each pass reads it again. */
@@ -98,9 +102,17 @@ const EPISODE_MS = 2 * UNKNOWN_LIMIT_MS
 const short = (sha: string) => sha.slice(0, 7)
 
 /**
+ * A security exception waits for a fix upstream until the registry lists one, which ends the exception: its first
+ * wait is its decision on the head, or every pass would ask the judge again and record another wait (#808).
+ */
+const waitsUpstream = (exception: TaskException, r: RecordedAction) =>
+  exception.kind === 'security' && r.action === 'wait'
+
+/**
  * Whether this exception already has a decision on this head: one exception, one decision per head. A trial
  * decision applied nothing, so in `auto` it leaves the head free; in `trial` it counts, or every pass would
- * record the same exception again.
+ * record the same exception again. A deferred row is no decision, since an unreadable fact is read again, except
+ * for the wait of a security exception.
  */
 export const seen = (
   exception: TaskException,
@@ -111,7 +123,7 @@ export const seen = (
     (r) =>
       r.exceptionKind === exception.kind &&
       r.headSha === exception.head &&
-      r.outcome !== 'deferred' &&
+      (r.outcome !== 'deferred' || waitsUpstream(exception, r)) &&
       (mode === 'trial' || r.outcome !== 'trial'),
   )
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { applyAcceptance, type DraftDeps } from './apply'
+import { applyAcceptance, askOwner, type AskDeps, type DraftDeps } from './apply'
 import { ACCEPTANCE_HEADING, bodyHash } from './readiness'
 
 const run = { taskId: 1, jobId: 'job-1', repository: 'o/r', issueNumber: 7 }
@@ -88,5 +88,81 @@ describe('writing the drafted acceptance into the issue', () => {
       drafted: false,
     })
     expect([...left.written, ...taken.written]).toEqual([])
+  })
+})
+
+/** A database that answers what `askOwner` asks and records, in order, its statements and transactions. */
+function askFixture(over: { comment?: () => Promise<string>; claimed?: boolean } = {}) {
+  const events: string[] = []
+  let inTransaction = false
+  const chain = (): unknown => {
+    const done = Promise.resolve([{ id: 5 }])
+    return Object.assign(done, {
+      values: chain,
+      returning: () => done,
+      set: chain,
+      where: chain,
+    })
+  }
+  type Handle = Record<string, unknown> & { transaction: unknown }
+  const handle: Handle = {
+    select: () => ({ from: () => ({ where: async () => [{ stage: 'intake' }] }) }),
+    execute: async () => {
+      events.push(inTransaction ? 'statement in transaction' : 'statement')
+      return { rowCount: over.claimed === false && events.length === 1 ? 0 : 1 }
+    },
+    insert: chain,
+    update: chain,
+    transaction: async <T>(work: (tx: Handle) => Promise<T>): Promise<T> => {
+      const outer = inTransaction
+      inTransaction = true
+      try {
+        return await work(handle)
+      } finally {
+        inTransaction = outer
+      }
+    },
+  }
+  const deps = {
+    db: handle,
+    github: { installationToken: async () => ({ token: 't', expiresAt: new Date() }) },
+    api: {
+      commentOnIssue: async () => {
+        events.push(inTransaction ? 'comment in transaction' : 'comment')
+        return (over.comment ?? (async () => 'c-1'))()
+      },
+    },
+  } as unknown as AskDeps
+  return { deps, events }
+}
+
+describe('asking the owner a readiness question (#827)', () => {
+  const asked = { question: 'Which page?', missing: '' }
+
+  it('claims the run, posts the comment with no transaction open, then records it in a short one', async () => {
+    const f = askFixture()
+    expect(await askOwner(f.deps, run, asked, 3)).toEqual({ asked: true, questionId: 5 })
+    expect(f.events).toEqual([
+      'statement',
+      'comment',
+      'statement in transaction',
+      'statement in transaction',
+    ])
+  })
+
+  it('gives the claimed run back when GitHub refuses the comment, and throws', async () => {
+    const f = askFixture({
+      comment: async () => {
+        throw new Error('GitHub answered 502')
+      },
+    })
+    await expect(askOwner(f.deps, run, asked, 3)).rejects.toThrow('GitHub answered 502')
+    expect(f.events).toEqual(['statement', 'comment', 'statement'])
+  })
+
+  it('posts nothing for a run it could not claim', async () => {
+    const f = askFixture({ claimed: false })
+    expect(await askOwner(f.deps, run, asked, 3)).toMatchObject({ asked: false })
+    expect(f.events).toEqual(['statement'])
   })
 })

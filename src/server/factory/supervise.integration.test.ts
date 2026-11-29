@@ -156,6 +156,15 @@ describe('stalled work', () => {
     for (const stage of ['waiting', 'done', 'released', 'handoff', 'failed']) await seed(stage, 600)
     expect(await keys()).toEqual([])
   })
+
+  it('reads every event of a watched task, whatever stage the event names', async () => {
+    const id = await seed('build', 90)
+    expect(await keys()).toEqual([`stalled:run:${id}`])
+    await getDb()
+      .insert(stageEvent)
+      .values({ taskId: id, stage: 'sandbox', at: minutesAgo(1) })
+    expect(await keys()).toEqual([])
+  })
 })
 
 describe('a task queued with no job to run it', () => {

@@ -597,6 +597,34 @@ describe('a fact the coordinator could not read', () => {
   })
 })
 
+describe('a security exception that waits for a fix upstream', () => {
+  const security = exception({ kind: 'security', head: 'abc1234def', evidence: 'audit red' })
+  const waitedOn = (over: Partial<RecordedAction> = {}) =>
+    recorded({
+      exceptionKind: 'security',
+      headSha: 'abc1234def',
+      action: 'wait',
+      outcome: 'deferred',
+      ...over,
+    })
+
+  it('counts its recorded wait as the decision on its head, in both modes', () => {
+    for (const mode of ['trial', 'auto'] as const) {
+      expect(seen(security, [waitedOn()], mode)).toBe(true)
+    }
+  })
+
+  it('decides again on another head, and after a deferred row that was no wait', () => {
+    expect(seen(security, [waitedOn({ headSha: 'other' })], 'auto')).toBe(false)
+    expect(seen(security, [waitedOn({ action: 'escalate' })], 'auto')).toBe(false)
+  })
+
+  it('leaves the wait of an unreadable fact free for its next pass', () => {
+    const unknown = exception({ kind: 'unknown', head: 'abc1234def', evidence: 'e' })
+    expect(seen(unknown, [waitedOn({ exceptionKind: 'unknown' })], 'auto')).toBe(false)
+  })
+})
+
 describe('the handoffs of an integration that waited for the required checks', () => {
   it('merges the base with no agent into a pull request that still conflicts with it', () => {
     const decided = decide(

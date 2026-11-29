@@ -83,15 +83,6 @@ async function heldTasks(db: Database, now: Date): Promise<Set<number>> {
   }
 }
 
-/** When each task last entered a stage, as a subquery to join. */
-const lastEventOf = (db: Database) =>
-  db
-    .select({ taskId: stageEvent.taskId, last: sql<Date>`max(${stageEvent.at})`.as('last') })
-    .from(stageEvent)
-    .groupBy(stageEvent.taskId)
-    .as('last_event')
-type LastEvent = ReturnType<typeof lastEventOf>
-
 /** The stages a task waits in for a job to take it, with the job and what a finding says when it is lost. */
 const PICKUPS = [
   {
@@ -107,6 +98,28 @@ const PICKUPS = [
     failed: 'the job that should merge it failed',
   },
 ] as const
+
+/**
+ * When each task last entered a stage, as a subquery to join. Only the tasks now in a stage the supervisor
+ * watches (a working one, or one waiting for a job to take it): the history of every other task would grow
+ * the aggregate with nothing to find in it (#823).
+ */
+const lastEventOf = (db: Database) =>
+  db
+    .select({ taskId: stageEvent.taskId, last: sql<Date>`max(${stageEvent.at})`.as('last') })
+    .from(stageEvent)
+    .where(
+      inArray(
+        stageEvent.taskId,
+        db
+          .select({ id: task.id })
+          .from(task)
+          .where(inArray(task.stage, [...WORKING, ...PICKUPS.map((p) => p.stage)])),
+      ),
+    )
+    .groupBy(stageEvent.taskId)
+    .as('last_event')
+type LastEvent = ReturnType<typeof lastEventOf>
 
 /**
  * The tasks that waited past `before` for a job that is gone or failed, or nothing when there is no queue
