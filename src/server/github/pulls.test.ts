@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { AutoMergeRefused, autoMergeOrMergeable, createGithubApi, titleToRestore } from './pulls'
+import {
+  AutoMergeRefused,
+  autoMergeOrMergeable,
+  createGithubApi,
+  pullRequestMismatch,
+  titleToRestore,
+} from './pulls'
 import { classify } from '../factory/watch'
 import { RateLimited } from './rate-limit'
 
@@ -160,7 +166,12 @@ describe('openPullRequest', () => {
 
     const result = await createGithubApi(fetch).openPullRequest('o/r', 'tok', pull)
 
-    expect(result).toEqual({ number: 5, url: 'https://github.com/o/r/pull/5' })
+    expect(result).toEqual({
+      number: 5,
+      url: 'https://github.com/o/r/pull/5',
+      baseRef: 'trunk',
+      headRepo: 'o/r',
+    })
     expect(calls.at(-1)?.body).toEqual({
       head: 'factory/1',
       base: 'trunk',
@@ -169,6 +180,55 @@ describe('openPullRequest', () => {
       draft: false,
     })
     expect(calls[0].url).toContain('head=o:factory%2F1')
+    expect(calls[0].url).not.toContain('base=')
+  })
+
+  it('looks the open one up by the base it was given, and never answers one into another base', async () => {
+    const { fetch, calls } = fakeFetch({
+      'GET /pulls': {
+        status: 200,
+        body: [
+          {
+            number: 3,
+            html_url: 'u3',
+            base: { ref: 'main' },
+            head: { repo: { full_name: 'o/r' } },
+          },
+          {
+            number: 4,
+            html_url: 'u4',
+            base: { ref: 'workspace' },
+            head: { repo: { full_name: 'o/r' } },
+          },
+        ],
+      },
+    })
+
+    const result = await createGithubApi(fetch).openPullRequest('o/r', 'tok', {
+      ...pull,
+      base: 'workspace',
+    })
+
+    expect(calls[0].url).toContain('base=workspace')
+    expect(result).toMatchObject({ number: 4, baseRef: 'workspace', headRepo: 'o/r' })
+  })
+
+  it('opens one into the base it was given when the only open one goes elsewhere', async () => {
+    const { fetch, calls } = fakeFetch({
+      'GET /pulls': {
+        status: 200,
+        body: [{ number: 3, html_url: 'u3', base: { ref: 'main' } }],
+      },
+      'POST /pulls': { status: 201, body: { number: 8, html_url: 'u8' } },
+    })
+
+    const result = await createGithubApi(fetch).openPullRequest('o/r', 'tok', {
+      ...pull,
+      base: 'workspace',
+    })
+
+    expect(result).toEqual({ number: 8, url: 'u8', baseRef: 'workspace', headRepo: 'o/r' })
+    expect((calls.at(-1)?.body as { base: string }).base).toBe('workspace')
   })
 
   it('opens against the branch it was given, without asking GitHub for the default', async () => {
@@ -227,6 +287,8 @@ describe('openPullRequest', () => {
             html_url: 'https://github.com/o/r/pull/3',
             draft: true,
             title: '[needs a person] T',
+            base: { ref: 'main' },
+            head: { repo: { full_name: 'o/r' } },
           },
         ],
       },
@@ -239,6 +301,8 @@ describe('openPullRequest', () => {
       url: 'https://github.com/o/r/pull/3',
       draft: true,
       title: '[needs a person] T',
+      baseRef: 'main',
+      headRepo: 'o/r',
     })
   })
 })
@@ -625,7 +689,8 @@ describe('pull request state and merge', () => {
           {
             number: 9,
             html_url: 'u',
-            head: { sha: 'abc' },
+            head: { sha: 'abc', repo: { full_name: 'o/r' } },
+            base: { ref: 'workspace' },
             draft: false,
             state: 'open',
             merged_at: null,
@@ -640,12 +705,48 @@ describe('pull request state and merge', () => {
       draft: false,
       state: 'open',
       merged: false,
+      mergedAt: undefined,
+      baseRef: 'workspace',
+      headRepo: 'o/r',
     })
     expect(calls[0].url).toContain('state=all')
+    expect(calls[0].url).not.toContain('base=')
     const none = fakeFetch({ 'GET /pulls': { status: 200, body: [] } })
     expect(
       await createGithubApi(none.fetch).findPullRequest('o/r', 't', 'factory/7'),
     ).toBeUndefined()
+  })
+
+  it('finds the one into the base it was given among pull requests of the same head', async () => {
+    const listed = (number: number, base: string, repo: { full_name: string } | null) => ({
+      number,
+      html_url: `u${number}`,
+      head: { sha: `s${number}`, repo },
+      base: { ref: base },
+      draft: false,
+      state: 'closed',
+      merged_at: '2026-11-20T10:00:00Z',
+    })
+    const { fetch, calls } = fakeFetch({
+      'GET /pulls': {
+        status: 200,
+        body: [listed(4, 'workspace', { full_name: 'o/r' }), listed(3, 'main', null)],
+      },
+    })
+    const api = createGithubApi(fetch)
+
+    expect(await api.findPullRequest('o/r', 't', 'changeset-release/main', 'main')).toMatchObject({
+      number: 3,
+      baseRef: 'main',
+      headRepo: undefined,
+      merged: true,
+      state: 'closed',
+    })
+    expect(calls[0].url).toContain('state=all')
+    expect(calls[0].url).toContain('base=main')
+    expect(await api.findPullRequest('o/r', 't', 'changeset-release/main', 'develop')).toBe(
+      undefined,
+    )
   })
 
   it('pins the merge to the commit that was looked at', async () => {
@@ -1896,5 +1997,30 @@ describe('commitChecks links', () => {
       },
       { name: 'quality', status: 'in_progress', conclusion: null },
     ])
+  })
+})
+
+describe('pullRequestMismatch', () => {
+  const expected = { repository: 'o/r', base: 'main' }
+
+  it('is nothing for a pull request into the base from the repository itself, whatever the case', () => {
+    expect(pullRequestMismatch({ number: 3, baseRef: 'main', headRepo: 'O/R' }, expected)).toBe(
+      undefined,
+    )
+  })
+
+  it('names the base a pull request goes into instead', () => {
+    expect(pullRequestMismatch({ number: 3, baseRef: 'develop', headRepo: 'o/r' }, expected)).toBe(
+      'pull request #3 goes into develop, not into main',
+    )
+  })
+
+  it('names the fork a pull request comes from, or that it no longer exists', () => {
+    expect(pullRequestMismatch({ number: 3, baseRef: 'main', headRepo: 'x/r' }, expected)).toBe(
+      'pull request #3 comes from x/r, not from o/r',
+    )
+    expect(pullRequestMismatch({ number: 3, baseRef: 'main', headRepo: undefined }, expected)).toBe(
+      'pull request #3 comes from a repository that no longer exists, not from o/r',
+    )
   })
 })
