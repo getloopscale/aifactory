@@ -781,6 +781,61 @@ describe('runTask', () => {
     expect(row.stage).toBe('merge')
   })
 
+  describe('when the issue is closed while the merge-task job runs (#801)', () => {
+    /** What `withdrawTask` writes when the issue is closed: the task enters `cancelled`. */
+    const cancelTask = (taskId: number) =>
+      getDb().transaction(async (tx) => {
+        await tx
+          .insert(stageEvent)
+          .values({ taskId, stage: 'cancelled', detail: { reason: 'the issue was closed' } })
+        await tx.update(task).set({ stage: 'cancelled' }).where(eq(task.id, taskId))
+      })
+    const stageOf = async (taskId: number) =>
+      (await getDb().select({ stage: task.stage }).from(task).where(eq(task.id, taskId)))[0]?.stage
+
+    it('opens and merges nothing when the task is cancelled after the merge_due check, and it stays cancelled', async () => {
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      // The first thing the job does after its check is ask for a token: the cancel lands there.
+      const cancelling: typeof github = {
+        asked: [],
+        async installationToken(repository) {
+          await cancelTask(id)
+          return github.installationToken(repository)
+        },
+      }
+
+      const result = await mergeTask({ ...given, github: cancelling }, id, 'abc123def')
+
+      expect(result).toMatchObject({ status: 'skipped' })
+      expect(seen.pulls).toEqual([])
+      expect(seen.merges).toEqual([])
+      expect(await stageOf(id)).toBe('cancelled')
+      expect((await stagesOf(id)).slice(-2)).toEqual(['merge', 'cancelled'])
+    })
+
+    it('does not merge the pull request of a task cancelled while it was opened, nor write over the cancel', async () => {
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      const open = githubApi.openPullRequest.bind(githubApi)
+      githubApi.openPullRequest = async (...args) => {
+        const pull = await open(...args)
+        await cancelTask(id)
+        return pull
+      }
+
+      const result = await mergeTask(given, id, 'abc123def')
+
+      expect(result).toMatchObject({ status: 'skipped' })
+      expect(seen.pulls).toEqual(['factory/7'])
+      expect(seen.merges).toEqual([])
+      expect(await stageOf(id)).toBe('cancelled')
+      expect((await stagesOf(id)).slice(-3)).toEqual(['merge', 'pr', 'cancelled'])
+    })
+  })
+
   it("passes format on the first round when the repository's fix commits what the builder left unformatted", async () => {
     await getDb()
       .insert(repository)
@@ -8290,7 +8345,12 @@ describe('runTask merging the integration branch before integrating (#227)', () 
 
   /** The work approved at `abc123def`, behind the integration branch, which is at `base`. */
   function behind(
-    options: { conflict?: boolean; integrationExit?: number; baseExit?: number } = {},
+    options: {
+      conflict?: boolean
+      integrationExit?: number
+      baseExit?: number
+      documents?: boolean
+    } = {},
   ) {
     let merged = false
     let agentRan = false
@@ -8301,6 +8361,9 @@ describe('runTask merging the integration branch before integrating (#227)', () 
       sandbox: new FakeSandbox(
         changed((command) => {
           if (command.includes('rev-parse FETCH_HEAD')) return { stdout: `${base}\n` }
+          if (options.documents && command.includes('ls-files -z')) {
+            return { stdout: 'AGENTS.md\0src/truncate.js\0' }
+          }
           if (command.includes('merge-base --is-ancestor')) return { exitCode: 1 }
           if (command.includes('merge --no-edit')) {
             if (options.conflict) return { exitCode: 1, stdout: 'CONFLICT' }
@@ -8346,6 +8409,29 @@ describe('runTask merging the integration branch before integrating (#227)', () 
     const approvals = await getDb().select().from(review).where(eq(review.taskId, id))
     expect(approvals.at(-1)).toMatchObject({ sha: merge, verdict: 'approve' })
     expect(approvals.at(-1)!.summary).toContain('was clean')
+  })
+
+  it('keeps the approval, not the lens row stored after it, for the merge commit (#870)', async () => {
+    vi.stubEnv('FACTORY_LENS_MODE', 'trial')
+    await configured()
+    const id = await seedTask()
+    const world = behind({ documents: true })
+    const reviewer = reviewerSaying(
+      verdictJson('approve'),
+      verdictJson('changes', [{ severity: 'major', file: 'AGENTS.md', issue: 'stale table' }]),
+    )
+
+    const result = await runTask(deps(world.sandbox, { reviewer }), id)
+    vi.unstubAllEnvs()
+
+    expect(result).toMatchObject({ status: 'done', sha: merge })
+    const rows = await getDb().select().from(review).where(eq(review.taskId, id))
+    const approval = rows.find((r) => r.sha !== merge && !r.reviewer.startsWith('lens:'))!
+    expect(rows.some((r) => r.reviewer.startsWith('lens:'))).toBe(true)
+    const kept = rows.at(-1)!
+    expect(kept).toMatchObject({ sha: merge, verdict: 'approve', reviewer: approval.reviewer })
+    expect(kept.summary).toContain(approval.summary)
+    expect(kept.findings).toEqual(approval.findings)
   })
 
   it('fails the run, naming the check, when an integration check fails on the merge and passes on the base', async () => {

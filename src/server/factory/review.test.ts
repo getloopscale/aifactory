@@ -597,9 +597,20 @@ describe('git output readers', () => {
     expect(parseNameStatus('A\ta.js\nM\tb.js\nR100\told.js\tnew.js\n')).toEqual([
       { status: 'A', path: 'a.js' },
       { status: 'M', path: 'b.js' },
-      { status: 'R', path: 'new.js' },
+      { status: 'R', path: 'new.js', from: 'old.js' },
     ])
     expect(parseNameStatus('')).toEqual([])
+  })
+
+  it('reads the NUL-separated form, renames and unquoted paths included', () => {
+    expect(
+      parseNameStatus('A\0a.js\0R100\0.github/ci.yml\0docs/ci.yml\0M\0.github/ação.yml\0'),
+    ).toEqual([
+      { status: 'A', path: 'a.js' },
+      { status: 'R', path: 'docs/ci.yml', from: '.github/ci.yml' },
+      { status: 'M', path: '.github/ação.yml' },
+    ])
+    expect(parseNameStatus('\0\0M\0\0')).toEqual([])
   })
 
   it('reads the test script, and nothing from missing or broken JSON', () => {
@@ -851,18 +862,22 @@ describe('paths the builder may not touch', () => {
     }
   })
 
-  it('records a finding on .github as minor, and it alone does not ask for changes', () => {
+  it('keeps a blocking finding on .github blocking: it may report an edit the change made there (#866)', () => {
     const result = parseVerdict(
       answer({
         verdict: 'changes',
         summary: 's',
         findings: [
-          { severity: 'major', file: './.github/workflows/ci.yml', issue: 'wire the gate' },
+          {
+            severity: 'blocker',
+            file: './.github/workflows/ci.yml',
+            issue: 'the change edits the workflow',
+          },
         ],
       }),
     )
-    expect(result.findings[0]?.severity).toBe('minor')
-    expect(result.verdict).toBe('approve')
+    expect(result.findings[0]?.severity).toBe('blocker')
+    expect(result.verdict).toBe('changes')
   })
 
   it('keeps changes when another finding blocks', () => {
@@ -877,7 +892,7 @@ describe('paths the builder may not touch', () => {
       }),
     )
     expect(result.verdict).toBe('changes')
-    expect(result.findings.map((f) => f.severity)).toEqual(['minor', 'major'])
+    expect(result.findings.map((f) => f.severity)).toEqual(['major', 'major'])
   })
 
   it('treats a finding already minor on .github as follow-up too', () => {

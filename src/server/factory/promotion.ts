@@ -1,18 +1,18 @@
 import { createHash } from 'node:crypto'
 
-import { INTEGRATION_BRANCH, PRE_RELEASE_BRANCH } from './branches'
+import { PRE_RELEASE_BRANCH } from './branches'
 import { versionBranchFor } from './changesets'
 
 /** A pull request that promotes work one branch closer to a release. */
 export type Promotion = { head: string; base: string }
 
 /**
- * The promotion pull requests of a repository: the integration branch into the pre-release, the
+ * The promotion pull requests of a repository: its integration branch (`integrationBranch`) into the pre-release, the
  * pre-release into the release branch, and the Version Packages pull request of a repository that
  * publishes with changesets. A red check on any of them stops the release.
  */
-export const promotionPullRequests = (releaseBranch: string): Promotion[] => [
-  { head: INTEGRATION_BRANCH, base: PRE_RELEASE_BRANCH },
+export const promotionPullRequests = (integration: string, releaseBranch: string): Promotion[] => [
+  { head: integration, base: PRE_RELEASE_BRANCH },
   { head: PRE_RELEASE_BRANCH, base: releaseBranch },
   { head: versionBranchFor(releaseBranch), base: releaseBranch },
 ]

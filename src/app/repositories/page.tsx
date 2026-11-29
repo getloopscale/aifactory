@@ -95,6 +95,87 @@ function CommandsBox({
   )
 }
 
+/** The settings form as the owner edits it: text for the boxes, the choices as they are. */
+type Form = {
+  checks: string
+  integration: string
+  fixes: string
+  riskPatterns: string
+  domains: string
+  baseBranch: string
+  releaseBranch: string
+  linearTeam: string
+  linearLabel: string
+  ask: boolean
+  reviewPulls: boolean
+  harness: string
+  reviewer: string
+  release: string
+  image: 'default' | 'browser'
+  runLimit: string
+  atRisk: string
+  overdue: string
+}
+
+const formOf = (repo: RepositoryView): Form => ({
+  checks: formatChecks(repo.checks),
+  integration: formatChecks(repo.integrationChecks),
+  fixes: formatFixes(repo.fixes),
+  riskPatterns: formatFixes(repo.riskPatterns),
+  domains: formatDomains(repo.egress),
+  baseBranch: repo.baseBranch ?? '',
+  releaseBranch: repo.releaseBranch ?? '',
+  linearTeam: repo.linearTeamId ?? '',
+  linearLabel: repo.linearLabel ?? '',
+  ask: repo.askQuestions,
+  reviewPulls: repo.reviewExternalPulls,
+  harness: repo.harness ?? '',
+  reviewer: repo.reviewer ?? '',
+  release: repo.releaseMode ?? '',
+  image: repo.sandboxImage ?? 'default',
+  runLimit: repo.runLimitMinutes?.toString() ?? '',
+  atRisk: repo.leadTimeAtRiskMinutes?.toString() ?? '',
+  overdue: repo.leadTimeOverdueMinutes?.toString() ?? '',
+})
+
+const minutesOf = (text: string) => (text.trim() ? Number(text) : null)
+
+const orNull = (text: string) => text.trim() || null
+
+/** What each field of the form puts in the request. */
+const FIELDS: { [K in keyof Form]: (value: Form[K]) => Record<string, unknown> } = {
+  checks: (v) => {
+    const parsed = parseChecks(v)
+    return { checks: parsed.length > 0 ? parsed : null }
+  },
+  integration: (v) => ({ integrationChecks: parseChecks(v) }),
+  fixes: (v) => ({ fixes: parseFixes(v) }),
+  riskPatterns: (v) => ({ riskPatterns: parseFixes(v) }),
+  domains: (v) => ({ egress: parseDomains(v) }),
+  baseBranch: (v) => ({ baseBranch: orNull(v) }),
+  releaseBranch: (v) => ({ releaseBranch: orNull(v) }),
+  linearTeam: (v) => ({ linearTeamId: orNull(v) }),
+  linearLabel: (v) => ({ linearLabel: orNull(v) }),
+  ask: (v) => ({ askQuestions: v }),
+  reviewPulls: (v) => ({ reviewExternalPulls: v }),
+  harness: (v) => ({ harness: v || null }),
+  reviewer: (v) => ({ reviewer: v || null }),
+  release: (v) => ({ releaseMode: v || null }),
+  image: (v) => ({ sandboxImage: v }),
+  runLimit: (v) => ({ runLimitMinutes: minutesOf(v) }),
+  atRisk: (v) => ({ leadTimeAtRiskMinutes: minutesOf(v) }),
+  overdue: (v) => ({ leadTimeOverdueMinutes: minutesOf(v) }),
+}
+
+/** The request for the fields the owner changed, and only those. */
+function bodyOf(edits: Partial<Form>): Record<string, unknown> {
+  const body: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(edits) as [keyof Form, never][]) {
+    if (value !== undefined) Object.assign(body, FIELDS[key](value))
+  }
+  return body
+}
+
 function Settings({
   repo,
   agents,
@@ -106,32 +187,61 @@ function Settings({
 }) {
   const { t } = useCopy()
   const s = t.repositories.settings
-  const [checks, setChecks] = useState(formatChecks(repo.checks))
-  const [integration, setIntegration] = useState(formatChecks(repo.integrationChecks))
-  const [fixes, setFixes] = useState(formatFixes(repo.fixes))
-  const [riskPatterns, setRiskPatterns] = useState(formatFixes(repo.riskPatterns))
-  const [domains, setDomains] = useState(formatDomains(repo.egress))
-  const [baseBranch, setBaseBranch] = useState(repo.baseBranch ?? '')
-  const [releaseBranch, setReleaseBranch] = useState(repo.releaseBranch ?? '')
-  const [linearTeam, setLinearTeam] = useState(repo.linearTeamId ?? '')
-  const [linearLabel, setLinearLabel] = useState(repo.linearLabel ?? '')
-  const [ask, setAsk] = useState(repo.askQuestions)
-  const [reviewPulls, setReviewPulls] = useState(repo.reviewExternalPulls)
-  const [harness, setHarness] = useState(repo.harness ?? '')
-  const [reviewer, setReviewer] = useState(repo.reviewer ?? '')
-  const [release, setRelease] = useState(repo.releaseMode ?? '')
-  const [image, setImage] = useState<'default' | 'browser'>(repo.sandboxImage ?? 'default')
-  const [runLimit, setRunLimit] = useState(repo.runLimitMinutes?.toString() ?? '')
-  const [atRisk, setAtRisk] = useState(repo.leadTimeAtRiskMinutes?.toString() ?? '')
-  const [overdue, setOverdue] = useState(repo.leadTimeOverdueMinutes?.toString() ?? '')
+  // What the owner changed, by field. The rest of the form follows `repo`, so a change made elsewhere while the
+  // page is open shows here, and a save sends only these fields and never puts back what the form first loaded.
+  const [edits, setEdits] = useState<Partial<Form>>({})
+  const form: Form = { ...formOf(repo), ...edits }
+  const edit =
+    <K extends keyof Form>(key: K) =>
+    (value: Form[K]) =>
+      setEdits((current) => ({ ...current, [key]: value }))
+  const {
+    checks,
+    integration,
+    fixes,
+    riskPatterns,
+    domains,
+    baseBranch,
+    releaseBranch,
+    linearTeam,
+    linearLabel,
+    ask,
+    reviewPulls,
+    harness,
+    reviewer,
+    release,
+    image,
+    runLimit,
+    atRisk,
+    overdue,
+  } = form
+  const setChecks = edit('checks')
+  const setIntegration = edit('integration')
+  const setFixes = edit('fixes')
+  const setRiskPatterns = edit('riskPatterns')
+  const setDomains = edit('domains')
+  const setBaseBranch = edit('baseBranch')
+  const setReleaseBranch = edit('releaseBranch')
+  const setLinearTeam = edit('linearTeam')
+  const setLinearLabel = edit('linearLabel')
+  const setAsk = edit('ask')
+  const setReviewPulls = edit('reviewPulls')
+  const setHarness = edit('harness')
+  const setReviewer = edit('reviewer')
+  const setRelease = edit('release')
+  const setImage = edit('image')
+  const setRunLimit = edit('runLimit')
+  const setAtRisk = edit('atRisk')
+  const setOverdue = edit('overdue')
   const [message, setMessage] = useState<string>()
   const [busy, setBusy] = useState(false)
 
   async function save() {
     setBusy(true)
     setMessage(undefined)
+    const sent = edits
     try {
-      const minutes = runLimit.trim() ? Number(runLimit) : null
+      const minutes = minutesOf(runLimit)
       if (
         minutes !== null &&
         (!Number.isInteger(minutes) || minutes < MIN_RUN_MINUTES || minutes > MAX_RUN_MINUTES)
@@ -139,34 +249,24 @@ function Settings({
         setMessage(t.runLimit.invalid(MIN_RUN_MINUTES, MAX_RUN_MINUTES))
         return
       }
-      const limits = {
-        atRiskMinutes: atRisk.trim() ? Number(atRisk) : null,
-        overdueMinutes: overdue.trim() ? Number(overdue) : null,
-      }
-      if (leadTimeLimitsProblem(limits)) {
+      // The two limits are checked as the form shows them, even when only one of them is sent.
+      if (
+        leadTimeLimitsProblem({
+          atRiskMinutes: minutesOf(atRisk),
+          overdueMinutes: minutesOf(overdue),
+        })
+      ) {
         setMessage(t.leadTimeLimits.invalid(MIN_LEAD_TIME_MINUTES, MAX_LEAD_TIME_MINUTES))
         return
       }
-      const parsed = parseChecks(checks)
-      await put(`/api/panel/repositories/${repo.fullName}`, {
-        checks: parsed.length > 0 ? parsed : null,
-        integrationChecks: parseChecks(integration),
-        fixes: parseFixes(fixes),
-        riskPatterns: parseFixes(riskPatterns),
-        egress: parseDomains(domains),
-        baseBranch: baseBranch.trim() || null,
-        releaseBranch: releaseBranch.trim() || null,
-        linearTeamId: linearTeam.trim() || null,
-        linearLabel: linearLabel.trim() || null,
-        askQuestions: ask,
-        reviewExternalPulls: reviewPulls,
-        harness: harness || null,
-        reviewer: reviewer || null,
-        releaseMode: release || null,
-        runLimitMinutes: minutes,
-        sandboxImage: image,
-        leadTimeAtRiskMinutes: limits.atRiskMinutes,
-        leadTimeOverdueMinutes: limits.overdueMinutes,
+      await put(`/api/panel/repositories/${repo.fullName}`, bodyOf(sent))
+      // An edit made while the request was on its way is kept for the next save.
+      setEdits((current) => {
+        const left: Partial<Form> = { ...current }
+        for (const key of Object.keys(sent) as (keyof Form)[]) {
+          if (left[key] === sent[key]) delete left[key]
+        }
+        return left
       })
       setMessage(t.repositories.settings.saved)
       onSaved()

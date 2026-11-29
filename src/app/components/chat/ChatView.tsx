@@ -32,6 +32,9 @@ export function ChatView({ chatId }: { chatId?: string }) {
   const [loading, setLoading] = useState(chatId !== undefined && !handed)
   const [loadError, setLoadError] = useState(false)
   const [value, setValue] = useState('')
+  const [unsaved, setUnsaved] = useState(false)
+  // A conversation created by an attempt to keep it whose save then failed: the next attempt reuses it.
+  const created = useRef<string | undefined>(undefined)
   const { needsConnection, recheck: checkConnection } = useChatgptConnection(model)
 
   const agent = useAgent<{ message: string }>(AGENT_PATH[model], {
@@ -70,14 +73,25 @@ export function ChatView({ chatId }: { chatId?: string }) {
     }
   }, [chatId, handed])
 
-  /** Keeps the conversation: creates it the first time, and sends the owner to its address. */
+  /**
+   * Keeps the conversation: creates it the first time, and sends the owner to its address once it is saved.
+   * A request that fails leaves the answer on the page with a message; the next answer tries again.
+   */
   const keep = useCallback(async () => {
-    let target = chatId
-    if (!target) target = (await chatApi.create(model)).id
-    await chatApi.save(target, latest.current)
-    handOver(target, latest.current, model)
-    reload()
-    if (!chatId) void navigate(`/chat/${target}`, { replace: true })
+    try {
+      let target = chatId ?? created.current
+      if (!target) {
+        target = (await chatApi.create(model)).id
+        created.current = target
+      }
+      await chatApi.save(target, latest.current)
+      setUnsaved(false)
+      handOver(target, latest.current, model)
+      reload()
+      if (!chatId) void navigate(`/chat/${target}`, { replace: true })
+    } catch {
+      setUnsaved(true)
+    }
   }, [chatId, model, navigate, reload])
 
   const before = useRef(agent.status)
@@ -114,6 +128,11 @@ export function ChatView({ chatId }: { chatId?: string }) {
   const composer = (
     <div className="w-full">
       <Pending conversation={agent} />
+      {unsaved ? (
+        <p role="alert" className="mb-2 text-sm text-destructive">
+          {t.chat.notSaved}
+        </p>
+      ) : null}
       {needsConnection ? <ChatgptConnect onConnected={checkConnection} /> : null}
       <MessageBox
         value={value}

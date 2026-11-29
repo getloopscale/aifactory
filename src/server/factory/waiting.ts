@@ -7,7 +7,7 @@ import type { GithubApp } from '../github/app'
 import type { GithubApi, IssueComment } from '../github/pulls'
 
 import { FACTORY_SIGNATURE } from '../../shared/personas'
-import { enterStage } from './stages'
+import { enterStage, enterStageFrom } from './stages'
 
 /** Hidden in every comment the factory writes, so it never reads its own comment as an answer. */
 export const QUESTION_MARKER = '<!-- aifactory:question -->'
@@ -149,11 +149,14 @@ export async function pollAnswers(deps: PollDeps): Promise<PollResult> {
 
   for (const { q, repository, issueNumber } of open) {
     if (now.getTime() - q.askedAt.getTime() > deps.ttlMs) {
-      await enterStage(deps.db, q.taskId, 'failed', {
+      // The list was read before the calls to GitHub of the questions ahead of this one: a task that left
+      // `waiting` since (cancelled, or answered) is not failed, and its snapshot is not ours to free.
+      const failed = await enterStageFrom(deps.db, q.taskId, ['waiting'], 'failed', {
         failedAt: 'waiting',
         error: `nobody answered in ${Math.round(deps.ttlMs / 86_400_000)} days`,
         questionId: q.id,
       })
+      if (!failed) continue
       if (q.snapshotId) await deps.deleteSnapshot?.(q.snapshotId).catch(() => {})
       result.expired.push(q.id)
       continue

@@ -330,10 +330,12 @@ function PlanCard({
   repository,
   context,
   waiting,
+  onOpenFile,
 }: {
   sessionId: string
   row: Extract<Row, { type: 'plan' }>
   files: string[]
+  onOpenFile?: (path: string) => void
   repository: string
   /** What the assist of the revision box knows of the session; the plan's text goes before it. */
   context: string
@@ -369,7 +371,9 @@ function PlanCard({
   return (
     <section aria-label={c.title} className="space-y-2 rounded-lg border border-border bg-card p-3">
       <h3 className="text-sm font-semibold">{c.title}</h3>
-      <ChatMessageResponse text={linkPaths(row.text, files)} className="text-sm" />
+      <div onClick={linkClick(onOpenFile)}>
+        <ChatMessageResponse text={linkPaths(row.text, files)} className="text-sm" />
+      </div>
       {row.answer ? (
         <p className="text-xs text-muted-foreground">{c.answered[row.answer]}</p>
       ) : null}
@@ -462,6 +466,42 @@ export function mentionMatches(files: string[], query: string): string[] {
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Whether a link leads to another site over http(s): never for the panel's own origin or a relative link. */
+function otherOrigin(href: string): boolean {
+  try {
+    const url = new URL(href, window.location.href)
+    return /^https?:$/.test(url.protocol) && url.origin !== window.location.origin
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The click handler of an agent's text: a workspace file link opens the viewer (a malformed escape opens
+ * nothing), and a link to another site opens in a new tab, so a draft being typed in the panel is kept.
+ */
+export function linkClick(onOpenFile?: (path: string) => void) {
+  return (event: MouseEvent) => {
+    const link = (event.target as HTMLElement).closest('a')
+    const href = link?.getAttribute('href')
+    if (!href) return
+    if (href.startsWith(FILE_HREF)) {
+      if (!onOpenFile) return
+      event.preventDefault()
+      let path: string
+      try {
+        path = decodeURIComponent(href.slice(FILE_HREF.length))
+      } catch {
+        return
+      }
+      onOpenFile(path)
+    } else if (otherOrigin(href)) {
+      event.preventDefault()
+      window.open(link!.href, '_blank', 'noopener,noreferrer')
+    }
+  }
+}
 
 /**
  * Makes each path of the workspace that an agent's text names a link the viewer opens. Only a path from the
@@ -710,13 +750,7 @@ export function CodeConversation({
     return true
   }
   const sendOnEnter = enterSends(() => void send())
-  const openLink = (event: MouseEvent) => {
-    const link = (event.target as HTMLElement).closest('a')
-    const href = link?.getAttribute('href')
-    if (!href?.startsWith(FILE_HREF) || !onOpenFile) return
-    event.preventDefault()
-    onOpenFile(decodeURIComponent(href.slice(FILE_HREF.length)))
-  }
+  const openLink = linkClick(onOpenFile)
   const refusal = refuses(session.state) ? c.refused[session.state] : undefined
   const blocked = busy || refusal !== undefined
   // While a turn runs and nothing is typed, the box offers Stop; a typed message is sent to the running turn.
@@ -865,6 +899,7 @@ export function CodeConversation({
                 repository={session.repository}
                 context={context}
                 waiting={session.state === 'waiting_input'}
+                onOpenFile={onOpenFile}
               />
             ) : row.type === 'tools' ? (
               <Group key={row.seq} cards={row.cards} />

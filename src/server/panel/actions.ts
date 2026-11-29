@@ -93,6 +93,11 @@ async function requeue(
    * message is recorded in the same transaction, after checking under the task's lock that none waits for delivery.
    */
   conversation?: { text: string; messageId?: number },
+  /**
+   * An external effect that must follow the claim of the stage (retry's deletion of the branch): it runs only
+   * once the conditional update moved the task, and before its run is queued, so a refusal leaves it undone.
+   */
+  afterClaim?: () => Promise<void>,
 ): Promise<number | null> {
   return deps.inTransaction(async (tx, enqueueRun) => {
     // What a person's send-back clears is kept on its intake, so withdrawing it can give it back. It is read
@@ -138,6 +143,7 @@ async function requeue(
         `this task cannot be ${kind.endsWith('changes') ? 'sent back' : 'retried'} now`,
       )
     }
+    if (afterClaim) await afterClaim()
     if (kind === 'automatic_retry' || kind === 'automatic_changes') {
       // Nobody decided this one, so no decision is recorded in anybody's name: the intake says it was the
       // factory's own, and the count of these is what stops it after a few. Changes carry their note to
@@ -411,8 +417,9 @@ export async function withdrawSendBack(deps: ActionDeps, taskId: number) {
 }
 
 /**
- * Starts a failed or handed-over task again from the beginning. Its branch is deleted first (which
- * also closes its pull request), so the new run does not collide with the old one. A done task whose
+ * Starts a failed or handed-over task again from the beginning. Its branch is deleted (which also
+ * closes its pull request) once the stage is claimed and before the run is queued, so the new run does
+ * not collide with the old one, and a refused claim leaves the branch of the run that won it. A done task whose
  * pull request was never merged (GitHub refused it, as for a conflict with the base) is not delivered
  * either, so it may start again too.
  */
@@ -430,10 +437,22 @@ export async function retry(
     (stage) => stage !== 'done' || row.stage === 'done',
   )
   const { token } = await deps.github.installationToken(row.repository)
-  await deps.api.deleteBranch(row.repository, token, `factory/${row.issueNumber}`)
+  const deleteBranch = () =>
+    deps.api.deleteBranch(row.repository, token, `factory/${row.issueNumber}`)
   // The coordinator's retry is the factory's own: no decision in anybody's name, and it counts as automatic.
   const kind = options.automatic ? 'automatic_retry' : 'retry'
-  const decisionId = await requeue(deps, taskId, allowed, kind, '', row.headSha)
+  const decisionId = await requeue(
+    deps,
+    taskId,
+    allowed,
+    kind,
+    '',
+    row.headSha,
+    undefined,
+    false,
+    undefined,
+    deleteBranch,
+  )
   return { decisionId }
 }
 
@@ -813,7 +832,33 @@ export async function resolveFinding(
   if (!ALLOWED[action].includes(found.subject)) {
     throw new ActionRefused(`${action} is not something to do about a ${found.subject} finding`)
   }
+  // Claimed before its side effect, so two calls at once act once; the claim is given back when the action fails.
+  const claimedAt = new Date()
+  const claimed = await deps.db
+    .update(finding)
+    .set({ resolvedAt: claimedAt })
+    .where(and(eq(finding.id, findingId), isNull(finding.resolvedAt)))
+    .returning({ id: finding.id })
+  if (claimed.length === 0) throw new ActionRefused('this finding is not open')
+  try {
+    await act(deps, found, action, options)
+  } catch (error) {
+    await deps.db
+      .update(finding)
+      .set({ resolvedAt: null })
+      .where(and(eq(finding.id, findingId), eq(finding.resolvedAt, claimedAt)))
+    throw error
+  }
+  return { findingId }
+}
 
+/** The side effect of resolving a finding, once it is claimed. */
+async function act(
+  deps: ActionDeps,
+  found: typeof finding.$inferSelect,
+  action: FindingAction,
+  options: { automatic?: boolean },
+) {
   if (action === 'retry') {
     if (found.taskId === null) throw new ActionRefused('this finding has no task')
     await retry(deps, found.taskId, { fromFinding: true, automatic: options.automatic })
@@ -845,8 +890,6 @@ export async function resolveFinding(
       .returning({ id: watch.id })
     if (done.length === 0) throw new ActionRefused('this revert is no longer stuck')
   }
-  await deps.db.update(finding).set({ resolvedAt: new Date() }).where(eq(finding.id, findingId))
-  return { findingId }
 }
 
 /** What a person wrote on the pull request of work already integrated, which asks for a follow-up issue. */

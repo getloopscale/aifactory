@@ -1,6 +1,20 @@
 import { randomUUID } from 'node:crypto'
 
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  like,
+  lt,
+  notLike,
+  or,
+  sql,
+} from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { alias } from 'drizzle-orm/pg-core'
 
@@ -248,7 +262,7 @@ export async function sendMessage(sessionId: string, text: string): Promise<Mess
         .where(eq(codeSession.id, sessionId))
         .returning()
       // A message to a running turn stays unanswered: the pass is handed it live, or the turn that ends queues it.
-      if (session.state !== 'running') await enqueueTurn(client, sessionId, event!.seq)
+      if (session.state !== 'running') await enqueueTurn(client, sessionId, String(event!.seq))
       return { kind: 'sent' as const, event: event!, session: moved! }
     })
   } finally {
@@ -259,14 +273,22 @@ export async function sendMessage(sessionId: string, text: string): Promise<Mess
 function enqueueTurn(
   client: Parameters<ReturnType<typeof jobBackend>['enqueueInTransaction']>[0],
   sessionId: string,
-  seq: number,
+  key: string,
 ) {
   return jobBackend().enqueueInTransaction(client, {
     name: 'code-turn',
     input: { sessionId },
-    idempotencyKey: `code-turn-${sessionId}-${seq}`,
+    idempotencyKey: `code-turn-${sessionId}-${key}`,
   })
 }
+
+/**
+ * The key of a turn queued when another settles (it ended, failed, or its plan was rejected): named after the
+ * `state` event written in the same transaction, which no other job is named after. A key named after the pending
+ * message could be the key of the job still running, since a job takes the oldest unanswered message, not the one
+ * that queued it, and the insert of a key that exists does nothing (#861).
+ */
+export const followUpKey = (eventSeq: number) => `after-${eventSeq}`
 
 export type StopResult =
   | { kind: 'requested' }
@@ -315,12 +337,19 @@ const isEnding = (event: CodeTransitionEvent): event is Ending =>
 /** The `state` event a turn that ended, failed, or a session that ended writes, with the move it commits with. */
 export const endMarker = (event: Ending) => `end:${event}`
 
+/** How a turn settles: it ended, or it failed. */
+export type TurnEnding = 'turn_ended' | 'turn_failed'
+
 /**
- * Ends the running turn: the session goes `idle` and the stop mark is cleared, under the row's lock. A message
- * that arrived during the turn and was not handed to the pass is still unanswered: the session is queued for it
- * and its `code-turn` is queued, in the same transaction, so a message is never left without a turn nor given two.
+ * Ends the running turn: the session goes `idle` (`failed` for `turn_failed`) and the stop mark is cleared, under the
+ * row's lock. A message that arrived during the turn and was not handed to the pass is still unanswered: the session
+ * is queued for it and its `code-turn` is queued, in the same transaction, so a message is never left without a turn
+ * nor given two, whether the turn ended well or failed.
  */
-export async function endTurn(sessionId: string): Promise<{ queued: boolean } | undefined> {
+export async function endTurn(
+  sessionId: string,
+  ending: TurnEnding = 'turn_ended',
+): Promise<{ queued: boolean } | undefined> {
   const client = await getPool().connect()
   try {
     return await drizzle(client, { schema }).transaction(async (tx) => {
@@ -330,25 +359,40 @@ export async function endTurn(sessionId: string): Promise<{ queued: boolean } | 
         .where(eq(codeSession.id, sessionId))
         .for('update')
       if (!session) return undefined
-      const ended = transition(session.state, 'turn_ended')
+      const ended = transition(session.state, ending)
       if (ended.action !== 'move') return undefined
-      const pending = await unansweredMessage(sessionId, tx)
-      const next = pending ? transition(ended.state, 'message') : undefined
-      const state = next?.action === 'move' ? next.state : ended.state
-      await tx
-        .update(codeSession)
-        .set({ state, stopRequestedAt: null, updatedAt: sql`now()` })
-        .where(eq(codeSession.id, sessionId))
-      await insertEvent(tx, sessionId, { kind: 'state', content: endMarker('turn_ended') })
-      if (pending && next?.action === 'move') {
-        await enqueueTurn(client, sessionId, pending.seq)
-        return { queued: true }
-      }
-      return { queued: false }
+      const marker = await insertEvent(tx, sessionId, { kind: 'state', content: endMarker(ending) })
+      return queuePending(tx, client, sessionId, ended.state, marker.seq)
     })
   } finally {
     client.release()
   }
+}
+
+/**
+ * Moves the session to `state`, or to `queued` with the oldest unanswered message's `code-turn` queued when there is
+ * one, in the caller's transaction. `markerSeq` is the `state` event that settled the turn, which names the job.
+ */
+async function queuePending(
+  tx: Tx,
+  client: Parameters<typeof enqueueTurn>[0],
+  sessionId: string,
+  state: CodeState,
+  markerSeq: number,
+): Promise<{ queued: boolean }> {
+  const pending = await unansweredMessage(sessionId, tx)
+  const next = pending ? transition(state, 'message') : undefined
+  const queuedState = next?.action === 'move' ? next.state : undefined
+  await tx
+    .update(codeSession)
+    .set({
+      state: queuedState ?? state,
+      stopRequestedAt: null,
+      updatedAt: sql`clock_timestamp()`,
+    })
+    .where(eq(codeSession.id, sessionId))
+  if (queuedState) await enqueueTurn(client, sessionId, followUpKey(markerSeq))
+  return { queued: queuedState !== undefined }
 }
 
 /** The `state` event that says a plan was answered, and how. */
@@ -367,7 +411,7 @@ export type PlanAnswerResult =
  * only the session's last plan may be answered: a second answer finds the session no longer waiting, a stale
  * `planSeq` finds another plan. The answer is a `state` event; accept (mode `code`, the plan as the message) and
  * revise (the owner's text, mode unchanged) store the message and queue its `code-turn` in the same transaction,
- * reject queues nothing and returns the session to `idle`.
+ * reject returns the session to `idle`, or queues the turn of a message that arrived during the plan turn.
  */
 export async function answerPlan(
   sessionId: string,
@@ -400,7 +444,7 @@ export async function answerPlan(
           state: session.state,
         }
       }
-      await insertEvent(tx, sessionId, {
+      const answered = await insertEvent(tx, sessionId, {
         kind: 'state',
         content: planAnswerMarker(plan.seq, input.answer),
       })
@@ -410,6 +454,12 @@ export async function answerPlan(
       const event = message
         ? await insertEvent(tx, sessionId, { kind: 'user_message', content: message })
         : undefined
+      if (!event) {
+        // A message that arrived during the plan turn waited for the answer; a rejection leaves it the next turn.
+        const { queued } = await queuePending(tx, client, sessionId, outcome.state, answered.seq)
+        const [moved] = await tx.select().from(codeSession).where(eq(codeSession.id, sessionId))
+        return { kind: 'answered' as const, session: moved!, queued }
+      }
       const [moved] = await tx
         .update(codeSession)
         .set({
@@ -419,14 +469,8 @@ export async function answerPlan(
         })
         .where(eq(codeSession.id, sessionId))
         .returning()
-      if (event) {
-        await jobBackend().enqueueInTransaction(client, {
-          name: 'code-turn',
-          input: { sessionId },
-          idempotencyKey: `code-turn-${sessionId}-${event.seq}`,
-        })
-      }
-      return { kind: 'answered' as const, session: moved!, queued: event !== undefined }
+      await enqueueTurn(client, sessionId, String(event.seq))
+      return { kind: 'answered' as const, session: moved!, queued: true }
     })
   } finally {
     client.release()
@@ -474,13 +518,16 @@ export const CLAIM_STALE_MS = 10 * 60_000
 
 /**
  * The oldest user message no turn took: one that no `state` event names (`turn:<seq>`). A message that arrived while
- * a turn ran is still unanswered when that turn ends, whatever events were written after it.
+ * a turn ran is still unanswered when that turn ends, whatever events were written after it. The answer to a plan
+ * (accepted or revised: the message `answerPlan` writes right after its `plan:` marker) goes first, so a message that
+ * waited behind the plan does not take the turn the answer queued (#861); it is answered by the turn after.
  */
 export async function unansweredMessage(
   sessionId: string,
   db: Pick<Database, 'select'> = getDb(),
 ): Promise<CodeEvent | undefined> {
   const marker = alias(codeEvent, 'marker')
+  const answer = alias(codeEvent, 'answer')
   const [row] = await db
     .select({ event: codeEvent })
     .from(codeEvent)
@@ -492,6 +539,16 @@ export async function unansweredMessage(
         eq(marker.content, sql`'turn:' || ${codeEvent.seq}::text`),
       ),
     )
+    .leftJoin(
+      answer,
+      and(
+        eq(answer.sessionId, codeEvent.sessionId),
+        eq(answer.kind, 'state'),
+        eq(answer.seq, sql`${codeEvent.seq} - 1`),
+        like(answer.content, 'plan:%'),
+        notLike(answer.content, '%:reject'),
+      ),
+    )
     .where(
       and(
         eq(codeEvent.sessionId, sessionId),
@@ -499,15 +556,49 @@ export async function unansweredMessage(
         isNull(marker.seq),
       ),
     )
-    .orderBy(asc(codeEvent.seq))
+    .orderBy(sql`${answer.seq} is null`, asc(codeEvent.seq))
     .limit(1)
   return row?.event
+}
+
+/** The error a session whose turn's worker went away with no message waiting is left with. */
+export const LOST_WORKER =
+  'The worker running this turn stopped answering, so the turn was ended. Send a message to try again.'
+
+/** What a claim does with a session: wait, take the message, end a lost turn, or nothing. */
+export type ClaimStep =
+  | { kind: 'busy' }
+  | { kind: 'claim'; state: CodeState }
+  | { kind: 'lost'; state: CodeState }
+  | { kind: 'nothing' }
+
+/**
+ * Decides a claim over the session's state, how long ago its row was touched and whether a message waits. A
+ * `starting` or `running` claim untouched for `CLAIM_STALE_MS` is given back; when no message waits (its turn
+ * already marked it), the turn is failed, so the session takes a message again instead of staying `running`.
+ */
+export function claimStep(state: CodeState, idleMs: number, hasMessage: boolean): ClaimStep {
+  let current = state
+  if (state === 'starting' || state === 'running') {
+    if (idleMs < CLAIM_STALE_MS) return { kind: 'busy' }
+    const released = transition(state, 'turn_released')
+    if (released.action !== 'move') return { kind: 'busy' }
+    if (!hasMessage) {
+      const failed = transition(state, 'turn_failed')
+      return failed.action === 'move' ? { kind: 'lost', state: failed.state } : { kind: 'busy' }
+    }
+    current = released.state
+  }
+  const outcome = transition(current, 'turn_started')
+  if (!hasMessage || outcome.action !== 'move') return { kind: 'nothing' }
+  return { kind: 'claim', state: outcome.state }
 }
 
 /**
  * Takes the session's turn: under the row's lock, a `queued` session with an unanswered message moves to
  * `starting` through `transitions.ts`. The state is the writer claim, so two jobs never both get it. A claim
- * nothing touched for `CLAIM_STALE_MS` belongs to a worker that is gone: it is given back first.
+ * nothing touched for `CLAIM_STALE_MS` belongs to a worker that is gone: it is given back first, and when its
+ * message was already marked, the turn is failed with an `error` event saying why, in the same transaction.
  */
 export async function claimTurn(sessionId: string, now = new Date()): Promise<Claim> {
   return getDb().transaction(async (tx) => {
@@ -519,22 +610,19 @@ export async function claimTurn(sessionId: string, now = new Date()): Promise<Cl
     if (!session) return { kind: 'nothing' }
     // While a pull request is being opened from the workspace, no turn writes to it: the job queues itself again.
     if (!(await pullRequestUnlocked(tx, sessionId))) return { kind: 'busy' }
-    let state = session.state
-    if (state === 'starting' || state === 'running') {
-      if (now.getTime() - session.updatedAt.getTime() < CLAIM_STALE_MS) return { kind: 'busy' }
-      const released = transition(state, 'turn_released')
-      if (released.action !== 'move') return { kind: 'busy' }
-      state = released.state
-    }
     const message = await unansweredMessage(sessionId, tx)
-    const outcome = transition(state, 'turn_started')
-    if (!message || outcome.action !== 'move') return { kind: 'nothing' }
+    const idleMs = now.getTime() - session.updatedAt.getTime()
+    const step = claimStep(session.state, idleMs, message !== undefined)
+    if (step.kind === 'busy' || step.kind === 'nothing') return { kind: step.kind }
     const [moved] = await tx
       .update(codeSession)
-      .set({ state: outcome.state, stopRequestedAt: null, updatedAt: sql`now()` })
+      .set({ state: step.state, stopRequestedAt: null, updatedAt: sql`now()` })
       .where(eq(codeSession.id, sessionId))
       .returning()
-    return { kind: 'claimed', session: moved!, message }
+    if (step.kind === 'claim') return { kind: 'claimed', session: moved!, message: message! }
+    await insertEvent(tx, sessionId, { kind: 'error', content: LOST_WORKER })
+    await insertEvent(tx, sessionId, { kind: 'state', content: endMarker('turn_failed') })
+    return { kind: 'nothing' }
   })
 }
 
@@ -562,6 +650,45 @@ export async function moveSession(
     if (isEnding(event))
       await insertEvent(tx, sessionId, { kind: 'state', content: endMarker(event) })
     return outcome.state
+  })
+}
+
+/** The state a held turn (`starting` or `running`) fails to, or undefined for a session that holds no turn. */
+function failedState(state: CodeState): CodeState | undefined {
+  if (state !== 'starting' && state !== 'running') return undefined
+  const failed = transition(state, 'turn_failed')
+  return failed.action === 'move' ? failed.state : undefined
+}
+
+/** Writes the turn marker of the oldest unanswered message, when there is one. */
+async function markUnanswered(tx: Tx, sessionId: string) {
+  const message = await unansweredMessage(sessionId, tx)
+  if (message) await insertEvent(tx, sessionId, { kind: 'state', content: turnMarker(message.seq) })
+}
+
+/**
+ * Fails the turn a worker that stopped held, when its job is delivered again: the session leaves `starting` or
+ * `running` as `failed` with `reason` as its error, instead of the message being run a second time. A turn still in
+ * `starting` had not marked its message yet, so the marker is written here and the next message is not held behind
+ * it; a `running` one wrote it when it started. Answers whether the session moved. Under the row's lock.
+ */
+export async function failStoppedTurn(sessionId: string, reason: string): Promise<boolean> {
+  return getDb().transaction(async (tx) => {
+    const [session] = await tx
+      .select({ state: codeSession.state })
+      .from(codeSession)
+      .where(eq(codeSession.id, sessionId))
+      .for('update')
+    const failed = session && failedState(session.state)
+    if (!failed) return false
+    if (session.state === 'starting') await markUnanswered(tx, sessionId)
+    await insertEvent(tx, sessionId, { kind: 'error', content: reason })
+    await tx
+      .update(codeSession)
+      .set({ state: failed, stopRequestedAt: null, updatedAt: sql`now()` })
+      .where(eq(codeSession.id, sessionId))
+    await insertEvent(tx, sessionId, { kind: 'state', content: endMarker('turn_failed') })
+    return true
   })
 }
 

@@ -7,7 +7,10 @@ import * as schema from '../db/schema'
 
 import { openFollowUpIssue, requestChanges } from '../panel/actions'
 import { githubAppFromEnv } from '../factory/deps'
+import { fetchIssue } from '../github/issues'
 import { createIssuesApi } from '../github/issues-api'
+
+import { currentIssueOf, type IssueReader } from './current-issue'
 
 import type { Reactions } from './pull-request'
 import { recordDelivery, type Delivery } from './record'
@@ -20,6 +23,7 @@ export async function recordAndQueue(
   delivery: Delivery,
   queue: QueueClient,
   followUp: Reactions['followUp'] = fileFollowUp,
+  readIssue: IssueReader = readGithubIssue,
 ) {
   const client = await getPool().connect()
   try {
@@ -51,6 +55,8 @@ export async function recordAndQueue(
           { reviewId },
           { idempotencyKey: `external-review-${reviewId}` },
         ),
+      // A delivery that takes an issue or cancels its task is checked against the issue as it is now.
+      readIssue,
     )
     return result
   } finally {
@@ -61,3 +67,9 @@ export async function recordAndQueue(
 /** Files the follow-up on GitHub, on a connection of its own: the claim it keeps must outlive a rolled back delivery. */
 export const fileFollowUp: Reactions['followUp'] = (request) =>
   openFollowUpIssue({ db: getDb(), github: githubAppFromEnv(), issues: createIssuesApi() }, request)
+
+/** Reads an issue as it is now, with a token scoped to its repository, through the rate gate (`fetchIssue`). */
+export const readGithubIssue: IssueReader = async (repository, issueNumber) => {
+  const { token } = await githubAppFromEnv().installationToken(repository)
+  return currentIssueOf(repository, await fetchIssue(repository, issueNumber, token))
+}

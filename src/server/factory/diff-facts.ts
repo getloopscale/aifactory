@@ -5,6 +5,7 @@ import { MAX_PATHS, parseNumstat, type ChangeSize } from './change-size'
 import { changesetPackages, isChangesetFile } from './changesets'
 import {
   changedGateScripts,
+  changedPaths,
   changedInstallScripts,
   diffGuards,
   parseNameStatus,
@@ -64,8 +65,7 @@ export async function diffFacts(
 ): Promise<DiffFacts> {
   const git = `git -C ${repoDir}`
   const base = (await must(backend, `${git} merge-base ${input.baseSha} HEAD`)).stdout.trim()
-  const nameStatus = (await must(backend, `${git} diff --name-status ${base} HEAD`)).stdout
-  const changes = parseNameStatus(nameStatus)
+  const changes = parseNameStatus((await must(backend, nameStatusCommand(git, base))).stdout)
   const baseManifest = await showManifest(backend, git, base, 'package.json')
   const headManifest = await showManifest(backend, git, 'HEAD', 'package.json')
   // Fixed pathspecs only: no path the agent wrote reaches the shell.
@@ -91,10 +91,7 @@ export async function diffFacts(
   const paths = changes.map((change) => change.path)
   const required = await requiredByChecks(backend, git, base, input.checkRuns ?? [])
   const unplanned = input.plan ? unplannedFiles(paths, input.plan) : []
-  const touched = nameStatus
-    .split('\n')
-    .flatMap((line) => line.split('\t').slice(1))
-    .filter((path) => path !== '')
+  const touched = changedPaths(changes)
   const gateScripts = await manifestScripts(backend, git, base, touched)
   const numstat = await must(backend, `${git} diff --numstat --no-color --no-renames ${base} HEAD`)
   const measured = parseNumstat(numstat.stdout)
@@ -107,6 +104,14 @@ export async function diffFacts(
     size,
     gateScripts,
   }
+}
+
+/**
+ * The changed files from `base` to HEAD, NUL-separated: git then prints every path as it is, where its default
+ * quotes and escapes one with a non-ASCII character, and a rename keeps its old path next to the new one.
+ */
+function nameStatusCommand(git: string, base: string): string {
+  return `${git} diff --name-status -z ${base} HEAD`
 }
 
 /** The file at `rev:path`, or nothing when git has none there. */
@@ -171,7 +176,7 @@ export async function securityFloor(
   const added = await must(backend, `${git} diff -U0 --no-color --no-renames ${base} HEAD`)
   const touched =
     paths ??
-    parseNameStatus((await must(backend, `${git} diff --name-status ${base} HEAD`)).stdout).map(
+    parseNameStatus((await must(backend, nameStatusCommand(git, base))).stdout).map(
       (change) => change.path,
     )
   return [...secretsAdded(added.stdout), ...(await auditBlockers(backend, repoDir, base, touched))]

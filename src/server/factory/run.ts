@@ -318,6 +318,8 @@ export class Run {
   private securityEarlier: Finding[] = []
   /** The lenses' send-backs so far, what they found before, and the blocking findings left for the pull request (#548). */
   private lensReworks = 0
+  /** Reworks for failing checks so far: their own budget, never the review's rounds (#347). */
+  private checkReworks = 0
   private lensEarlier: Finding[] = []
   private lensNotes: Finding[] = []
 
@@ -424,10 +426,16 @@ export class Run {
       throw error
     }
     this.sessionStartedAt = Date.now()
-    const sandbox = await Run.withFreshCredentials(this.c, restored, this.spec.egress)
+    // Owned by the run before the credentials, so a mint that throws leaves it for the job to stop.
+    state.sandbox = restored
+    let sandbox: IsolatedSandbox
+    try {
+      sandbox = await Run.withFreshCredentials(this.c, restored, this.spec.egress)
+    } finally {
+      // The snapshot did its job; keeping it only costs storage.
+      await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
+    }
     state.sandbox = sandbox
-    // The snapshot did its job; keeping it only costs storage.
-    await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
     this.feed = await KnowledgeFeed.open(deps.knowledge, sandbox.backend, this.c.row.repository, {
       taskId,
     })
@@ -679,6 +687,8 @@ export class Run {
   /**
    * A send-back for a conflict with the integration branch is told which files git finds in conflict. When
    * git cannot say, the agent keeps the note as it was: a guessed list would send it to the wrong files.
+   * The context is changed in place, never copied: the GitHub renewal writes its tokens on this object, and a
+   * copy would keep the first token for the whole run (getloopscale/aifactory#869).
    */
   private static async withConflictFiles(
     c: RunContext,
@@ -690,13 +700,11 @@ export class Run {
     if (!c.continuation || !feedback?.startsWith(CONFLICT_NOTE_OPENING)) return c
     try {
       const files = await conflictingFiles(backend, `git -C ${repoDir}`, baseSha)
-      return {
-        ...c,
-        continuation: { ...c.continuation, feedback: withConflictFiles(feedback, files) },
-      }
+      c.continuation = { ...c.continuation, feedback: withConflictFiles(feedback, files) }
     } catch {
-      return c
+      // The note stays as it was.
     }
+    return c
   }
 
   private static async checkout(c: RunContext, backend: SandboxBackend) {
@@ -894,39 +902,80 @@ export class Run {
     if (!this.sessionId) {
       throw new StageFailure(`the agent asked a question but gave no session to resume: ${text}`)
     }
+    const sessionId = this.sessionId
     state.current = 'waiting'
     const snapshotId = await this.sandbox.snapshot()
     let commentId: string
     try {
-      commentId = await api.commentOnIssue(
-        row.repository,
-        this.c.token,
-        row.issueNumber,
-        questionComment(taskId, text),
-      )
+      // The row first and the comment after, in one transaction: a row that cannot be stored posts no question
+      // nobody would read the answer to, and a comment that fails leaves no row.
+      commentId = await deps.db.transaction(async (tx) => {
+        const [{ id }] = await tx
+          .insert(questionTable)
+          .values({
+            taskId,
+            body: text,
+            commentId: '',
+            snapshotId,
+            sessionId,
+            harness: this.builder.name,
+            repoDir: this.repoDir,
+            baseSha: this.baseSha,
+            attempt,
+            costUsd: this.cost,
+          })
+          .returning({ id: questionTable.id })
+        const posted = await api.commentOnIssue(
+          row.repository,
+          this.c.token,
+          row.issueNumber,
+          questionComment(taskId, text),
+        )
+        await tx.update(questionTable).set({ commentId: posted }).where(eq(questionTable.id, id))
+        return posted
+      })
     } catch (error) {
       await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
       throw error
     }
-    await deps.db.insert(questionTable).values({
-      taskId,
-      body: text,
-      commentId,
-      snapshotId,
-      sessionId: this.sessionId,
-      harness: this.builder.name,
-      repoDir: this.repoDir,
-      baseSha: this.baseSha,
-      attempt,
-      costUsd: this.cost,
-    })
     await enterRunStage(deps.db, taskId, 'waiting', {
       question: text,
       commentId,
       attempt,
       costUsd: this.cost,
+      budgets: this.budgets(),
     })
     throw new Asked({ status: 'waiting', question: text })
+  }
+
+  /** The rework budgets spent so far, kept with a question so the resumed run does not get them again (#874). */
+  private budgets(): ReworkBudgets {
+    return {
+      checkReworks: this.checkReworks,
+      securityReworks: this.securityReworks,
+      securitySeen: [...this.securitySeen],
+      lensReworks: this.lensReworks,
+    }
+  }
+
+  /**
+   * Puts back the budgets the run spent before it asked the question it resumes from, read from the `waiting`
+   * event of that question. A question asked before the budgets were kept leaves them at zero.
+   */
+  private async restoreBudgets(resuming: Parked): Promise<void> {
+    const rows = await this.c.deps.db
+      .select()
+      .from(stageEvent)
+      .where(and(eq(stageEvent.taskId, this.c.taskId), eq(stageEvent.stage, 'waiting')))
+      .orderBy(desc(stageEvent.id))
+    const asked = rows.find(
+      (r) => (r.detail as { commentId?: unknown } | null)?.commentId === resuming.commentId,
+    )
+    const kept = budgetsOf(asked?.detail)
+    this.checkReworks = kept.checkReworks
+    this.securityReworks = kept.securityReworks
+    for (const key of kept.securitySeen) this.securitySeen.add(key)
+    this.lensReworks = kept.lensReworks
   }
 
   /** The facts the builder left with `LEARNED:`, kept for the knowledge base of this project. */
@@ -1133,6 +1182,7 @@ export class Run {
     if (guided !== undefined) return this.guidedPass(guided, timeoutMs)
     if (resuming) {
       if (!builder.resume) throw new StageFailure(`${builder.name} cannot resume a session`)
+      await this.restoreBudgets(resuming)
       await enterRunStage(deps.db, taskId, 'build', {
         ...agentFacts(builder),
         attempt: resuming.attempt,
@@ -1978,7 +2028,7 @@ export class Run {
     const [last] = await deps.db
       .select()
       .from(reviewTable)
-      .where(eq(reviewTable.taskId, taskId))
+      .where(and(eq(reviewTable.taskId, taskId), notLike(reviewTable.reviewer, `${LENS_PREFIX}%`)))
       .orderBy(desc(reviewTable.id))
       .limit(1)
     if (!last) return
@@ -2944,11 +2994,11 @@ export class Run {
     let reviewed: Reviewed | undefined
     // The checks that failed on the commit before, while they keep failing.
     let failedBefore: CheckResult[] | undefined
-    // Reworks for failing checks have their own budget: they never use up the review's rounds (#347).
-    let checkReworks = 0
     for (let attempt = this.c.resuming?.attempt ?? 1; ; attempt++) {
       const canRework =
-        checkReworks < MAX_CHECK_REWORKS && this.builder.resume !== undefined && !!this.sessionId
+        this.checkReworks < MAX_CHECK_REWORKS &&
+        this.builder.resume !== undefined &&
+        !!this.sessionId
       const fixed = await this.applyFixes(sha, { attempt })
       sha = fixed.sha
       const checked = await this.verify(sha, attempt, { publish: true, fixed })
@@ -2966,7 +3016,7 @@ export class Run {
         // A builder that changed nothing said the failure is not its change's: a timeout, often, and then the
         // checks run again on the same commit, within the same attempts. When the failing checks fail on the
         // integration branch too, the failure is the base's, and no rework fixes it (#219).
-        checkReworks += 1
+        this.checkReworks += 1
         const reworked = await this.rework(attempt + 1, [], failed)
         if (reworked === undefined) await this.refuseRedBase(failed)
         sha = reworked ?? sha
@@ -3007,6 +3057,29 @@ export class Run {
       }
       return this.handOver(sha, attempt, checked.here, outcome, counts)
     }
+  }
+}
+
+/** The rework budgets a run has spent, as a `waiting` event keeps them. */
+export interface ReworkBudgets {
+  checkReworks: number
+  securityReworks: number
+  securitySeen: string[]
+  lensReworks: number
+}
+
+const count = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
+
+/** The budgets a `waiting` event kept, or none spent when it kept none (a question asked before #874). */
+export function budgetsOf(detail: unknown): ReworkBudgets {
+  const kept = (detail as { budgets?: Record<string, unknown> } | null | undefined)?.budgets ?? {}
+  const seen = Array.isArray(kept.securitySeen) ? kept.securitySeen : []
+  return {
+    checkReworks: count(kept.checkReworks),
+    securityReworks: count(kept.securityReworks),
+    securitySeen: seen.filter((key): key is string => typeof key === 'string'),
+    lensReworks: count(kept.lensReworks),
   }
 }
 

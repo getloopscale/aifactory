@@ -1,6 +1,16 @@
+import { PgDialect } from 'drizzle-orm/pg-core'
+import type { SQL } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 
-import { ActionRefused, conflictNote, rerunChecksOf, type RerunApi } from './actions'
+import {
+  ActionRefused,
+  conflictNote,
+  rerunChecksOf,
+  resolveFinding,
+  retry,
+  type ActionDeps,
+  type RerunApi,
+} from './actions'
 import { bareSha } from '../coordinator/apply'
 
 describe('conflictNote', () => {
@@ -97,5 +107,169 @@ describe('the follow-up of a pull request review', () => {
     expect(linear.title + linear.body).not.toContain('-3')
     expect(followUpText({ ...base, issueNumber: -3 }).body).not.toContain('-3')
     expect(followUpText({ ...base, issueNumber: 7 }).title).toContain('#7')
+  })
+})
+
+describe('resolveFinding', () => {
+  /**
+   * One open snapshot finding. Each statement runs whole, as Postgres runs it, so two calls interleave only
+   * between statements; an update applies only when its condition holds on the row as it is then.
+   */
+  function store() {
+    const row = {
+      id: 1,
+      subject: 'snapshot',
+      ref: 'snap-1',
+      taskId: null,
+      resolvedAt: null as Date | null,
+    }
+    const conditions: string[] = []
+    const sqlOf = (cond: SQL) => new PgDialect().sqlToQuery(cond)
+    const db = {
+      select: () => ({ from: () => ({ where: async () => [{ ...row }] }) }),
+      update: () => ({
+        set: (values: { resolvedAt: Date | null }) => {
+          const apply = (cond: SQL) => {
+            const { sql, params } = sqlOf(cond)
+            conditions.push(sql)
+            const open = sql.includes('"resolved_at" is null')
+            const holds = open
+              ? row.resolvedAt === null
+              : sql.includes('"resolved_at" = ')
+                ? row.resolvedAt?.getTime() === new Date(params[1] as string).getTime()
+                : true
+            if (holds) row.resolvedAt = values.resolvedAt
+            return holds ? [{ id: row.id }] : []
+          }
+          return {
+            where: (cond: SQL) => {
+              const result = apply(cond)
+              return Object.assign(Promise.resolve(result), {
+                returning: async () => result,
+              })
+            },
+          }
+        },
+      }),
+    }
+    return { row, db, conditions }
+  }
+
+  const depsWith = (db: unknown, deleteSnapshot: ActionDeps['deleteSnapshot']) =>
+    ({ db, deleteSnapshot }) as unknown as ActionDeps
+
+  it('acts once when two calls resolve the same finding at the same time', async () => {
+    const { row, db } = store()
+    const deleted: string[] = []
+    const deps = depsWith(db, async (id) => {
+      deleted.push(id)
+    })
+
+    const results = await Promise.allSettled([
+      resolveFinding(deps, 1, 'delete_snapshot'),
+      resolveFinding(deps, 1, 'delete_snapshot'),
+    ])
+
+    expect(deleted).toEqual(['snap-1'])
+    expect(results.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult
+    expect(refused.reason).toBeInstanceOf(ActionRefused)
+    expect(row.resolvedAt).not.toBeNull()
+  })
+
+  it('claims the finding only while it is open, before its side effect', async () => {
+    const { db, conditions } = store()
+    let claimedFirst = false
+    const deps = depsWith(db, async () => {
+      claimedFirst = conditions.some((c) => c.includes('"resolved_at" is null'))
+    })
+    await resolveFinding(deps, 1, 'delete_snapshot')
+    expect(claimedFirst).toBe(true)
+  })
+
+  it('leaves the finding open when its action fails, so it can be tried again', async () => {
+    const { row, db } = store()
+    let fail = true
+    const deps = depsWith(db, async () => {
+      if (fail) throw new Error('provider down')
+    })
+
+    await expect(resolveFinding(deps, 1, 'delete_snapshot')).rejects.toThrow('provider down')
+    expect(row.resolvedAt).toBeNull()
+
+    fail = false
+    await expect(resolveFinding(deps, 1, 'delete_snapshot')).resolves.toEqual({ findingId: 1 })
+    expect(row.resolvedAt).not.toBeNull()
+  })
+
+  it('refuses an action the finding does not allow without claiming it', async () => {
+    const { row, db, conditions } = store()
+    await expect(
+      resolveFinding(
+        depsWith(db, async () => undefined),
+        1,
+        'resume',
+      ),
+    ).rejects.toThrow(ActionRefused)
+    expect(conditions).toEqual([])
+    expect(row.resolvedAt).toBeNull()
+  })
+})
+
+describe('retry', () => {
+  /** A query of any shape that ends in `rows`: every step returns the chain, and awaiting it gives the rows. */
+  const chain = (rows: () => unknown[]): unknown =>
+    new Proxy(() => undefined, {
+      get: (_t, key) =>
+        key === 'then'
+          ? (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
+              Promise.resolve().then(rows).then(resolve, reject)
+          : () => chain(rows),
+    })
+
+  const setup = (opts: { claimed: boolean; deleteFails?: boolean }) => {
+    const seen: string[] = []
+    const row = { id: 7, stage: 'failed', repository: 'o/r', issueNumber: 42, headSha: 'abc' }
+    const tx = {
+      update: () => {
+        seen.push('claim')
+        return chain(() => (opts.claimed ? [{ id: 7 }] : []))
+      },
+      insert: () => chain(() => [{ id: 3 }]),
+      select: () => chain(() => []),
+    }
+    const deps = {
+      db: { select: () => chain(() => [row]) },
+      github: { installationToken: async () => ({ token: 't' }) },
+      api: {
+        deleteBranch: async (_r: string, _t: string, branch: string) => {
+          seen.push(`delete ${branch}`)
+          if (opts.deleteFails) throw new Error('GitHub refused')
+        },
+      },
+      inTransaction: async (work: (tx: never, enqueue: unknown) => Promise<unknown>) =>
+        work(tx as never, async () => {
+          seen.push('queue')
+        }),
+    } as unknown as ActionDeps
+    return { deps, seen }
+  }
+
+  it('refuses a stale stage without deleting the branch', async () => {
+    const { deps, seen } = setup({ claimed: false })
+    await expect(retry(deps, 7)).rejects.toThrow(ActionRefused)
+    expect(seen).toEqual(['claim'])
+  })
+
+  it('claims the stage before deleting the branch and queueing the run', async () => {
+    const { deps, seen } = setup({ claimed: true })
+    await expect(retry(deps, 7)).resolves.toEqual({ decisionId: 3 })
+    expect(seen).toEqual(['claim', 'delete factory/42', 'queue'])
+  })
+
+  it('does not queue a run when the branch cannot be deleted', async () => {
+    const { deps, seen } = setup({ claimed: true, deleteFails: true })
+    await expect(retry(deps, 7)).rejects.toThrow('GitHub refused')
+    expect(seen).toEqual(['claim', 'delete factory/42'])
   })
 })
