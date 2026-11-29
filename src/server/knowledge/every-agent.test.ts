@@ -80,6 +80,21 @@ const ONE_ROUND_FILES = [
 ]
 
 /**
+ * Every tool the factory defines (`tool('<name>')` under `agents/tools/`) whose name cannot be a plain word: a prompt
+ * may say "propose", never "task_checks".
+ */
+function toolNames(): string[] {
+  return sources('src/server/agents/tools').flatMap((f) =>
+    [...f.text.matchAll(/\btool\('([a-z]+_[a-z_]+)'\)/g)].map((m) => m[1]!),
+  )
+}
+
+/** The tools a prompt names, as whole words. */
+function namedTools(system: string, names: string[]): string[] {
+  return names.filter((name) => new RegExp(`\\b${name}\\b`).test(system))
+}
+
+/**
  * The knowledge base is part of what an agent is, not something each one may opt into: whatever agent the
  * factory runs, in a sandbox or in the panel, reads the same base. These tests fail when an agent is added
  * that would not.
@@ -110,6 +125,20 @@ describe('every agent of the factory reads the knowledge base', () => {
       expect(assistantSystem(spec)).toBe(spec.system)
       expect(spec.system).not.toMatch(/knowledge base|knowledge_search|knowledge_read/i)
     }
+  })
+
+  it('in the panel: an assistant that answers in one round declares no tool and its prompt names none (#1047)', () => {
+    const names = toolNames()
+    expect(names).toEqual(
+      expect.arrayContaining(['task_checks', 'knowledge_search', 'history_read']),
+    )
+    for (const spec of ONE_ROUND_SPECS) {
+      expect(spec.tools).toEqual({})
+      expect(namedTools(spec.system, names)).toEqual([])
+      expect(spec.system).not.toMatch(/\byour tools\b|\bwith (the|your) tools?\b/i)
+    }
+    expect(namedTools('Read more with task_checks first.', names)).toEqual(['task_checks'])
+    expect(namedTools('You have no tools.', names)).toEqual([])
   })
 
   it('in the panel: every one-round assistant is listed, and one that would read the base is refused (#910)', () => {
