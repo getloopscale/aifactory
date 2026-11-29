@@ -1,6 +1,30 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { patchProblem } from './work'
+import { patchProblem, planIssuesKey, withPlanLock } from './work'
+
+/** A pool whose advisory locks behave like Postgres's: a second lock on a held key waits for the unlock. */
+const locks = vi.hoisted(() => {
+  const held = new Map<string, Array<() => void>>()
+  const log: string[] = []
+  let released = 0
+  const client = {
+    async query(text: string, [key]: [string]) {
+      if (text.includes('pg_advisory_lock')) {
+        if (held.has(key)) await new Promise<void>((resolve) => held.get(key)!.push(resolve))
+        else held.set(key, [])
+        log.push(`lock ${key}`)
+      } else {
+        log.push(`unlock ${key}`)
+        const next = held.get(key)!.shift()
+        if (next) next()
+        else held.delete(key)
+      }
+    },
+    release: () => void released++,
+  }
+  return { held, log, client, released: () => released }
+})
+vi.mock('../db', () => ({ getPool: () => ({ connect: async () => locks.client }) }))
 
 const agents = ['claude-code', 'codex']
 const problem = (patch: Parameters<typeof patchProblem>[0]) => patchProblem(patch, agents)
@@ -125,5 +149,48 @@ describe('patchProblem and the branch', () => {
       '"--upload-pack=x" is not a branch name',
     )
     expect(problem({ baseBranch: 'a b' })).toBe('"a b" is not a branch name')
+  })
+})
+
+describe('withPlanLock', () => {
+  it('lets one call for a plan in at a time: the second starts only after the first ends', async () => {
+    let open!: () => void
+    const order: string[] = []
+    const first = withPlanLock(1, async () => {
+      order.push('first starts')
+      await new Promise<void>((resolve) => (open = resolve))
+      order.push('first ends')
+      return 'one'
+    })
+    const second = withPlanLock(1, async () => {
+      order.push('second starts')
+      return 'two'
+    })
+    await vi.waitFor(() => expect(order).toEqual(['first starts']))
+    open()
+    expect(await Promise.all([first, second])).toEqual(['one', 'two'])
+    expect(order).toEqual(['first starts', 'first ends', 'second starts'])
+    expect(locks.held.size).toBe(0)
+  })
+
+  it('releases the lock and the connection when the work throws, so the next call carries on', async () => {
+    const before = locks.released()
+    await expect(
+      withPlanLock(2, async () => {
+        throw new Error('GitHub answered 502')
+      }),
+    ).rejects.toThrow('502')
+    expect(await withPlanLock(2, async () => 'again')).toBe('again')
+    expect(locks.released() - before).toBe(2)
+    expect(locks.held.size).toBe(0)
+  })
+
+  it('keys the lock by plan, so two plans do not wait for each other', async () => {
+    expect(planIssuesKey(3)).not.toBe(planIssuesKey(4))
+    let open!: () => void
+    const slow = withPlanLock(3, () => new Promise<void>((resolve) => (open = resolve)))
+    expect(await withPlanLock(4, async () => 'other plan')).toBe('other plan')
+    open()
+    await slow
   })
 })
