@@ -8,7 +8,7 @@ import {
   Stethoscope,
   TriangleAlert,
 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type {
   ChecksProof,
@@ -267,47 +267,61 @@ export function ProveChecks({ repo, kind = 'checks' }: { repo: RepositoryView; k
   const base = `/api/panel/repositories/${repo.fullName}/checks/prove`
   const [proof, setProof] = useState<ChecksProof | null>()
   const [message, setMessage] = useState<string>()
-  const [asked, setAsked] = useState(false)
+  // Each proof asked for in this mount is a new round, so a second one is followed like the first.
+  const [round, setRound] = useState(0)
+  const [sending, setSending] = useState(false)
+  const inFlight = useRef(false)
 
   const read = useCallback(async () => {
     try {
       const answer = await get<{ proof: ChecksProof | null }>(`${base}${side.query}`)
-      setProof(answer.proof)
-      return answer.proof
+      return { proof: answer.proof }
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : String(e))
-      return null
+      return { error: e instanceof Error ? e.message : String(e) }
     }
   }, [base, side.query])
 
   useEffect(() => {
-    if (!asked) return
+    if (round === 0) return
     let stop = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const tick = async () => {
-      const current = await read()
-      if (!stop && (!current || current.status === 'proving')) timer = setTimeout(tick, 3_000)
+      const answer = await read()
+      if (stop) return
+      if ('error' in answer) setMessage(answer.error)
+      else setProof(answer.proof)
+      if (!('proof' in answer) || !answer.proof || answer.proof.status === 'proving') {
+        timer = setTimeout(tick, 3_000)
+      }
     }
     void tick()
     return () => {
       stop = true
       clearTimeout(timer)
     }
-  }, [asked, read])
+  }, [round, read])
 
   async function prove() {
+    if (inFlight.current) return
+    inFlight.current = true
+    setSending(true)
     setMessage(undefined)
     const wanted = side.checks.filter((c) => side.unproven.includes(c.name))
     try {
-      await post(base, { checks: wanted, ...side.body })
-      setAsked(true)
+      const started = await post<ChecksProof>(base, { checks: wanted, ...side.body })
+      setProof(started)
+      setRound((n) => n + 1)
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e))
+    } finally {
+      inFlight.current = false
+      setSending(false)
     }
   }
 
+  const asked = round > 0
   if (kind === 'integration' && side.checks.length === 0 && !asked) return null
-  const proving = asked && (!proof || proof.status === 'proving')
+  const proving = sending || (asked && (!proof || proof.status === 'proving'))
   return (
     <div className="space-y-2 text-sm">
       <div className="flex flex-wrap items-center gap-3">
