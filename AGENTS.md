@@ -137,8 +137,10 @@ reads that file, not a convention.
   posts inert text, with no image, link, autolink or HTML. The same holds for a task's run on an issue whose author is not `OWNER`,
   `MEMBER` or `COLLABORATOR` in a public repository (`publicUntrusted` in `factory/issue-trust.ts`, listed as
   `PUBLIC_UNTRUSTED_ISSUE`): it opens no feed, at the start or at a renewal. A builder's question goes on the issue
-  through `plain()` (`questionComment`). An assistant that reads an issue body in its one round (the readiness judge,
-  the unblocker, the scope drafter) states `knowledge: false` in its spec, so it gets neither the tools nor the note.
+  through `plain()` (`questionComment`). An assistant that answers in one round (`oneShotAssistant`: the readiness judge,
+  the acceptance drafter, the unblocker, the scope drafter, the security judge, the curator) has no tool round, since
+  the SDK turns tools off in the last round, so it states `knowledge: false` in its spec, gets neither the tools nor
+  the note, and its prompt promises neither; `oneShotAssistant` refuses a spec that does not (#910).
   A task records the hash of the title and body it was labelled with (`task.issue_text_hash`); a run that finds them
   changed on an issue whose author cannot write hands it to the owner (`cause: issue_changed`) before any sandbox.
 - **The curator groups notes and never writes.** `knowledge-curator` (`FACTORY_KNOWLEDGE_CURATOR_MODE`: `off`,

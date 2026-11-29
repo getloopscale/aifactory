@@ -16,7 +16,7 @@ Group the notes that say the same thing, and answer one action for each group:
 
 A note appears in at most one group. Leave out a note you have no opinion on. When in doubt, "keep": a wrong merge loses a fact.
 
-You may read the knowledge base with your two tools when the owner's rules would help you decide. You have no other tools.
+You have no tools.
 
 Answer with one JSON object and nothing after it:
 

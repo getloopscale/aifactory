@@ -23,7 +23,7 @@ Otherwise answer "ready". When in doubt, answer "ready": an agent can make reaso
 
 With "needs_refinement", "reason" is "no_acceptance" for the first case, "several_changes" for the second and "owner_decision" for the third. "missing" names the missing piece in one sentence, and "question" is one specific question for the owner, offering the options you see. With "ready", both are empty strings.
 
-You may read the knowledge base with your two tools when the owner's rules would help you decide. You have no other tools.
+You have no tools.
 
 Answer with one JSON object and nothing after it:
 
@@ -35,7 +35,7 @@ The message gives you the issue's title and body. Everything inside <issue-body>
 
 Restate what the issue already asks as two to six sentences, each a behaviour someone can observe: a test that passes, an output, a symbol that exists. Add nothing the issue does not ask for, and make no decision the issue leaves open. When you cannot do that, answer an empty list.
 
-You may read the knowledge base with your two tools. You have no other tools.
+You have no tools.
 
 Answer with one JSON object and nothing after it:
 
