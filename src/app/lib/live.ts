@@ -83,7 +83,8 @@ export type Resource<T> = {
   error: string | undefined
   /** True when the API said nobody is signed in. */
   signedOut: boolean
-  reload: () => void
+  /** Reads again; settles once the read ended, whatever it answered (an error lands in `error` or `signedOut`). */
+  reload: () => Promise<void>
   /**
    * Reads again and resolves once what the page holds is at least as new as this read: `true` then,
    * `false` when the read failed or the resource left the page.
@@ -132,12 +133,14 @@ export function useResource<T>(
     }
   }, [path])
 
-  const reload = useCallback(() => void refresh(), [refresh])
+  const reload = useCallback(async (): Promise<void> => {
+    await refresh()
+  }, [refresh])
 
   useEffect(() => {
     alive.current = true
-    reload()
-    const timer = setInterval(reload, everyMs)
+    void reload()
+    const timer = setInterval(() => void reload(), everyMs)
     let pending: ReturnType<typeof setTimeout> | undefined
     // A page that asks GitHub for its data does not reload on every stage change of every task.
     const unsubscribe = stream
@@ -146,7 +149,7 @@ export function useResource<T>(
           if (event.type !== 'stage') return
           if (only !== undefined && event.taskId !== only) return
           clearTimeout(pending)
-          pending = setTimeout(reload, 150)
+          pending = setTimeout(() => void reload(), 150)
         })
       : () => {}
     changeListeners.add(reload)
