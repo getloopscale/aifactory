@@ -861,10 +861,15 @@ describe('runTask', () => {
       const id = await seedTask()
       const given = deps(new FakeSandbox(changed()))
       await runOnly(given, id)
-      // The cancel lands after the read before the merge, while GitHub merges.
-      githubApi.before('mergePullRequest', () => cancelTask(id))
+      // The cancel lands after the read before the merge, while GitHub merges. The merge holds the task's row
+      // until it wrote mergedSha (#1044), so the cancel is not awaited here: it waits for the merge.
+      let cancelled: Promise<unknown> = Promise.resolve()
+      githubApi.before('mergePullRequest', () => {
+        cancelled = cancelTask(id)
+      })
 
       await mergeTask(given, id, 'abc123def')
+      await cancelled
 
       expect(seen.merges).toEqual([{ number: 12, sha: 'abc123def' }])
       const [row] = await getDb().select().from(task).where(eq(task.id, id))
@@ -873,6 +878,85 @@ describe('runTask', () => {
       const started = await getDb().transaction((tx) => startOverOnLabel(tx as never, id, 'paulo'))
       expect(started).toBe(false)
       expect(await stageOf(id)).toBe('cancelled')
+    })
+
+    /** Whether some connection waits for a row lock: a cancel or a relabel blocked behind the merge. */
+    const someoneWaitsForALock = async () =>
+      (
+        await getPool().query<{ n: number }>(
+          `select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock'`,
+        )
+      ).rows[0].n > 0
+
+    it('does not start the task over when it is cancelled and labelled again after the merge, before mergedSha is written (#1044)', async () => {
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      // The issue is closed and labelled again once GitHub merged, while the factory has not written mergedSha.
+      let relabel: Promise<boolean> | undefined
+      let settled = false
+      const merge = githubApi.mergePullRequest.bind(githubApi)
+      githubApi.mergePullRequest = async (...args) => {
+        const merged = await merge(...args)
+        relabel = cancelTask(id)
+          .then(() => getDb().transaction((tx) => startOverOnLabel(tx as never, id, 'paulo')))
+          .finally(() => {
+            settled = true
+          })
+        // Gives the relabel its chance before mergedSha is written: it ends, or waits for the task's row.
+        for (let tries = 0; tries < 100 && !settled && !(await someoneWaitsForALock()); tries++) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+        }
+        return merged
+      }
+
+      await mergeTask(given, id, 'abc123def')
+
+      expect(await relabel).toBe(false)
+      const [row] = await getDb().select().from(task).where(eq(task.id, id))
+      expect(row).toMatchObject({ stage: 'cancelled' })
+      expect(row.mergedSha).not.toBeNull()
+      expect((await stagesOf(id)).filter((stage) => stage === 'intake')).toEqual([])
+    })
+
+    it('records the merge commit when GitHub merged the pull request by auto-merge before it could be closed (#1044)', async () => {
+      repo().required.set('workspace', ['CI'])
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      githubApi.before('enableAutoMerge', () => cancelTask(id))
+      // The required checks pass and GitHub merges by auto-merge before the factory closes the pull request.
+      githubApi.before('closePullRequest', (_call, state) => {
+        state.mergePull(state.pull(12)!)
+      })
+
+      const result = await mergeTask(given, id, 'abc123def')
+
+      expect(result).toMatchObject({ status: 'skipped' })
+      const merged = repo().pull(12)
+      expect(merged?.merged).toBe(true)
+      const [row] = await getDb().select().from(task).where(eq(task.id, id))
+      expect(row).toMatchObject({ stage: 'cancelled', mergedSha: merged?.mergeCommitSha })
+      const started = await getDb().transaction((tx) => startOverOnLabel(tx as never, id, 'paulo'))
+      expect(started).toBe(false)
+    })
+
+    it('makes no pre-release for a task cancelled while its work was merged (#1044)', async () => {
+      const id = await seedTask()
+      const given = deps(new FakeSandbox(changed()))
+      await runOnly(given, id)
+      // The cancel lands once the merge committed mergedSha, before the pre-release.
+      githubApi.before('deleteBranch', () => cancelTask(id))
+
+      const result = await mergeTask(given, id, 'abc123def')
+
+      expect(result).toMatchObject({ status: 'skipped' })
+      expect(seen.merges).toEqual([{ number: 12, sha: 'abc123def' }])
+      expect(seen.releases).toEqual([])
+      expect(await deliveries(id)).toEqual([])
+      const [row] = await getDb().select().from(task).where(eq(task.id, id))
+      expect(row).toMatchObject({ stage: 'cancelled' })
+      expect(row.mergedSha).not.toBeNull()
     })
   })
 

@@ -231,18 +231,8 @@ export async function integrate(
   ) {
     return { awaitingChecks: required }
   }
-  let merged: { sha: string }
-  try {
-    merged = await api.mergePullRequest(repository, token, opened.number, sha, {
-      method: 'squash',
-      title,
-    })
-  } catch (error) {
-    // GitHub failing is the environment's: the merge fails and repeats, it is not an integration refusal.
-    if (isGithubFailing(error)) throw error
-    return { error: message(error) }
-  }
-  await db.update(task).set({ mergedSha: merged.sha }).where(eq(task.id, work.taskId))
+  const merged = await mergeRecorded(work, opened.number, sha)
+  if ('error' in merged) return merged
   await api.deleteBranch(repository, token, work.branch).catch((error: unknown) => {
     // GitHub failing is the environment's and surfaces; any other cleanup failure is left alone.
     if (isGithubFailing(error)) throw error
@@ -252,6 +242,35 @@ export async function integrate(
     { repository, token, integration: work.integration, mergedSha: merged.sha },
   )
   return { mergedSha: merged.sha, ...advanced }
+}
+
+/**
+ * Merges the pull request and records its merge commit on the task under the task's row lock, so a relabel or a
+ * cancel that comes in meanwhile waits for `mergedSha` (#1044): `startOverOnLabel` locks the same row, and a task
+ * whose work is in the integration branch is never started over. The lock is held only across the merge call.
+ */
+async function mergeRecorded(
+  work: ApprovedWork,
+  number: number,
+  sha: string,
+): Promise<{ sha: string } | { error: string }> {
+  const { repository, token, title } = work
+  return work.db.transaction(async (tx) => {
+    await tx.select({ id: task.id }).from(task).where(eq(task.id, work.taskId)).for('update')
+    let merged: { sha: string }
+    try {
+      merged = await work.api.mergePullRequest(repository, token, number, sha, {
+        method: 'squash',
+        title,
+      })
+    } catch (error) {
+      // GitHub failing is the environment's: the merge fails and repeats, it is not an integration refusal.
+      if (isGithubFailing(error)) throw error
+      return { error: message(error) }
+    }
+    await tx.update(task).set({ mergedSha: merged.sha }).where(eq(task.id, work.taskId))
+    return merged
+  })
 }
 
 /**
