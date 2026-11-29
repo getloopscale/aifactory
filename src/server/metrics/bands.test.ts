@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { baselineOf, evaluate, strongest, TAIL, type Point } from './bands'
+import { baselineOf, completeDays, evaluate, strongest, TAIL, type Point } from './bands'
 import { BANDS, type BandConfig } from './config'
 
 const config: BandConfig = { ...BANDS, windowDays: 30, minBaselinePoints: 7 }
@@ -222,6 +222,29 @@ describe('evaluate', () => {
     expect(evaluate(withTail(13.5), 'up', { ...config, tiers })).toMatchObject({
       broken: [{ rule: 'beyond_3_sigma', tier: 'log' }],
     })
+  })
+})
+
+describe('completeDays', () => {
+  const p = (day: string): Point => ({ day, value: 1, samples: 3 })
+
+  it('leaves out the current UTC day, still partial', () => {
+    const points = [p('2026-11-27'), p('2026-11-28'), p('2026-11-29')]
+    expect(completeDays(points, new Date('2026-11-29T23:59:59Z'))).toEqual(points.slice(0, 2))
+  })
+
+  it('takes a day from the next UTC midnight', () => {
+    const points = [p('2026-11-28'), p('2026-11-29')]
+    expect(completeDays(points, new Date('2026-11-30T00:00:00Z'))).toEqual(points)
+  })
+
+  it('keeps the latest earlier day when the current one has no point', () => {
+    const points = [p('2026-11-20'), p('2026-11-25')]
+    expect(completeDays(points, new Date('2026-11-29T08:00:00Z'))).toEqual(points)
+  })
+
+  it('leaves nothing when every point is of the current day', () => {
+    expect(completeDays([p('2026-11-29')], new Date('2026-11-29T01:00:00Z'))).toEqual([])
   })
 })
 

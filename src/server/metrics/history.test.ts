@@ -295,6 +295,25 @@ describe('observe', () => {
     expect(value(h, 'change_failure_other')).toEqual([0, 0])
   })
 
+  it('gives a red release to the last delivery only, when the run between them only merged the base', () => {
+    const risk = (level: string) => ({ sha: 's', level, reasons: ['r'] })
+    const h = history({
+      releaseWentRed: true,
+      events: [
+        ev(0, 'intake'),
+        ev(30, 'done', { sha: 'a1', baseBlame: { sha: 'a1', checks: ['CI'] }, risk: risk('high') }),
+        ev(60, 'intake', { note: fixedBaseNote('workspace', ['CI']), automatic: true }),
+        ev(90, 'done', { sha: 'b2', risk: risk('low') }),
+      ],
+    })
+
+    expect(value(h, 'change_failure')).toEqual([0, 1])
+    expect(value(h, 'change_failure_release_red')).toEqual([0, 1])
+    expect(value(h, 'change_failure_other')).toEqual([0, 0])
+    expect(value(h, 'change_failure_high')).toEqual([0])
+    expect(value(h, 'change_failure_low')).toEqual([1])
+  })
+
   it('gives a red release only to the last delivery; an earlier return is another cause', () => {
     const h = history({
       releaseWentRed: true,

@@ -126,14 +126,13 @@ function measureRun(run: Run, h: TaskHistory, ended: TaskStage, next: Run | unde
     // A release that went red belongs to the last delivery; an earlier one already came back to a new run.
     // A next run that only merges the base the checks failed on does not bring this work back.
     const cameBack = next !== undefined && !isFixedBaseNote(next.events[0]?.detail?.note)
-    const failed = cameBack || after.some((e) => CAME_BACK.includes(e.stage)) || h.releaseWentRed
+    const releaseRed = h.releaseWentRed && next === undefined
+    const failed = cameBack || after.some((e) => CAME_BACK.includes(e.stage)) || releaseRed
     values.change_failure = failed ? 1 : 0
     // The same observation, in the series of the level recorded for the delivery; none for an older one.
     const risk = readRisk(done.detail?.risk)
     if (risk) values[`change_failure_${risk.level}`] = failed ? 1 : 0
-    const cause = failed
-      ? causeOfReturn(done, next, h.releaseWentRed && next === undefined)
-      : undefined
+    const cause = failed ? causeOfReturn(done, next, releaseRed) : undefined
     values.change_failure_required_checks = cause === 'required_checks' ? 1 : 0
     values.change_failure_merge_conflict = cause === 'merge_conflict' ? 1 : 0
     values.change_failure_release_red = cause === 'release_red' ? 1 : 0

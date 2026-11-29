@@ -2,7 +2,7 @@ import { and, desc, gte, inArray } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { metricPoint, metricSignal } from '../db/schema'
-import { evaluate, strongest, type Point } from '../metrics/bands'
+import { completeDays, evaluate, strongest, type Point } from '../metrics/bands'
 import { conflictBuilderSessions } from '../metrics/conflict-sessions'
 import {
   BANDS,
@@ -32,8 +32,8 @@ function bandOf(points: Point[], metric: MetricName, config: BandConfig) {
 }
 
 /**
- * What the panel shows about the factory's own indicators: the latest day of each, the factory's first and
- * then each repository's, against its band, and the signals of the last two weeks worth a look.
+ * What the panel shows about the factory's own indicators: the latest complete day of each, the factory's
+ * first and then each repository's, against its band, and the signals of the last two weeks worth a look.
  */
 export async function metricsReport(
   db: Database,
@@ -54,7 +54,11 @@ export async function metricsReport(
     s.points.push({ day: p.day, value: p.value, samples: p.samples })
     series.set(key, s)
   }
-  const rows: MetricRow[] = [...series.values()].map((s) => {
+  // The latest complete day, the one the `measure` cron read the band on: the current day is still partial.
+  const complete = [...series.values()]
+    .map((s) => ({ ...s, points: completeDays(s.points, now) }))
+    .filter((s) => s.points.length > 0)
+  const rows: MetricRow[] = complete.map((s) => {
     const spec = METRICS[s.metric]
     const latest = s.points[s.points.length - 1]
     return {

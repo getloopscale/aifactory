@@ -31,6 +31,8 @@ const DAY_MS = 86_400_000
 const FIRST = Date.parse('2026-10-20T00:00:00Z')
 /** The last seeded day is the twentieth; the cron runs that evening. */
 const NOW = new Date(FIRST + 19 * DAY_MS + 18 * 3_600_000)
+/** The first pass after the twentieth ended, when the bands read it as a complete day. */
+const NEXT_MORNING = new Date(FIRST + 20 * DAY_MS + 3_600_000)
 const dayAt = (d: number, minutes: number) =>
   new Date(FIRST + d * DAY_MS + 10 * 3_600_000 + minutes * 60_000)
 
@@ -108,8 +110,8 @@ describe('measure', () => {
   it('opens one issue when the last day breaks 3 sigma, and none on a second pass the same day', async () => {
     await history(5)
 
-    const first = await measure({ db: getDb(), now: () => NOW, openIssue })
-    const second = await measure({ db: getDb(), now: () => NOW, openIssue })
+    const first = await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
+    const second = await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
 
     expect(first.issues).toHaveLength(1)
     expect(opened).toHaveLength(1)
@@ -128,7 +130,7 @@ describe('measure', () => {
   it('records the signal of the series of all repositories without a second issue for the same day', async () => {
     await history(5)
 
-    const result = await measure({ db: getDb(), now: () => NOW, openIssue })
+    const result = await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
 
     expect(result.signals).toEqual(
       expect.arrayContaining([
@@ -166,7 +168,7 @@ describe('measure', () => {
   it('opens nothing when the last day is inside the band', async () => {
     await history(1)
 
-    const result = await measure({ db: getDb(), now: () => NOW, openIssue })
+    const result = await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
 
     expect(result.issues).toEqual([])
     expect(result.signals).toEqual([])
@@ -175,7 +177,7 @@ describe('measure', () => {
   it('opens nothing for a day better than the band, however far', async () => {
     await history(0.01)
 
-    expect((await measure({ db: getDb(), now: () => NOW, openIssue })).signals).toEqual([])
+    expect((await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })).signals).toEqual([])
   })
 
   it('keeps a point per day and series, written again on every pass', async () => {
@@ -197,17 +199,43 @@ describe('measure', () => {
     expect(first.points).toBe(360)
   })
 
+  it('saves the point of the current day and reads the band on it only once the day has ended', async () => {
+    await history(5)
+
+    const partial = await measure({ db: getDb(), now: () => NOW, openIssue })
+    const [point] = await getDb()
+      .select()
+      .from(metricPoint)
+      .where(
+        and(
+          eq(metricPoint.metric, 'cost_per_delivery'),
+          eq(metricPoint.repository, 'paulo/app'),
+          eq(metricPoint.day, '2026-11-08'),
+        ),
+      )
+    const report = await metricsReport(getDb(), NOW)
+    const complete = await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
+
+    expect(point).toMatchObject({ value: 5, samples: 3 })
+    expect(partial.signals).toEqual([])
+    expect(partial.issues).toEqual([])
+    expect(
+      report.rows.find((r) => r.metric === 'cost_per_delivery' && r.repository === 'paulo/app'),
+    ).toMatchObject({ day: '2026-11-07', band: 'in_band' })
+    expect(complete.issues).toHaveLength(1)
+  })
+
   it('records a failure to open the issue and tries again on the next pass', async () => {
     await history(5)
     // Both the repository's series and the one of all repositories try, and both fail.
     failures = 2
 
-    const first = await measure({ db: getDb(), now: () => NOW, openIssue })
+    const first = await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
     const [failed] = await getDb()
       .select()
       .from(metricSignal)
       .where(and(eq(metricSignal.repository, 'paulo/app'), eq(metricSignal.rule, 'beyond_3_sigma')))
-    const second = await measure({ db: getDb(), now: () => NOW, openIssue })
+    const second = await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
 
     expect(first.issues).toEqual([])
     expect(failed.error).toContain('GitHub answered 502')
@@ -217,7 +245,7 @@ describe('measure', () => {
   it('records signals without an issue when nothing can open one', async () => {
     await history(5)
 
-    const result = await measure({ db: getDb(), now: () => NOW })
+    const result = await measure({ db: getDb(), now: () => NEXT_MORNING })
 
     expect(result.issues).toEqual([])
     expect(result.signals.length).toBeGreaterThan(0)
@@ -484,9 +512,9 @@ describe('metricsReport', () => {
     await delivered(19, 5, 'paulo/other')
     await delivered(19, 5, 'paulo/other')
     await delivered(19, 5, 'paulo/other')
-    await measure({ db: getDb(), now: () => NOW, openIssue })
+    await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
 
-    const report = await metricsReport(getDb(), NOW)
+    const report = await metricsReport(getDb(), NEXT_MORNING)
 
     const cost = report.rows.filter((r) => r.metric === 'cost_per_delivery')
     expect(cost.map((r) => r.repository)).toEqual(['*', 'paulo/app', 'paulo/other'])
@@ -521,9 +549,9 @@ describe('metricsReport', () => {
       mean: 1,
       sd: 0.1,
     })
-    await measure({ db: getDb(), now: () => NOW, openIssue })
+    await measure({ db: getDb(), now: () => NEXT_MORNING, openIssue })
 
-    const report = await metricsReport(getDb(), NOW)
+    const report = await metricsReport(getDb(), NEXT_MORNING)
 
     expect(report.rows.find((r) => r.metric === 'cost_per_delivery')).toMatchObject({
       band: 'in_band',
