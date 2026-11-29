@@ -2,11 +2,19 @@
 // records the failure of what it ran and does not run it again (#796).
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { decideStopped, redelivered, WORKER_STOPPED } from './job-redelivery'
+import {
+  decideGiveBack,
+  decideStopped,
+  redelivered,
+  replacementKey,
+  WORKER_STOPPED,
+} from './job-redelivery'
 
 const m = vi.hoisted(() => ({
   db: { sentinel: 'db' },
   failStoppedTask: vi.fn(async () => ({ status: 'failed', stage: 'build' })),
+  giveBackStoppedResume: vi.fn(async (): Promise<unknown> => ({ status: 'kept', reason: 'r' })),
+  inTransactionForResume: { sentinel: 'inTransactionForResume' },
   failStoppedDeliveries: vi.fn(async () => 1),
   failStoppedPlan: vi.fn(async () => true),
   failStoppedProof: vi.fn(async () => true),
@@ -28,7 +36,9 @@ vi.mock('../db', () => ({ getDb: () => m.db }))
 vi.mock('./job-redelivery', async (original) => ({
   ...(await original<typeof import('./job-redelivery')>()),
   failStoppedTask: m.failStoppedTask,
+  giveBackStoppedResume: m.giveBackStoppedResume,
 }))
+vi.mock('./resume-queue', () => ({ inTransactionForResume: m.inTransactionForResume }))
 vi.mock('./merge-task', () => ({ mergeTask: m.mergeTask, mergeDetailOf: vi.fn() }))
 vi.mock('./run-task', () => ({ runTask: m.runTask, resumeTask: m.resumeTask }))
 vi.mock('./job-deps', () => ({ jobDeps: m.jobDeps }))
@@ -95,6 +105,17 @@ describe('a second delivery of a job of one attempt', () => {
       attempt: 2,
       event: 'run_stopped',
     })
+    expect(m.resumeTask).not.toHaveBeenCalled()
+  })
+
+  it('gives back the answer of resume-task whose worker stopped before the run left waiting (#947)', async () => {
+    m.giveBackStoppedResume.mockResolvedValueOnce({ status: 'requeued', idempotencyKey: 'k' })
+
+    await deliver('../jobs/resume-task', { taskId: 7, questionId: 3 }, 2)
+
+    expect(m.giveBackStoppedResume).toHaveBeenCalledWith(m.inTransactionForResume, 7, 3)
+    expect(m.failStoppedTask).not.toHaveBeenCalled()
+    expect(m.deferJobWhilePaused).not.toHaveBeenCalled()
     expect(m.resumeTask).not.toHaveBeenCalled()
   })
 
@@ -186,5 +207,44 @@ describe('decideStopped', () => {
       reason: 'the merge the task waits for is of def5678, not abc1234',
     })
     expect(decideStopped({ stage: 'done' }, merge, 'abc1234').status).toBe('skipped')
+  })
+})
+
+describe('decideGiveBack', () => {
+  const claimedAt = new Date('2026-11-29T10:00:00.000Z')
+  const asked = {
+    id: 3,
+    origin: 'agent',
+    answer: 'Yes, count it.',
+    resumedAt: claimedAt,
+  } as const satisfies Parameters<typeof decideGiveBack>[1]
+
+  it('gives back the claim of the newest answered question of a task still waiting', () => {
+    expect(decideGiveBack('waiting', asked, 3)).toEqual({
+      status: 'requeued',
+      idempotencyKey: replacementKey(3, claimedAt),
+    })
+  })
+
+  it('gives each claim a key of its own, never the key of the job that was delivered again', () => {
+    const later = replacementKey(3, new Date(claimedAt.getTime() + 1))
+    expect(replacementKey(3, claimedAt)).not.toBe(later)
+    expect(replacementKey(3, claimedAt)).not.toBe('resume-3')
+  })
+
+  it('keeps the claim of a task that left waiting, so its run fails as before', () => {
+    expect(decideGiveBack('build', asked, 3).status).toBe('kept')
+    expect(decideGiveBack('cancelled', asked, 3).status).toBe('kept')
+  })
+
+  it('keeps the claim of another or an older question', () => {
+    expect(decideGiveBack('waiting', asked, 2).status).toBe('kept')
+    expect(decideGiveBack('waiting', undefined, 3).status).toBe('kept')
+  })
+
+  it('gives back nothing that was not answered, not claimed, or not asked by the agent', () => {
+    expect(decideGiveBack('waiting', { ...asked, resumedAt: null }, 3).status).toBe('kept')
+    expect(decideGiveBack('waiting', { ...asked, answer: null }, 3).status).toBe('kept')
+    expect(decideGiveBack('waiting', { ...asked, origin: 'readiness' }, 3).status).toBe('kept')
   })
 })

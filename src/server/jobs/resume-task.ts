@@ -3,10 +3,16 @@ import { z } from 'zod'
 
 import { getDb } from '../db'
 import { jobDeps } from '../factory/job-deps'
-import { failStoppedTask, logStopped, redelivered } from '../factory/job-redelivery'
+import {
+  failStoppedTask,
+  giveBackStoppedResume,
+  logStopped,
+  redelivered,
+} from '../factory/job-redelivery'
 import { withLeaseHeartbeat } from '../factory/lease'
 import { deferJobWhileTerminal, holdJobForTerminal } from '../factory/task-writer'
 import { deferJobAfterRefusal, deferJobWhilePaused } from '../factory/provider-pause-store'
+import { inTransactionForResume } from '../factory/resume-queue'
 import { resumeTask } from '../factory/run-task'
 
 export default defineJob('resume-task', {
@@ -17,8 +23,18 @@ export default defineJob('resume-task', {
   // A resume spends the agent's budget again, so like `run-task` it does not retry on its own.
   maxAttempts: 1,
   async handler({ input, signal, extendLease, attempt }) {
-    // The worker that ran this job stopped and its lease lapsed: the task fails for a person instead of resuming twice.
+    // The worker that ran this job stopped and its lease lapsed. Stopped before the run left `waiting`, it gives the
+    // answer back to a new resume (#947); stopped later, the task fails for a person instead of resuming twice.
     if (redelivered(attempt)) {
+      const given = await giveBackStoppedResume(
+        inTransactionForResume,
+        input.taskId,
+        input.questionId,
+      )
+      if (given.status === 'requeued') {
+        logStopped('resume-task', attempt, { taskId: input.taskId }, given)
+        return
+      }
       const ended = await failStoppedTask(getDb(), input.taskId, {
         job: 'resume-task',
         attempt,
