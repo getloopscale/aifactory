@@ -535,7 +535,9 @@ const BAD_KEY = /Status code 401|invalid api key/i
  * Whether the detail of a failed run is the sandbox provider refusing: an environment failure about credit
  * or spending, or a key the provider does not accept. Other environment failures pass on their own.
  */
-export function providerRefusal(detail: Record<string, unknown> | null | undefined): boolean {
+export function sandboxProviderRefused(
+  detail: Record<string, unknown> | null | undefined,
+): boolean {
   const error = String(detail?.error ?? '')
   if (BAD_KEY.test(error)) return true
   if (retryableFailure(detail) !== 'environment') return false
