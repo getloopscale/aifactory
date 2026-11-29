@@ -87,6 +87,13 @@ describe('code session transitions', () => {
     expect(transition('running', 'turn_failed')).toEqual({ action: 'move', state: 'failed' })
   })
 
+  it('saves a waiting plan on timeout without moving it, so its answer still queues the next turn', () => {
+    const outcome = transition('waiting_input', 'idle_timeout')
+    expect(outcome).toEqual({ action: 'move', state: 'waiting_input' })
+    if (outcome.action !== 'move') throw new Error('not moved')
+    expect(planAnswerOutcome(outcome.state, 'accept')).toEqual({ action: 'move', state: 'queued' })
+  })
+
   it('queues an accepted or revised plan, returns a rejected one to idle, and refuses any other state', () => {
     expect(planAnswerOutcome('waiting_input', 'accept')).toEqual({
       action: 'move',

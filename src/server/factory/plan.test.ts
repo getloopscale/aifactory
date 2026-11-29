@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { MAX_ITEMS, parsePlan, planPrompt } from './plan'
+import { attachesGithubCredential } from './credential-renewal'
+import { FakeSandbox } from './fake-sandbox'
+import type { CodingHarness, HarnessInput } from './harness'
+import { MAX_ITEMS, parsePlan, planPrompt, runPlanner, type PlanDeps } from './plan'
+import type { EgressRule } from './sandbox'
 
 const issue = (n: number) => ({ title: `Issue ${n}`, body: `Do ${n}` })
 const ending = (plan: object) => `I read the repository.\n\n${JSON.stringify(plan)}`
@@ -68,5 +72,86 @@ describe('planPrompt', () => {
     expect(prompt).toContain('Do not change anything')
     expect(prompt).toContain('must not depend on another issue')
     expect(prompt).toContain(`at most ${MAX_ITEMS} GitHub issues`)
+  })
+})
+
+describe('runPlanner', () => {
+  /** A planner that remembers what it was started with and the firewall in force when it started. */
+  function planner(sandbox: FakeSandbox) {
+    const started: { input: HarnessInput; egress: EgressRule[] }[] = []
+    const harness: CodingHarness = {
+      name: 'planner-agent',
+      egress: async () => [{ domain: 'api.anthropic.com', headers: { 'x-api-key': 'k' } }],
+      run: async (_backend, input) => {
+        started.push({ input, egress: sandbox.inForce })
+        return { ok: true, summary: 'a plan', costUsd: 0 }
+      },
+    }
+    return { harness, started }
+  }
+
+  const deps = (sandbox: FakeSandbox, harness: CodingHarness): PlanDeps => ({
+    // No row for the repository: the planner reads it with the defaults.
+    db: {
+      select: () => ({ from: () => ({ where: async () => [] }) }),
+    } as unknown as PlanDeps['db'],
+    github: {
+      installationToken: async () => ({
+        token: 'ghs_plan',
+        expiresAt: new Date(Date.now() + 3_600_000),
+      }),
+    },
+    api: {
+      defaultBranch: async () => 'main',
+      branchHead: async () => 'abc123',
+      createBranch: async () => {},
+    } as unknown as PlanDeps['api'],
+    sandbox,
+    harness: () => harness,
+  })
+
+  const session = {
+    repository: 'o/r',
+    owner: { owner: 'plan' as const, planId: 1 },
+    recipient: { planId: 1 },
+    ensureBranches: false,
+    prompt: () => 'plan it',
+  }
+
+  it('starts the agent read-only, with ask, where the harness starts', async () => {
+    const sandbox = new FakeSandbox()
+    const { harness, started } = planner(sandbox)
+    await runPlanner(deps(sandbox, harness), session as never)
+    expect(started).toHaveLength(1)
+    expect(started[0]!.input).toMatchObject({ role: 'planner', ask: true })
+  })
+
+  it('clones with the GitHub credential and starts the agent with none on the firewall', async () => {
+    const sandbox = new FakeSandbox()
+    const { harness, started } = planner(sandbox)
+    await runPlanner(deps(sandbox, harness), session as never)
+
+    const clone = sandbox.ran.filter(({ command }) => / clone /.test(command))
+    expect(clone.length).toBeGreaterThan(0)
+    for (const step of clone) expect(attachesGithubCredential(step.egress)).toBe(true)
+    expect(attachesGithubCredential(started[0]!.egress)).toBe(false)
+    // github.com stays on the allowlist, bare, and the agent's own rule is kept.
+    expect(started[0]!.egress).toContainEqual({ domain: 'github.com' })
+    expect(started[0]!.egress).toContainEqual({
+      domain: 'api.anthropic.com',
+      headers: { 'x-api-key': 'k' },
+    })
+  })
+
+  it('refuses a sandbox that cannot take the credential off, before any agent starts', async () => {
+    const sandbox = new FakeSandbox()
+    const create = sandbox.create.bind(sandbox)
+    sandbox.create = async (spec) => ({ ...(await create(spec)), updateEgress: undefined })
+    const { harness, started } = planner(sandbox)
+    await expect(runPlanner(deps(sandbox, harness), session as never)).rejects.toThrow(
+      /cannot change its firewall/,
+    )
+    expect(started).toEqual([])
+    expect(sandbox.stopped).toBe(1)
   })
 })

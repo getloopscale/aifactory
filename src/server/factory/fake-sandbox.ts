@@ -201,6 +201,10 @@ export class FakeSandbox implements IsolatedSandboxProvider {
   deleted: string[] = []
   /** Every set of egress rules a running sandbox was given after it started. */
   egressUpdates: SandboxSpec['egress'][] = []
+  /** The egress rules the last sandbox that started or changed its firewall holds now. */
+  inForce: SandboxSpec['egress'] = []
+  /** Every command the backend ran, with the egress rules in force when it ran. */
+  ran: { command: string; egress: SandboxSpec['egress'] }[] = []
   readonly backend: FakeBackend | TerminalFakeBackend
   /** The sandboxes that are up, as a listing says: created and not stopped. */
   up = new Map<string, ListedSandbox>()
@@ -216,17 +220,22 @@ export class FakeSandbox implements IsolatedSandboxProvider {
       backend,
     }: { streaming?: boolean; terminal?: boolean; backend?: FakeBackend } = {},
   ) {
+    const observed = (command: string) => {
+      this.ran.push({ command, egress: this.inForce })
+      return answer(command)
+    }
     this.backend = backend
       ? backend
       : terminal
-        ? new TerminalFakeBackend(answer)
+        ? new TerminalFakeBackend(observed)
         : streaming
-          ? new StreamingFakeBackend(answer)
-          : new FakeBackend(answer)
+          ? new StreamingFakeBackend(observed)
+          : new FakeBackend(observed)
   }
 
   async create(spec: SandboxSpec): Promise<IsolatedSandbox> {
     this.specs.push(spec)
+    this.inForce = spec.egress
     const id = `sbx-${++this.created}`
     this.up.set(id, {
       id,
@@ -242,6 +251,7 @@ export class FakeSandbox implements IsolatedSandboxProvider {
       },
       updateEgress: async (egress) => {
         this.egressUpdates.push(egress)
+        this.inForce = egress
       },
       snapshot: async () => {
         const id = `snap-${this.snapshots.length + 1}`
@@ -266,6 +276,10 @@ export class FakeSandbox implements IsolatedSandboxProvider {
       stop: async () => {
         this.stopped += 1
         this.up.delete(sandboxId)
+      },
+      updateEgress: async (egress) => {
+        this.egressUpdates.push(egress)
+        this.inForce = egress
       },
       snapshot: async () => {
         const id = `snap-${this.snapshots.length + 1}`

@@ -87,7 +87,11 @@ reads that file, not a convention.
   with a row), never a queue of our own. List each job in `types/jobs.d.ts`.
 - **Sandboxes are LoopZero `SandboxBackend`s.** An agent runs only in a sandbox built from an
   explicit domain allowlist (`createIsolatedSandbox`). Credentials are attached by the firewall and
-  never written to a command, a file or an env var inside the sandbox. Text that came from an issue
+  never written to a command, a file or an env var inside the sandbox. The GitHub credential is on the firewall
+  only for the factory's own clone, fetch and push (`GithubGate` and `dropGithubCredential` in
+  `factory/credential-renewal.ts`), never during an agent pass or a round of checks, and a token carries
+  `workflows` only for a push whose commits touch `.github/workflows`; `every-agent.test.ts` lists how each file
+  that starts a sandbox keeps it off (`CREDENTIAL_BOUNDARY`). Text that came from an issue
   reaches git by file, never through a shell.
 - **A run waits in the queue for the sandbox provider, never fails for it.** Before its first stage a run waits
   while the account has `maxSandboxes` up (`untilSlotFree` in `factory/sandbox-slot.ts`). A refusal for credit or

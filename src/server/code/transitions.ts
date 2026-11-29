@@ -14,6 +14,9 @@ import type { CodeState } from '../../shared/code'
  * `pull_request` opens the session's work as a draft pull request. It moves nothing: it is allowed where no turn
  * is running or waiting to start (the workspace is not being written) and the session has not ended.
  *
+ * `idle_timeout` in `waiting_input` keeps the state: the idle pass saves the workspace of a plan the owner has not
+ * answered and stops its sandbox, and the answer queues the next turn on the snapshot.
+ *
  * `turn_started` comes twice in a turn: a worker takes a queued turn (`queued` to `starting`, the sandbox
  * comes up), then the agent starts working (`starting` to `running`).
  */
@@ -108,7 +111,8 @@ export const CODE_TRANSITIONS: Record<CodeState, Record<CodeTransitionEvent, Cod
     plan_proposed: refused('A plan is already waiting for an answer.'),
     plan_answered: to('queued'),
     stop: refused(NO_TURN),
-    idle_timeout: ignored('A plan waits for the owner, so the session stays as it is.'),
+    // The workspace is saved and its sandbox stopped, and the plan still waits for its answer.
+    idle_timeout: to('waiting_input'),
     end: to('ended'),
     turn_failed: refused(NO_TURN),
     turn_released: refused(NO_TURN),

@@ -547,7 +547,11 @@ class CaseRun {
       this.repoDir,
       this.c.checks,
       this.limits.checkMs ?? DEFAULT_CHECK_MS,
-    )
+    ).finally(async () => {
+      // As `Run.verify`: what a check wrote never reaches the next commit (#868).
+      await must(this.backend, `git -C ${this.repoDir} reset -q --hard ${sha}`)
+      await must(this.backend, `git -C ${this.repoDir} clean -fdq`)
+    })
     this.checkRuns.push(...results.map((result) => ({ ...result, sha })))
     return failingChecks(results)
   }

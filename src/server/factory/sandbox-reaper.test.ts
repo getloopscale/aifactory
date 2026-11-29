@@ -70,6 +70,31 @@ describe('code workspaces', () => {
     const listing = [sbx('s-a', code('a')), sbx('s-b', code('b')), sbx('s-c', code('c'))]
     expect(killed(listing, f)).toEqual(['s-a', 's-c'])
   })
+
+  it('keeps one whose session lives after the worker that made it exited, and suspects no lease for it', () => {
+    const f = facts({
+      codeSessions: new Map([
+        ['idle', { state: 'idle' }],
+        ['waiting', { state: 'waiting_input' }],
+        ['ended', { state: 'ended' }],
+      ]),
+      leases: new Map([
+        ['gone', lease({ process: 'gone' })],
+        ['quiet', lease({ process: 'unknown', beatAt: ago(QUIET_MS + 1) })],
+      ]),
+    })
+    const listing = [
+      sbx('s-idle', made({ owner: 'code', sessionId: 'idle' }, 'gone')),
+      sbx('s-waiting', made({ owner: 'code', sessionId: 'waiting' }, 'quiet')),
+      sbx('s-unrecorded', made({ owner: 'code', sessionId: 'idle' }, 'never')),
+      sbx('s-ended', made({ owner: 'code', sessionId: 'ended' }, 'gone')),
+    ]
+    expect(reapable(listing, f)).toEqual({
+      kill: [{ id: 's-ended', reason: 'code session ended has ended' }],
+      suspect: [],
+    })
+    expect(atWork(listing, f)).toBe(3)
+  })
 })
 
 describe('reapable', () => {
