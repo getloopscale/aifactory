@@ -1,4 +1,7 @@
+import { isFactoryRepository } from '../evals/cases'
+import { HELD_FOR_A_PERSON } from '../factory/failure-reasons'
 import { repoItemRef } from '../factory/item-ref'
+import { redactSecrets } from '../factory/transcript'
 import { FACTORY_SIGNATURE } from '../../shared/personas'
 import type { CoordinatorMode } from './mode'
 
@@ -34,7 +37,7 @@ export const EVOLVE = {
 } as const
 
 /** The waits the factory was designed to have: a signature that starts with one, or that names a provider limit, is never filed. */
-export const DESIGNED_WAITS = ['blocked by', 'waiting for an answer'] as const
+export const DESIGNED_WAITS = ['blocked by', 'waiting for an answer', HELD_FOR_A_PERSON] as const
 
 /** The provider refusing to serve the account (spend or usage limit, matched on the signature, where numbers are already `<n>`): a state of the account, not a defect to fix here. */
 const PROVIDER_LIMIT = /spend_limit|usage limit exceeded/i
@@ -74,11 +77,12 @@ const hyphens = (text: string) => text.replace(LONG_DASH, '-')
 
 /**
  * What stays of a reason when what changes from one task to the next is taken out: its first line with
- * text, with URLs, paths, commit ids and numbers replaced by placeholders, spaces collapsed, cut to a length.
+ * text, tokens redacted, with URLs, paths, commit ids and numbers replaced by placeholders, spaces collapsed,
+ * cut to a length. Redacted first, so the placeholders never split a token the redactor would recognise.
  */
 export function signatureOf(reason: string): string {
   const line =
-    reason
+    redactSecrets(reason)
       .replace(FETCH_CAUSE, '$1')
       .split('\n')
       .find((l) => l.trim() !== '') ?? ''
@@ -171,11 +175,19 @@ function fenced(content: string): string {
   return `${fence}text\n${content}\n${fence}`
 }
 
+/**
+ * One event as the public issue lists it. The issue goes to the factory's repository, which is public, while
+ * the events come from every enabled repository: a task of another repository is named by its id only, and
+ * every reason is redacted before it is cut, so a cut never leaves half a token behind.
+ */
 function listed(e: FailureEvent): string {
+  const where = isFactoryRepository(e.repository)
+    ? `, ${repoItemRef(e.repository, e.issueNumber)}`
+    : ''
   return [
-    `- Task ${e.taskId}, ${repoItemRef(e.repository, e.issueNumber)}, ${e.stage} at ${e.at.toISOString()}:`,
+    `- Task ${e.taskId}${where}, ${e.stage} at ${e.at.toISOString()}:`,
     '',
-    fenced(e.reason.slice(0, EVOLVE.reasonQuoted)),
+    fenced(redactSecrets(e.reason).slice(0, EVOLVE.reasonQuoted)),
   ].join('\n')
 }
 
@@ -183,28 +195,31 @@ function listed(e: FailureEvent): string {
 export function issueForSignature(g: SignatureGroup): { title: string; body: string } {
   const shown = g.events.slice(0, EVOLVE.eventsListed)
   const more = g.events.length - shown.length
+  const signature = redactSecrets(g.signature)
   const body = [
     '**Area:** coordinator (ADR 0011, Evolve)',
     '',
     `The same failure ended ${g.tasks} tasks in the last ${EVOLVE.windowDays} days. Its signature, the reason with numbers, commit ids, paths and URLs replaced:`,
     '',
-    fenced(g.signature),
+    fenced(signature),
     '',
     `First seen: ${g.firstSeen.toISOString()}. Last seen: ${g.lastSeen.toISOString()}.`,
     '',
     '## Tasks',
     '',
+    'Tokens in the reasons are redacted, and a task of a repository other than this one is named by its id only.',
+    '',
     ...shown.flatMap((e) => [listed(e), '']),
     ...(more > 0 ? [`And ${more} more events.`, ''] : []),
     '## Repro',
     '',
-    '1. Open each task above in the panel. Its `failed` or `handoff` event carries the reason quoted here.',
+    '1. Open each task above in the panel. Its `failed` or `handoff` event carries the reason quoted here, before redaction.',
     '2. Pass each reason to `signatureOf` in `src/server/coordinator/evolve.ts`: every one gives the signature above.',
     `3. Fix the cause, and the signature stops showing up on new tasks. The coordinator opens no other issue for it, and ${EVOLVE.windowDays} days after this one closes it counts the signature against the ${EVOLVE.windowDays} days before this issue, commenting here when it still shows up.`,
     '',
     FACTORY_SIGNATURE,
   ].join('\n')
-  const title = `coordinator: the same failure ended ${g.tasks} tasks in ${EVOLVE.windowDays} days: ${g.signature}`
+  const title = `coordinator: the same failure ended ${g.tasks} tasks in ${EVOLVE.windowDays} days: ${signature}`
   return { title: hyphens(title).slice(0, EVOLVE.titleLength), body: hyphens(body) }
 }
 
@@ -222,7 +237,7 @@ export function effectComment(
     [
       `The failure this issue was filed for still happens after it closed: ${before} times in the ${EVOLVE.windowDays} days before this issue was filed, ${after} in the ${EVOLVE.windowDays} days after it closed. The signature:`,
       '',
-      fenced(signature),
+      fenced(redactSecrets(signature)),
     ].join('\n'),
   )
 }

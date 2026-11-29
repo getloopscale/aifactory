@@ -26,8 +26,10 @@ export type LineFacts = {
   head: string
   /** How many checks the factory could fix failed on the head. */
   failures: number
-  /** No check of the head is still queued or running. */
+  /** No check of the head is still queued, running or cancelled. */
   settled: boolean
+  /** At least one check of the head succeeded: no check at all, or only skipped ones, is not green. */
+  succeeded: boolean
   /** The incident's fix is over: it integrated, or its issue was closed. Undefined without an incident. */
   fixEnded?: boolean
 }
@@ -48,9 +50,9 @@ export type LineStep =
 const NONE: LineStep = { kind: 'none' }
 
 export function decideLine(facts: LineFacts): LineStep {
-  const { incident, head, failures, settled } = facts
+  const { incident, head, failures, settled, succeeded } = facts
   if (!incident) return failures > 0 ? { kind: 'open' } : NONE
-  if (failures === 0) return settled ? { kind: 'resolve' } : NONE
+  if (failures === 0) return settled && succeeded ? { kind: 'resolve' } : NONE
   if (head === incident.lastSha) return NONE
   if (!facts.fixEnded || incident.status === 'escalated') return { kind: 'note' }
   return incident.attempts < MAX_ATTEMPTS ? { kind: 'retry' } : { kind: 'escalate' }

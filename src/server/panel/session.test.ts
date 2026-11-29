@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { login, logoutHeaders, ownerFromNodeRequest, tokenMatches } from './session'
 
@@ -31,6 +33,38 @@ describe('login', () => {
     expect(cookie).toMatch(/^aifactory_panel=/)
     expect(outcome.headers.get('set-cookie')).toMatch(/HttpOnly/i)
     expect(await ownerFromNodeRequest(nodeRequest(cookie), env)).toBe(true)
+  })
+
+  it('issues a cookie that lasts one week', async () => {
+    const outcome = await login(TOKEN, 'client-week', env)
+    if (!outcome.ok) throw new Error('login failed')
+    expect(outcome.headers.get('set-cookie')).toMatch(/(^|;\s*)Max-Age=604800(;|$)/i)
+  })
+
+  describe('in production', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    it('issues the cookie with Secure', async () => {
+      vi.stubEnv('NODE_ENV', 'production')
+      // In production LoopZero refuses a secret that does not look generated.
+      const secret = '3f9a1c7e5b2d8046af13ce97b5d20e8c4a6f1b3d9e7c5a20'
+      const outcome = await login(TOKEN, 'client-production', {
+        ...env,
+        FACTORY_PANEL_SECRET: secret,
+      })
+      if (!outcome.ok) throw new Error('login failed')
+      expect(outcome.headers.get('set-cookie')).toMatch(/(^|;\s*)Secure(;|$)/i)
+    })
+
+    it('runs the server and the workers in production', () => {
+      for (const name of ['aifactory.service', 'aifactory-worker@.service']) {
+        expect(readFileSync(`ops/systemd/${name}`, 'utf8')).toMatch(
+          /^Environment=NODE_ENV=production$/m,
+        )
+      }
+    })
   })
 
   it('refuses a wrong token, and locks a client out after five wrong ones', async () => {

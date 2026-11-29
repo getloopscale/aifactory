@@ -285,3 +285,49 @@ describe('shipContained with a task a cut release claimed (#781)', () => {
     expect(gh.repo.issue(13).state).toBe('open')
   })
 })
+
+describe('shipContained with a task whose own release could not be tagged after the merge (#810)', () => {
+  // The release merged, entered `released` with the error and recorded a failed `own_tag` publication.
+  async function untagged(issueNumber: number, mergedSha: string) {
+    const id = await seed(REPO, issueNumber, { stage: 'released', mergedSha })
+    await getDb().insert(stageEvent).values({ taskId: id, stage: 'released', detail: {} })
+    await getDb().insert(publication).values({
+      taskId: id,
+      repository: REPO,
+      releaseBranch: 'main',
+      promotedSha: 'p0',
+      actor: 'human',
+      status: 'failed',
+      kind: 'own_tag',
+      detail: 'the release of p0 could not be created: GitHub answered 502',
+    })
+    return id
+  }
+
+  it('is carried once by the next release that contains its merge, and its issue closed', async () => {
+    const id = await untagged(16, 'aaa111')
+    const gh = setup({ 16: 'open' })
+
+    const shipped = await shipContained(gh.deps, later())
+    await shipContained(gh.deps, {
+      ...later(),
+      tags: [{ tag: 'v1.0.2', url: 'https://example.test/v1.0.2' }],
+    })
+
+    expect(shipped.released).toEqual([id])
+    expect(await releases(id)).toMatchObject([{ tag: 'v1.0.1' }])
+    expect(gh.api.recorded('commentOnIssue')).toHaveLength(1)
+    expect(gh.repo.issue(16).state).toBe('closed')
+  })
+
+  it('is left for a release that contains its merge', async () => {
+    const id = await untagged(17, 'bbb222')
+    const gh = setup({ 17: 'open' })
+
+    const shipped = await shipContained(gh.deps, later())
+
+    expect(shipped.released).toEqual([])
+    expect(await releases(id)).toEqual([])
+    expect(gh.repo.issue(17).state).toBe('open')
+  })
+})

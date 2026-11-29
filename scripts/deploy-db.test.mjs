@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { evaluationDatabase, pendingMigrations } from './deploy-db.mjs'
+import { evaluationDatabase, pendingMigrations, startupCheck } from './deploy-db.mjs'
 
 describe('evaluationDatabase', () => {
   it('names a database of its own on the same server and keeps the credentials out of the names', () => {
@@ -64,5 +64,55 @@ describe('the names command', () => {
 
     expect(run.status).not.toBe(0)
     expect(run.stderr).toMatch(/DATABASE_URL is not set/)
+  })
+})
+
+describe('startupCheck', () => {
+  const journal = {
+    entries: [
+      { tag: '0001_a', when: 100 },
+      { tag: '0002_b', when: 200 },
+    ],
+  }
+  const answering = (applied) => {
+    const queries = []
+    return {
+      queries,
+      query: async (sql) => {
+        queries.push(sql)
+        return { rows: [{ applied }] }
+      },
+    }
+  }
+
+  it('lets the process start when every migration of the journal was applied, and only reads', async () => {
+    const client = answering('200')
+    expect(await startupCheck(client, journal)).toEqual({ ok: true, message: '' })
+    expect(client.queries).toHaveLength(1)
+    expect(client.queries[0]).toMatch(/^select /)
+  })
+
+  it('refuses a database with a migration pending, names it and says who applies it', async () => {
+    const result = await startupCheck(answering('100'), journal)
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('0002_b')
+    expect(result.message).not.toContain('0001_a')
+    expect(result.message).toContain('scripts/deploy.sh')
+  })
+
+  it('refuses when the history cannot be read, and says how a new database is migrated', async () => {
+    const client = {
+      query: async () => {
+        throw new Error('relation "drizzle.__drizzle_migrations" does not exist')
+      },
+    }
+    const result = await startupCheck(client, journal)
+    expect(result.ok).toBe(false)
+    expect(result.message).toContain('pnpm db:migrate')
+  })
+
+  it('refuses an answer that is not a number', async () => {
+    expect((await startupCheck(answering('x'), journal)).ok).toBe(false)
+    expect((await startupCheck({ query: async () => ({ rows: [] }) }, journal)).ok).toBe(false)
   })
 })

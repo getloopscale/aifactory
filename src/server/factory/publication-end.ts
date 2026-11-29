@@ -16,7 +16,7 @@ import {
 import { createOwnTag, isResolvedAnchor, latestPreRelease, nextOwnTag } from './deliver'
 import { shipContained, unclosedNote } from './ship'
 import { enterStage } from './stages'
-import { classify } from './watch'
+import { releaseState } from './watch'
 
 type Publication = typeof publication.$inferSelect
 
@@ -53,7 +53,7 @@ export async function endWithoutVersionPullRequest(
   if (opened) return opened
   if (!releaseRunGraceOver(p.startedAt, deps.now?.() ?? new Date())) return { wait: NOT_OPENED }
   const checks = await deps.api.commitChecks(p.repository, token, p.promotedSha)
-  const run = releaseRunOf(classify(checks), p.promotedSha)
+  const run = releaseRunOf(releaseState(checks), p.promotedSha)
   if ('wait' in run) return run
   if ('failed' in run) {
     return fail(

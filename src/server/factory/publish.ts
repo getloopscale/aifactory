@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq, ne } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { publication, repository } from '../db/schema'
@@ -381,7 +381,8 @@ async function releasedRepositories(db: Database) {
     })
     .from(publication)
     .innerJoin(repository, eq(repository.fullName, publication.repository))
-    .where(eq(repository.enabled, true))
+    // An `own_tag` row is a release of the factory's own that could not be tagged, not a changesets release.
+    .where(and(eq(repository.enabled, true), ne(publication.kind, 'own_tag')))
     .orderBy(desc(publication.startedAt))
   const latest = new Map<string, { repo: string; release: string; integration: string }>()
   for (const r of rows) {

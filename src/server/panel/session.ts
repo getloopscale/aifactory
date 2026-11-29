@@ -12,13 +12,14 @@ import { InMemoryStore } from '@getloopscale/loopzero/server/rate-limit'
 export type PanelSession = { owner: true }
 
 export const COOKIE = 'aifactory_panel'
-const WEEK_MS = 7 * 24 * 3_600_000
+/** LoopZero reads `maxAge` in seconds, for the expiry it seals and for the cookie's `Max-Age`. */
+const WEEK_SECONDS = 7 * 24 * 3600
 export const MIN_SECRET = 32
 
 function config(env: NodeJS.ProcessEnv) {
   const secret = env.FACTORY_PANEL_SECRET
   if (!secret || secret.length < MIN_SECRET) return undefined
-  return { secret, cookieName: COOKIE, maxAge: WEEK_MS }
+  return { secret, cookieName: COOKIE, maxAge: WEEK_SECONDS }
 }
 
 /** Reads the session cookie of a Node request. Without a secret nobody is signed in. */

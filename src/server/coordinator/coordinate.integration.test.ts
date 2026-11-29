@@ -979,6 +979,27 @@ describe('the coordinator on a test that fails the tasks of a repository', () =>
     expect(other).toBeGreaterThan(0)
   })
 
+  it('ends the hold with the fix when the cron runs with the coordinator off', async () => {
+    const { fix } = await incident()
+    await coordinate(deps(), 'auto')
+    expect(await dequeue()).toEqual([`job-${fix}`])
+    await getDb().insert(stageEvent).values({ taskId: fix, stage: 'failed' })
+    await getDb().update(task).set({ stage: 'failed' }).where(eq(task.id, fix))
+    const saved = { ...process.env }
+    Object.assign(process.env, {
+      FACTORY_COORDINATOR_MODE: 'off',
+      FACTORY_REVIEW_PATTERN_MODE: 'off',
+    })
+    try {
+      const cron = (await import('../crons/coordinate')).default
+      await (cron as unknown as { handler: () => Promise<unknown> }).handler()
+    } finally {
+      process.env = saved
+    }
+
+    expect(await dequeue()).toHaveLength(1)
+  })
+
   it('ends the hold once the fix is done, while its pull request still waits for CI', async () => {
     const { fix } = await incident()
     await coordinate(deps(), 'auto')
