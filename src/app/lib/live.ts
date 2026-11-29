@@ -83,7 +83,8 @@ export type Resource<T> = {
   error: string | undefined
   /** True when the API said nobody is signed in. */
   signedOut: boolean
-  reload: () => void
+  /** Reads again; settles once the read ended, whatever it answered (an error lands in `error` or `signedOut`). */
+  reload: () => Promise<void>
 }
 
 /**
@@ -104,25 +105,27 @@ export function useResource<T>(
   const [signedOut, setSignedOut] = useState(false)
   const alive = useRef(true)
 
-  const reload = useCallback(() => {
-    get<T>(path)
-      .then((value) => {
-        if (!alive.current) return
-        setData(value)
-        setError(undefined)
-        setSignedOut(false)
-      })
-      .catch((e: unknown) => {
-        if (!alive.current) return
-        if (e instanceof ApiError && (e.status === 403 || e.status === 401)) setSignedOut(true)
-        else setError(e instanceof Error ? e.message : String(e))
-      })
-  }, [path])
+  const reload = useCallback(
+    (): Promise<void> =>
+      get<T>(path)
+        .then((value) => {
+          if (!alive.current) return
+          setData(value)
+          setError(undefined)
+          setSignedOut(false)
+        })
+        .catch((e: unknown) => {
+          if (!alive.current) return
+          if (e instanceof ApiError && (e.status === 403 || e.status === 401)) setSignedOut(true)
+          else setError(e instanceof Error ? e.message : String(e))
+        }),
+    [path],
+  )
 
   useEffect(() => {
     alive.current = true
-    reload()
-    const timer = setInterval(reload, everyMs)
+    void reload()
+    const timer = setInterval(() => void reload(), everyMs)
     let pending: ReturnType<typeof setTimeout> | undefined
     // A page that asks GitHub for its data does not reload on every stage change of every task.
     const unsubscribe = stream
@@ -131,7 +134,7 @@ export function useResource<T>(
           if (event.type !== 'stage') return
           if (only !== undefined && event.taskId !== only) return
           clearTimeout(pending)
-          pending = setTimeout(reload, 150)
+          pending = setTimeout(() => void reload(), 150)
         })
       : () => {}
     changeListeners.add(reload)
