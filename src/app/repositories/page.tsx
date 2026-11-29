@@ -259,10 +259,7 @@ function Settings({
         setMessage(t.leadTimeLimits.invalid(MIN_LEAD_TIME_MINUTES, MAX_LEAD_TIME_MINUTES))
         return
       }
-      const body = bodyOf(sent)
-      if (Object.keys(body).length > 0) {
-        await put(`/api/panel/repositories/${repo.fullName}`, body)
-      }
+      await put(`/api/panel/repositories/${repo.fullName}`, bodyOf(sent))
       // An edit made while the request was on its way is kept for the next save.
       setEdits((current) => {
         const left: Partial<Form> = { ...current }
