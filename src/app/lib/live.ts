@@ -92,6 +92,20 @@ export type Resource<T> = {
   refresh: () => Promise<boolean>
 }
 
+type Loaded<T> = {
+  path: string
+  data: T | undefined
+  error: string | undefined
+  signedOut: boolean
+}
+
+/** What was read for `path`, or nothing yet when what is kept was read for another path. */
+function samePath<T>(loaded: Loaded<T>, path: string): Loaded<T> {
+  return loaded.path === path
+    ? loaded
+    : { path, data: undefined, error: undefined, signedOut: false }
+}
+
 /**
  * Loads `path` and keeps it fresh: every stage change the server announces reloads it, and a slow
  * timer covers what the stream does not carry (cost grows while an agent works) and a stream that
@@ -105,42 +119,49 @@ export function useResource<T>(
     stream = true,
   }: { only?: number; everyMs?: number; stream?: boolean } = {},
 ): Resource<T> {
-  const [data, setData] = useState<T>()
-  const [error, setError] = useState<string>()
-  const [signedOut, setSignedOut] = useState(false)
-  const alive = useRef(true)
+  // What was read is kept with the path it was read for, so a page whose path changed never shows the last one's.
+  const [state, setState] = useState<Loaded<T>>({
+    path,
+    data: undefined,
+    error: undefined,
+    signedOut: false,
+  })
   // Every read is numbered, and an answer older than the one already shown is dropped: a slow poll that
   // started before a save must not put back what the save replaced.
   const asked = useRef(0)
   const shown = useRef(0)
-
-  const refresh = useCallback(async (): Promise<boolean> => {
-    const mine = ++asked.current
-    try {
-      const value = await get<T>(path)
-      if (!alive.current) return false
-      if (mine < shown.current) return true
-      shown.current = mine
-      setData(value)
-      setError(undefined)
-      setSignedOut(false)
-      return true
-    } catch (e: unknown) {
-      if (!alive.current || mine < shown.current) return false
-      if (e instanceof ApiError && (e.status === 403 || e.status === 401)) setSignedOut(true)
-      else setError(e instanceof Error ? e.message : String(e))
-      return false
-    }
-  }, [path])
-
+  // The reader of the effect that is running now: `reload` from an earlier render reaches the current path.
+  const current = useRef<() => Promise<boolean>>(() => Promise.resolve(false))
+  const refresh = useCallback((): Promise<boolean> => current.current(), [])
   const reload = useCallback(async (): Promise<void> => {
-    await refresh()
-  }, [refresh])
+    await current.current()
+  }, [])
 
   useEffect(() => {
-    alive.current = true
-    void reload()
-    const timer = setInterval(() => void reload(), everyMs)
+    // One flag per effect: an answer to a request of an earlier path or a page that left is dropped.
+    let alive = true
+    const read = async (): Promise<boolean> => {
+      const mine = ++asked.current
+      try {
+        const value = await get<T>(path)
+        if (!alive) return false
+        if (mine < shown.current) return true
+        shown.current = mine
+        setState({ path, data: value, error: undefined, signedOut: false })
+        return true
+      } catch (e: unknown) {
+        if (!alive || mine < shown.current) return false
+        const failure =
+          e instanceof ApiError && (e.status === 403 || e.status === 401)
+            ? { signedOut: true }
+            : { error: e instanceof Error ? e.message : String(e) }
+        setState((last) => ({ ...samePath(last, path), ...failure }))
+        return false
+      }
+    }
+    current.current = read
+    void read()
+    const timer = setInterval(() => void read(), everyMs)
     let pending: ReturnType<typeof setTimeout> | undefined
     // A page that asks GitHub for its data does not reload on every stage change of every task.
     const unsubscribe = stream
@@ -149,18 +170,19 @@ export function useResource<T>(
           if (event.type !== 'stage') return
           if (only !== undefined && event.taskId !== only) return
           clearTimeout(pending)
-          pending = setTimeout(() => void reload(), 150)
+          pending = setTimeout(() => void read(), 150)
         })
       : () => {}
-    changeListeners.add(reload)
+    changeListeners.add(read)
     return () => {
-      changeListeners.delete(reload)
-      alive.current = false
+      changeListeners.delete(read)
+      alive = false
       clearInterval(timer)
       clearTimeout(pending)
       unsubscribe()
     }
-  }, [reload, only, everyMs, stream])
+  }, [path, only, everyMs, stream])
 
-  return { data, error, signedOut, reload, refresh }
+  const kept = samePath(state, path)
+  return { data: kept.data, error: kept.error, signedOut: kept.signedOut, reload, refresh }
 }
