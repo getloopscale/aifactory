@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull, lt } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { failureSignature } from '../db/schema'
@@ -8,8 +8,16 @@ import type { CreatedIssue } from '../github/issues-api'
  * Files an issue once per signature (`failure_signature`), for what the coordinator files on its own: a failure
  * that repeats (Evolve) and the fix of a red integration branch (`fix_base`). The row is written first, so a pass
  * that raced this one files nothing, and given back when the issue could not be opened, so the next pass tries
- * again. When `closed` says the issue filed for the signature was closed, the signature is filed again.
+ * again. When `closed` says the issue filed for the signature was closed, the signature is filed again. A row
+ * with no issue that is older than `UNFINISHED_CLAIM_MS` was left by a pass that stopped before it opened the
+ * issue (a deploy restarts the process), so the next pass takes it over and files the issue (#809).
  */
+
+/**
+ * How long a claim with no issue belongs to the pass that wrote it. Opening an issue takes seconds; a pass whose
+ * request is still in flight after this long may file a duplicate, since the row names no owner to fence it.
+ */
+export const UNFINISHED_CLAIM_MS = 5 * 60_000
 
 export type FiledOnce = { filed: CreatedIssue } | { already: number | null }
 
@@ -32,8 +40,10 @@ async function reclaim(
     .where(
       and(eq(failureSignature.signature, signature), eq(failureSignature.repository, repository)),
     )
-  const issueNumber = row?.issueNumber ?? null
-  if (issueNumber === null || !closed || !(await closed(issueNumber))) {
+  if (!row) return { taken: false, already: null }
+  const issueNumber = row.issueNumber
+  if (issueNumber === null) return unfinished(db, row.id, now)
+  if (!closed || !(await closed(issueNumber))) {
     return { taken: false, already: issueNumber }
   }
   const [back] = await db
@@ -44,6 +54,22 @@ async function reclaim(
   return back
     ? { taken: true, id: back.id, previous: issueNumber }
     : { taken: false, already: null }
+}
+
+/** Takes over a claim whose pass stopped before it opened the issue; only one pass can, and not a recent one. */
+async function unfinished(db: Database, id: number, now: Date): Promise<Taken | Filed> {
+  const [back] = await db
+    .update(failureSignature)
+    .set({ filedAt: now })
+    .where(
+      and(
+        eq(failureSignature.id, id),
+        isNull(failureSignature.issueNumber),
+        lt(failureSignature.filedAt, new Date(now.getTime() - UNFINISHED_CLAIM_MS)),
+      ),
+    )
+    .returning({ id: failureSignature.id })
+  return back ? { taken: true, id: back.id } : { taken: false, already: null }
 }
 
 export async function fileOnce(
