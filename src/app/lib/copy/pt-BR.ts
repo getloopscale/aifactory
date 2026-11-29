@@ -625,6 +625,7 @@ export const ptBR: Copy = {
       back: 'Voltar ao chat',
       connecting: 'Abrindo o terminal…',
       ended: (reason: string) => `O terminal terminou (${reason}).`,
+      dropped: 'O terminal terminou: a conexão com o servidor fechou.',
       failed: (reason: string) => `O terminal não abriu: ${reason}`,
       label: 'Terminal do agente',
       noSession: 'O agente não guardou uma sessão para abrir.',
@@ -1487,6 +1488,7 @@ export const ptBR: Copy = {
   },
   chat: {
     notFound: 'Não encontrei essa conversa.',
+    notSaved: 'Esta conversa não foi salva. Tento de novo depois da próxima resposta.',
     loading: 'Carregando…',
     ready: 'Pronto quando você quiser.',
     askFactory: 'Pergunte à fábrica',

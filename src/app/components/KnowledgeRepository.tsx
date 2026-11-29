@@ -109,6 +109,7 @@ export function KnowledgeRepository({ onChanged }: { onChanged: () => void }) {
           <select
             aria-label={k.repositoryLabel}
             value={repository}
+            disabled={!status}
             onChange={(e) => setRepository(e.target.value)}
             className="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2 text-sm text-foreground"
           >
@@ -125,6 +126,7 @@ export function KnowledgeRepository({ onChanged }: { onChanged: () => void }) {
           <Input
             aria-label={k.rulesBranch}
             value={branch}
+            disabled={!status}
             placeholder={k.defaultBranch}
             autoComplete="off"
             spellCheck={false}
@@ -134,7 +136,7 @@ export function KnowledgeRepository({ onChanged }: { onChanged: () => void }) {
         </label>
         <Button
           size="sm"
-          disabled={busy}
+          disabled={busy || !status}
           onClick={() =>
             void save({ repository: repository || null, branch: branch.trim() || null })
           }

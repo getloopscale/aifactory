@@ -13,6 +13,7 @@ import {
 import { parseRecipe, type RecipeError } from '../../server/factory/recipe'
 import type { DoctorItem, DoctorReport, RepositoryView } from '../../shared/panel'
 import { DOCTOR_SAY_CODES, DOCTOR_TRIED_CODES } from '../../shared/doctor-say'
+import { ApiError } from '../lib/api'
 import { CopyProvider, LANGUAGE_KEY } from '../lib/copy'
 import { en } from '../lib/copy/en'
 import { ptBR } from '../lib/copy/pt-BR'
@@ -96,6 +97,33 @@ describe('the repository doctor', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
   })
 
+  const checkAgain = () => screen.getByRole('button', { name: /Check again|Checking/ })
+  const enabledAgain = () =>
+    waitFor(() => expect((checkAgain() as HTMLButtonElement).disabled).toBe(false))
+
+  it('lets "Check again" be pressed again after a read that fails with the error already shown', async () => {
+    api.get.mockRejectedValue(new Error('GitHub answered 502'))
+    mount()
+    expect(await screen.findByText('GitHub answered 502')).toBeTruthy()
+    fireEvent.click(checkAgain())
+    expect((checkAgain() as HTMLButtonElement).disabled).toBe(true)
+    await enabledAgain()
+    fireEvent.click(checkAgain())
+    await enabledAgain()
+    expect(api.get).toHaveBeenCalledTimes(3)
+  })
+
+  it('lets "Check again" be pressed again after a read refused for the session', async () => {
+    api.get.mockResolvedValueOnce(blocked)
+    mount()
+    await screen.findByText('The factory label is missing')
+    // The mocked class sets its own status, so the one a 401 carries is put back by hand.
+    api.get.mockRejectedValueOnce(Object.assign(new ApiError('signed out', 401), { status: 401 }))
+    fireEvent.click(checkAgain())
+    await enabledAgain()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
   it('says the repository is ready when every item is ok', async () => {
     api.get.mockResolvedValue(allOk)
     mount()
@@ -159,9 +187,22 @@ describe('the repository doctor', () => {
   })
 })
 
+const started = (kind: 'checks' | 'integration' = 'checks') => ({
+  fullName: 'me/app',
+  kind,
+  status: 'proving',
+  at: '2026-11-29T12:00:00.000Z',
+  checks: [],
+  sha: null,
+  limitMs: 600_000,
+  results: [],
+  saved: [],
+  error: null,
+})
+
 describe('proving the checks', () => {
   it('names the unproven checks and shows the result of the proof', async () => {
-    api.post.mockResolvedValue({})
+    api.post.mockResolvedValue(started())
     api.get.mockResolvedValue({
       proof: {
         status: 'done',
@@ -190,6 +231,69 @@ describe('proving the checks', () => {
   })
 })
 
+describe('proving the checks twice in one mount', () => {
+  const failed = (error: string) => ({ proof: { ...started(), status: 'failed', error } })
+
+  it('follows the second proof until it ends, in place of the first result', async () => {
+    api.post.mockResolvedValue(started())
+    api.get.mockResolvedValue(failed('first broke'))
+    mount(<ProveChecks repo={repo} />)
+    const button = () => screen.getByRole('button') as HTMLButtonElement
+
+    fireEvent.click(button())
+    expect(await screen.findByText(/first broke/)).toBeTruthy()
+    expect(button().disabled).toBe(false)
+
+    let answer: (value: unknown) => void = () => {}
+    api.get.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    fireEvent.click(button())
+
+    await waitFor(() => expect(button().textContent).toBe('Proving…'))
+    expect(screen.queryByText(/first broke/)).toBeNull()
+    expect(button().disabled).toBe(true)
+
+    answer(failed('second broke'))
+    expect(await screen.findByText(/second broke/)).toBeTruthy()
+    expect(button().disabled).toBe(false)
+    expect(api.post).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends one proof for a double click and keeps the button off while the request waits', async () => {
+    let accept: (value: unknown) => void = () => {}
+    api.post.mockReturnValue(new Promise((resolve) => (accept = resolve)))
+    api.get.mockReturnValue(new Promise(() => {}))
+    mount(<ProveChecks repo={repo} />)
+    const button = screen.getByRole('button') as HTMLButtonElement
+
+    fireEvent.click(button)
+    fireEvent.click(button)
+
+    expect(api.post).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(button.disabled).toBe(true))
+    accept(started())
+    await waitFor(() => expect(api.get).toHaveBeenCalled())
+    expect(button.disabled).toBe(true)
+  })
+
+  it('shows a refused request and lets the owner try again', async () => {
+    api.post.mockRejectedValueOnce(new Error('no sandbox today'))
+    mount(<ProveChecks repo={repo} />)
+    const button = screen.getByRole('button') as HTMLButtonElement
+
+    fireEvent.click(button)
+
+    expect(await screen.findByText('no sandbox today')).toBeTruthy()
+    expect(button.disabled).toBe(false)
+    expect(api.get).not.toHaveBeenCalled()
+
+    api.post.mockResolvedValue(started())
+    api.get.mockResolvedValue(failed('ran and broke'))
+    fireEvent.click(button)
+    expect(await screen.findByText(/ran and broke/)).toBeTruthy()
+    expect(screen.queryByText('no sandbox today')).toBeNull()
+  })
+})
+
 describe('proving the integration checks', () => {
   const integration = {
     ...repo,
@@ -206,7 +310,7 @@ describe('proving the integration checks', () => {
   })
 
   it('proves them as integration checks, reads that proof and shows the setup apart', async () => {
-    api.post.mockResolvedValue({})
+    api.post.mockResolvedValue(started('integration'))
     api.get.mockResolvedValue({
       proof: {
         kind: 'integration',
