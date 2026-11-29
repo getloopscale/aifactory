@@ -35,6 +35,7 @@ import { githubPass } from '../github/budget-pass'
  */
 export default defineCron('integrate-after-ci', {
   schedule: '*/2 * * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(
     githubPass(
