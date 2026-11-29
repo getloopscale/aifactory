@@ -126,7 +126,6 @@ describe('GitHub App installation tokens', () => {
         pull_requests: 'write',
         issues: 'write',
         checks: 'write',
-        workflows: 'write',
       },
     })
   })
@@ -148,14 +147,30 @@ describe('GitHub App installation tokens', () => {
     }
   })
 
-  it('asks for the workflows permission, without which GitHub refuses a push that touches .github/workflows', async () => {
+  it('asks for the workflows permission only when the token is asked for it, for a push that touches .github/workflows', async () => {
     const github = fakeGithub()
-    await app(github.fetch).installationToken('paulohenriquevn/aifactory-playground')
+    const auth = app(github.fetch)
+    await auth.installationToken('o/r')
+    await auth.installationToken('o/r', { workflows: true })
 
-    const mint = github.calls.find((c) => c.url.endsWith('/access_tokens'))
-    expect((mint?.body as { permissions: Record<string, string> }).permissions.workflows).toBe(
-      'write',
-    )
+    const asked = github.calls
+      .filter((c) => c.url.endsWith('/access_tokens'))
+      .map((c) => (c.body as { permissions: Record<string, string> }).permissions)
+    expect(asked).toHaveLength(2)
+    expect(asked[0]).not.toHaveProperty('workflows')
+    expect(asked[1]).toMatchObject({ workflows: 'write', contents: 'write' })
+  })
+
+  it('keeps a token with workflows apart from one without, so neither is handed out for the other', async () => {
+    const github = fakeGithub()
+    const auth = app(github.fetch)
+    const plain = await auth.installationToken('o/r')
+    const workflow = await auth.installationToken('o/r', { workflows: true })
+    expect(workflow.token).not.toBe(plain.token)
+    expect((await auth.installationToken('o/r')).token).toBe(plain.token)
+    expect((await auth.installationToken('o/r', { workflows: true })).token).toBe(workflow.token)
+    expect((await auth.installationToken('o/r', { workflows: false })).token).toBe(plain.token)
+    expect(github.minted()).toBe(2)
   })
 
   it('never sends an access_tokens request without a repository filter', async () => {

@@ -173,3 +173,88 @@ describe('only the assistants that answer the owner read the history', () => {
     ])
   })
 })
+
+/**
+ * How each file that starts a sandbox keeps the GitHub credential off the firewall while code the factory did not
+ * write runs there (GHSA-frpp-5gq6-h37x): the call in the file that does it. A new file that starts a sandbox is
+ * not here until someone has read how it handles the credential, so the test below fails for it.
+ */
+const CREDENTIAL_BOUNDARY: Record<string, { how: string; calls: string[] }> = {
+  'src/server/factory/run.ts': {
+    how: 'created and restored without it; `GithubGate` attaches it around the clone, fetch and push only',
+    calls: ['withoutCredential(spec)', 'gateOf(', 'githubGate('],
+  },
+  'src/server/factory/plan.ts': {
+    how: 'taken off after the clone, before the planner is prepared',
+    calls: ['dropGithubCredential('],
+  },
+  'src/server/factory/conversation.ts': {
+    how: 'taken off after the clone, before the agent is prepared',
+    calls: ['dropGithubCredential('],
+  },
+  'src/server/factory/terminal-session.ts': {
+    how: 'taken off after the clone, before the agent is prepared',
+    calls: ['dropGithubCredential('],
+  },
+  'src/server/code/workspace.ts': {
+    how: 'restored and reconnected without it, taken off after a new clone; the push attaches it for itself',
+    calls: ['dropGithubCredential(', 'withoutGithubCredential('],
+  },
+  'src/server/factory/external-review.ts': {
+    how: 'GitHub leaves the firewall after the checkout, before any code of the pull request runs',
+    calls: ['updateEgress(extra)'],
+  },
+  'src/server/evals/run-case.ts': {
+    how: 'never attached: the case clones over GitHub without a credential',
+    calls: ["{ domain: 'github.com' }"],
+  },
+  'src/server/factory/prove-checks.ts': {
+    how: "no agent runs there (`NO_AGENT`); the proof runs the owner's checks on the integration branch",
+    calls: [],
+  },
+}
+
+describe('no agent runs with the GitHub credential on the firewall', () => {
+  const starters = () =>
+    sources()
+      .filter(
+        (f) =>
+          !f.path.endsWith('factory/sandbox.ts') &&
+          /\b(createIsolatedSandbox|restoreIsolatedSandbox)\(/.test(f.text),
+      )
+      .map((f) => f.path)
+      .sort()
+
+  it('every file that starts a sandbox has had its handling of the credential read', () => {
+    expect(starters()).toEqual(Object.keys(CREDENTIAL_BOUNDARY).sort())
+  })
+
+  it('every such file still makes the call that keeps the credential off', () => {
+    for (const { path, text } of sources().filter((f) => f.path in CREDENTIAL_BOUNDARY)) {
+      for (const call of CREDENTIAL_BOUNDARY[path]!.calls) {
+        expect({ file: path, call, made: text.includes(call) }).toEqual({
+          file: path,
+          call,
+          made: true,
+        })
+      }
+    }
+  })
+
+  it('a file that clones with the credential takes it off before an agent is prepared there', () => {
+    for (const path of [
+      'src/server/factory/plan.ts',
+      'src/server/factory/conversation.ts',
+      'src/server/factory/terminal-session.ts',
+      'src/server/code/workspace.ts',
+    ]) {
+      const text = readFileSync(path, 'utf8')
+      const dropped = text.lastIndexOf('dropGithubCredential(')
+      const prepared = text.indexOf('.prepare?.(')
+      expect({ file: path, before: dropped >= 0 && dropped < prepared }).toEqual({
+        file: path,
+        before: true,
+      })
+    }
+  })
+})

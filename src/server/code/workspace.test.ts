@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { attachesGithubCredential } from '../factory/credential-renewal'
 import { FakeSandbox } from '../factory/fake-sandbox'
 import type { CodingHarness } from '../factory/harness'
+import type { EgressRule } from '../factory/sandbox'
 
 import {
   closeWorkspace,
@@ -79,6 +81,43 @@ describe('openWorkspace', () => {
     await openWorkspace(deps, { ...session, snapshotId: 'snap-9' })
     expect(sandbox.restored).toEqual(['snap-9'])
     expect(sandbox.backend.commands.some((c) => c.includes('clone'))).toBe(false)
+  })
+
+  it('takes the GitHub credential off the firewall after the clone, before the agent is prepared', async () => {
+    const { sandbox, deps } = setup()
+    let atPrepare: EgressRule[] | undefined
+    deps.harness = {
+      ...deps.harness,
+      prepare: async () => {
+        atPrepare = sandbox.inForce
+      },
+    } as CodingHarness
+    await openWorkspace(deps, session)
+    const clone = sandbox.ran.filter(({ command }) => command.includes('clone'))
+    expect(clone.length).toBeGreaterThan(0)
+    for (const step of clone) expect(attachesGithubCredential(step.egress)).toBe(true)
+    expect(atPrepare).toEqual([
+      { domain: 'github.com' },
+      { domain: 'api.example.com' },
+      { domain: 'registry.npmjs.org' },
+    ])
+    expect(attachesGithubCredential(sandbox.inForce)).toBe(false)
+  })
+
+  it('restores a snapshot, and reconnects to a sandbox, with no GitHub credential at all', async () => {
+    const restoring = setup()
+    await openWorkspace(restoring.deps, { ...session, snapshotId: 'snap-9' })
+    expect(attachesGithubCredential(restoring.sandbox.specs[0]!.egress)).toBe(false)
+    expect(restoring.sandbox.egressUpdates.some(attachesGithubCredential)).toBe(false)
+
+    const reconnecting = setup()
+    reconnecting.sandbox.up.set('sbx-7', { id: 'sbx-7', startedAt: new Date(), metadata: {} })
+    reconnecting.sandbox.inForce = [
+      { domain: 'github.com', headers: { authorization: 'Basic old' } },
+    ]
+    await openWorkspace(reconnecting.deps, { ...session, snapshotId: null, sandboxId: 'sbx-7' })
+    expect(reconnecting.sandbox.reconnected).toEqual(['sbx-7'])
+    expect(attachesGithubCredential(reconnecting.sandbox.inForce)).toBe(false)
   })
 
   it.each([

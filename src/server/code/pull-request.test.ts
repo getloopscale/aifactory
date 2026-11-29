@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { CodeSession, CodeState } from '../../shared/code'
+import type { GithubStep } from '../factory/credential-renewal'
 import { FakeBackend, type Reply } from '../factory/fake-sandbox'
 
 import {
@@ -26,7 +27,10 @@ const session = (state: CodeState = 'idle'): CodeSession =>
 
 /** A checkout whose changed paths and uncommitted state are scripted; every other command succeeds. */
 function setup(changed: string[], dirty = true) {
+  /** Whether the credential is on the firewall now, and every command with whether it was then. */
+  const credential = { on: false, ran: [] as { command: string; on: boolean }[] }
   const backend = new FakeBackend((command): Reply | undefined => {
+    credential.ran.push({ command, on: credential.on })
     if (command.includes(' diff --name-only')) return { stdout: changed.join('\0') + '\0' }
     if (command.includes(' merge-base')) return { stdout: 'abc123\n' }
     if (command.includes(' status --porcelain')) return { stdout: dirty ? ' M a.txt\n' : '' }
@@ -69,19 +73,41 @@ function setup(changed: string[], dirty = true) {
     installationToken: async () => ({ token: TOKEN }),
     integrationBranchOf: async () => 'workspace',
     workspace: async () => ({
-      workspace: { backend, repoDir: '/home/work' } as unknown as Workspace,
+      workspace: {
+        backend,
+        repoDir: '/home/work',
+        online: async <T>(step: () => Promise<T>) => {
+          credential.on = true
+          try {
+            return await step()
+          } finally {
+            credential.on = false
+          }
+        },
+      } as unknown as Workspace & { online: GithubStep },
       release,
     }),
     savePullRequest,
     author: { name: 'bot', email: 'bot@example.com' },
     pushRetryDelayMs: 0,
   }
-  return { backend, deps, openPullRequest, release, savePullRequest, between, current }
+  return { backend, deps, openPullRequest, release, savePullRequest, between, current, credential }
 }
 
 const pushes = (backend: FakeBackend) => backend.commands.filter((c) => / push /.test(c))
 
 describe('openSessionPullRequest', () => {
+  it('attaches the GitHub credential only for the fetch and the push, not for the commit', async () => {
+    const { deps, credential } = setup(['a.txt'])
+    await openSessionPullRequest(deps, session(), { title: 'Add a', body: 'Why' })
+    const on = (pattern: RegExp) =>
+      credential.ran.filter(({ command }) => pattern.test(command)).map((step) => step.on)
+    expect(on(/ fetch /)).toEqual([true])
+    expect(on(/ push /)).toEqual([true])
+    expect(on(/ (add|commit) /)).toEqual([false, false])
+    expect(credential.on).toBe(false)
+  })
+
   it('commits by file, pushes the work branch and opens one draft pull request', async () => {
     const { backend, deps, openPullRequest, release, savePullRequest } = setup(['a.txt'])
     const out = await openSessionPullRequest(deps, session(), { title: 'Add a', body: 'Why' })

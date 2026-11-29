@@ -9,7 +9,7 @@ import { fetchIssue as defaultFetchIssue } from '../github/issues'
 import { createGithubApi } from '../github/pulls'
 import { integrationBranch } from './branches'
 import { cloneRepository } from './clone'
-import { githubEgress } from './credential-renewal'
+import { dropGithubCredential, githubEgress } from './credential-renewal'
 import { errorMessage } from './error-message'
 import type { CodingHarness, HarnessResult } from './harness'
 import { INSTANCE, mergeEgress } from './run-support'
@@ -351,6 +351,8 @@ async function attempt(
       ref: onBranch ? branch : integrationBranch(repo),
       instanceId: INSTANCE,
     })
+    // The clone was the one step that needed GitHub: the agent starts with no credential on the firewall.
+    await dropGithubCredential(sandbox, spec.egress)
     await harness.prepare?.(backend)
     const feed = await KnowledgeFeed.open(deps.knowledge, backend, row.repository, {
       taskId: row.id,

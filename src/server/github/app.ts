@@ -79,7 +79,17 @@ export type GithubApp = {
    * A short-lived token limited to one repository. There is no way to ask for a token without a
    * repository: the app is installed on every repository of the account, so the limit lives here.
    */
-  installationToken(repo: string): Promise<InstallationToken>
+  installationToken(repo: string, options?: TokenOptions): Promise<InstallationToken>
+}
+
+/** What a token is asked for beyond `APP_PERMISSIONS`. */
+export type TokenOptions = {
+  /**
+   * `workflows: write` as well: only for a push whose commits touch `.github/workflows`, since GitHub refuses one
+   * from a token without it. Every other token goes without, so a credential the sandbox's git holds cannot
+   * change a workflow.
+   */
+  workflows?: boolean
 }
 
 export type GithubAppOptions = {
@@ -93,16 +103,20 @@ export type GithubAppOptions = {
   wait?: (ms: number) => Promise<void>
 }
 
-/** What the factory asks of an installation: every token it mints carries exactly these. */
+/** What every token the factory mints carries. */
 export const APP_PERMISSIONS = {
   contents: 'write',
   pull_requests: 'write',
   issues: 'write',
   checks: 'write',
-  // GitHub refuses a push that touches `.github/workflows` from a token without it, and a fix to a
-  // repository's CI is often exactly that. Every installation must have accepted it, or the mint fails.
-  workflows: 'write',
 } as const
+
+/**
+ * GitHub refuses a push that touches `.github/workflows` from a token without it, and a fix to a repository's
+ * CI is often exactly that. Every installation must have accepted it, but a token carries it only when it is
+ * asked for (`TokenOptions.workflows`).
+ */
+export const WORKFLOWS_PERMISSION = { workflows: 'write' } as const
 
 /** The permission a rerun of failed jobs needs, asked only of an installation that granted it. */
 export const ACTIONS_PERMISSION = { actions: 'write' } as const
@@ -311,11 +325,14 @@ export function createGithubApp(
         throw new Error(`GitHub answered ${response.status} redelivering ${deliveryId}`)
       }
     },
-    async installationToken(repo) {
+    async installationToken(repo, options = {}) {
       if (!REPO.test(repo)) {
         throw new Error(`repository must be written owner/name, got ${JSON.stringify(repo)}`)
       }
-      const cached = cache.get(repo)
+      const workflows = options.workflows === true
+      // A token with workflows is never handed out for one asked without, nor the other way round.
+      const key = workflows ? `${repo}#workflows` : repo
+      const cached = cache.get(key)
       if (cached && cached.expiresAt.getTime() - now() > TOKEN_LIFE_LEFT_MS) return cached
 
       const name = repo.split('/')[1]
@@ -339,9 +356,11 @@ export function createGithubApp(
         method: 'POST',
         body: JSON.stringify({
           repositories: [name],
-          permissions: actionsWrite
-            ? { ...APP_PERMISSIONS, ...ACTIONS_PERMISSION }
-            : APP_PERMISSIONS,
+          permissions: {
+            ...APP_PERMISSIONS,
+            ...(workflows ? WORKFLOWS_PERMISSION : {}),
+            ...(actionsWrite ? ACTIONS_PERMISSION : {}),
+          },
         }),
       })
       if (minted.status !== 201) {
@@ -353,7 +372,7 @@ export function createGithubApp(
         expiresAt: new Date(body.expires_at),
         actionsWrite,
       }
-      cache.set(repo, token)
+      cache.set(key, token)
       return token
     },
   }

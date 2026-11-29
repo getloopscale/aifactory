@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { retryableFailure } from '../../shared/panel'
 import { GET } from '../routes/panel/codex/login'
 
-import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
+import {
+  attachesGithubCredential,
+  CREDENTIAL_RENEWAL_MS,
+  githubEgress,
+  withoutGithubCredential,
+} from './credential-renewal'
 import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
 import { heldFor, Run } from './run'
@@ -135,7 +140,9 @@ function reviewerRun(answers: string[], fetchLike: typeof fetch) {
         onEvent,
       } as never),
     )
-  return { settle, rules, c, updates, rows, state, sandbox }
+  const online = (step: () => Promise<void>) =>
+    (run as unknown as { online: (s: () => Promise<void>) => Promise<void> }).online(step)
+  return { settle, rules, c, updates, rows, state, sandbox, online }
 }
 
 const panel = async () =>
@@ -189,21 +196,28 @@ describe('a reviewer pass the provider refused with a 401', () => {
     expect(account.problem).toMatch(/refused/)
   })
 
-  it('keeps the renewed GitHub token when the Codex token is replaced later', async () => {
+  it('keeps the renewed GitHub token when the Codex token is replaced later, off the firewall during the pass', async () => {
     vi.useFakeTimers()
     try {
       const renewed = access(240)
-      const { settle, updates, c } = reviewerRun([REFUSED], refreshing(renewed))
+      const { settle, updates, c, rules, online } = reviewerRun([REFUSED], refreshing(renewed))
       await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
       expect(c.token).toBe('github-2')
 
       await settle()
 
-      const last = updates.at(-1)!
-      expect(last).toEqual([
-        githubEgress('github-2'),
-        { domain: 'chatgpt.com', headers: { authorization: `Bearer ${renewed}` } },
-      ])
+      const codex = { domain: 'chatgpt.com', headers: { authorization: `Bearer ${renewed}` } }
+      expect(updates.at(-1)).toEqual([{ domain: 'github.com' }, codex])
+      expect(updates.some(attachesGithubCredential)).toBe(false)
+      expect(rules[0]).toEqual(githubEgress('github-2'))
+
+      // The factory's own git step gets the renewed token, and the firewall loses it again after.
+      let during: EgressRule[] | undefined
+      await online(async () => {
+        during = updates.at(-1)
+      })
+      expect(during).toEqual([githubEgress('github-2'), codex])
+      expect(updates.at(-1)).toEqual([{ domain: 'github.com' }, codex])
     } finally {
       vi.useRealTimers()
     }
@@ -521,5 +535,112 @@ describe('a run waits for a sandbox slot (#405)', () => {
     expect(deleteSnapshot).toHaveBeenCalledWith('snap')
     // The token it held before the wait may be ending, so the restored session starts with one minted after it.
     expect((run.c as { token: string }).token).toBe('after-the-wait')
+  })
+})
+
+describe('the push of a run', () => {
+  /** A run with only what `commitAndPush` touches, on a fake sandbox wrapped as `Run.open` wraps it. */
+  function pushing(
+    paths: string,
+    over: { remoteHead?: string; known?: boolean; refused?: boolean } = {},
+  ) {
+    const fake = new FakeSandbox((command) => {
+      if (over.refused && command.includes(' push origin ')) {
+        return { exitCode: 1, stderr: 'refused' }
+      }
+      if (command.includes('status --porcelain')) return { stdout: ' M src/a.ts\n' }
+      if (command.includes('log --format= --name-only')) return { stdout: paths }
+      if (command.includes('cat-file -e')) return { exitCode: over.known === false ? 1 : 0 }
+      if (command.endsWith('rev-parse HEAD')) return { stdout: 'abc123\n' }
+      return {}
+    })
+    const rules: EgressRule[] = [githubEgress('plain'), { domain: 'registry.npmjs.org' }]
+    const asked: unknown[] = []
+    const c = {
+      deps: {
+        db: {},
+        author: { name: 'bot', email: 'bot@example.com' },
+        pushRetryDelayMs: 0,
+        github: {
+          installationToken: async (_repo: string, options?: { workflows?: boolean }) => {
+            asked.push(options)
+            return { token: options?.workflows ? 'with-workflows' : 'plain' }
+          },
+        },
+      },
+      row: { repository: 'o/r' },
+      taskId: 1,
+      branch: 'factory/7',
+      state: { current: 'build' },
+      token: 'plain',
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = c
+    run.spec = { egress: rules }
+    run.repoDir = '/work/repo'
+    run.baseSha = 'base000'
+    run.remoteHead = over.remoteHead ?? ''
+    run.summary = ''
+    run.sandbox = (
+      Run as unknown as { withCredentials: (c: unknown, s: unknown, e: EgressRule[]) => unknown }
+    ).withCredentials(
+      c,
+      {
+        backend: fake.backend,
+        stop: async () => {},
+        updateEgress: async (next: EgressRule[]) => {
+          fake.inForce = next
+        },
+      },
+      rules,
+    )
+    fake.inForce = withoutGithubCredential(rules)
+    const push = () =>
+      (
+        run as unknown as { commitAndPush: (m: string, d: object) => Promise<string> }
+      ).commitAndPush('msg', {})
+    const ran = (pattern: RegExp) => fake.ran.filter(({ command }) => pattern.test(command))
+    return { push, asked, ran, fake }
+  }
+
+  it("pushes with the run's token, without workflows, and only the push holds the credential", async () => {
+    const { push, asked, ran, fake } = pushing('src/a.ts\nREADME.md\n')
+    await push()
+    expect(asked).toEqual([])
+    const [sent] = ran(/ push origin /)
+    expect(sent!.egress[0]).toEqual(githubEgress('plain'))
+    for (const step of ran(/ (add|commit|log|diff) /)) {
+      expect(attachesGithubCredential(step.egress)).toBe(false)
+    }
+    expect(attachesGithubCredential(fake.inForce)).toBe(false)
+  })
+
+  it('mints a token with workflows for a push whose commits touch .github/workflows, and only for it', async () => {
+    const { push, asked, ran, fake } = pushing('src/a.ts\n.github/workflows/ci.yml\n')
+    await push()
+    expect(asked).toEqual([{ workflows: true }])
+    expect(ran(/ push origin /)[0]!.egress[0]).toEqual(githubEgress('with-workflows'))
+    expect(attachesGithubCredential(fake.inForce)).toBe(false)
+  })
+
+  it("reads every commit since the head GitHub has, renames with both names, and a merge's own resolution", async () => {
+    const { push, ran } = pushing('src/a.ts\n', { remoteHead: 'remote1' })
+    await push()
+    const [log] = ran(/ log --format= /)
+    expect(log!.command).toContain('--no-renames')
+    expect(log!.command).toContain('--cc')
+    expect(log!.command).toContain('remote1..HEAD')
+  })
+
+  it('reads from the base when the clone does not hold the head GitHub has', async () => {
+    const { push, ran } = pushing('src/a.ts\n', { remoteHead: 'gone1', known: false })
+    await push()
+    expect(ran(/ log --format= /)[0]!.command).toContain('base000..HEAD')
+  })
+
+  it('takes the credential off after a push GitHub refused', async () => {
+    const made = pushing('', { refused: true })
+    await expect(made.push()).rejects.toThrow(/refused/)
+    expect(attachesGithubCredential(made.fake.inForce)).toBe(false)
   })
 })

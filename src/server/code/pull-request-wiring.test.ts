@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { CodeSession, CodeState } from '../../shared/code'
+import { attachesGithubCredential, githubEgress } from '../factory/credential-renewal'
 import { FakeSandbox, type Reply } from '../factory/fake-sandbox'
 
 import { openSessionPullRequest, PullRequestRefused, type PullRequestDeps } from './pull-request'
-import { sessionWorkspace, type WorkspaceAccess } from './pull-request-wiring'
+import { sessionCredential, sessionWorkspace, type WorkspaceAccess } from './pull-request-wiring'
 import type { Workspace } from './workspace'
 import { readableWorkspace } from './workspace-read'
 
@@ -33,6 +34,16 @@ function elsewhere() {
   const access: WorkspaceAccess = {
     reach: (s) => readableWorkspace(s, async () => sandbox),
     restore,
+    credential: (s, given) =>
+      sessionCredential(
+        {
+          provider: sandbox,
+          egress: async (token) => [githubEgress(token), { domain: 'api.example.com' }],
+          mint: async () => ({ token: 'ghs_push' }),
+        },
+        s,
+        given,
+      ),
   }
   return { sandbox, access, restore }
 }
@@ -86,6 +97,24 @@ describe('the workspace of a pull request', () => {
     expect(restore).not.toHaveBeenCalled()
   })
 
+  it("pushes through the session's sandbox with the credential on, and leaves it with none", async () => {
+    const { sandbox, access } = elsewhere()
+    await openSessionPullRequest(
+      deps(access, () => session()),
+      session(),
+      { title: 'a', body: '' },
+    )
+
+    const at = (pattern: RegExp) =>
+      sandbox.ran.filter(({ command }) => pattern.test(command)).map((step) => step.egress)
+    for (const rules of [...at(/ fetch /), ...at(/ push /)]) {
+      expect(rules).toContainEqual(githubEgress('ghs_push'))
+    }
+    expect(at(/ push /)).toHaveLength(1)
+    for (const rules of at(/ (add|commit) /)) expect(attachesGithubCredential(rules)).toBe(false)
+    expect(sandbox.inForce).toEqual([{ domain: 'github.com' }, { domain: 'api.example.com' }])
+  })
+
   it.each([
     ['whose sandbox is not running', 'sbx-gone'],
     ['with no sandbox recorded', null],
@@ -114,8 +143,13 @@ describe('the workspace of a pull request', () => {
     async (state) => {
       const { sandbox, access, restore } = elsewhere()
       const release = vi.fn(async () => undefined)
+      const restored = await sandbox.create({ timeoutMs: 1, egress: [{ domain: 'github.com' }] })
       restore.mockResolvedValue({
-        workspace: { backend: sandbox.backend, repoDir: '/home/work' } as unknown as Workspace,
+        workspace: {
+          backend: sandbox.backend,
+          repoDir: '/home/work',
+          sandbox: restored,
+        } as unknown as Workspace,
         release,
       })
       const s = session(state, null)
@@ -127,6 +161,10 @@ describe('the workspace of a pull request', () => {
       expect(restore).toHaveBeenCalledWith(s)
       expect(release).toHaveBeenCalledOnce()
       expect(sandbox.reconnected).toEqual([])
+      // The push went with the credential on the restored sandbox, which ends with none.
+      const pushed = sandbox.ran.find(({ command }) => / push /.test(command))
+      expect(pushed?.egress).toContainEqual(githubEgress('ghs_push'))
+      expect(attachesGithubCredential(sandbox.inForce)).toBe(false)
     },
   )
 })
