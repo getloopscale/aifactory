@@ -1970,7 +1970,7 @@ export class Run {
     const [last] = await deps.db
       .select()
       .from(reviewTable)
-      .where(eq(reviewTable.taskId, taskId))
+      .where(and(eq(reviewTable.taskId, taskId), notLike(reviewTable.reviewer, `${LENS_PREFIX}%`)))
       .orderBy(desc(reviewTable.id))
       .limit(1)
     if (!last) return
