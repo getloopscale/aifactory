@@ -21,7 +21,7 @@ export type TaskPatch = Partial<{
  * `stage_event` history cannot disagree.
  */
 export async function enterStage(
-  db: Database,
+  db: Pick<Database, 'transaction'>,
   taskId: number,
   stage: TaskStage,
   detail?: Record<string, unknown>,
