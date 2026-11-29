@@ -55,6 +55,7 @@ import {
   type CodingHarness,
   type HarnessInput,
   type HarnessResult,
+  providerRefusal,
 } from '../factory/harness'
 import {
   blockingCount,
@@ -150,11 +151,12 @@ function ensureLive(signal: AbortSignal | undefined): void {
 }
 
 /**
- * Whether the harness reported, as data, that the provider refused the pass: its quota ran out or it refused the login.
- * A cut at the time limit is not: an agent that runs out of time is a failure of the case (#954).
+ * Whether the harness reported, from its own error status, that the provider refused or failed the pass (its quota,
+ * the login, an error of its own), the same field `Run` reads. A cut at the time limit is not, whatever the provider
+ * also said: an agent that runs out of time is a failure of the case (#954, #1045).
  */
 const refusedByProvider = (result: HarnessResult): boolean =>
-  result.quota !== undefined || result.unauthorized === true
+  result.timedOut !== true && providerRefusal(result) !== undefined
 
 /**
  * The steps a case finished, timed one after another from the case's start (#711). A step that throws still took its
