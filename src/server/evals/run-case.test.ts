@@ -1838,17 +1838,40 @@ describe('runCase timing (#711)', () => {
     expect(failedForEnvironment(result)).toBe(true)
   })
 
-  it('records the environment as the cause of an agent pass its provider refused', async () => {
+  it.each([
+    ['its quota ran out', { quota: { message: 'usage limit reached' } }],
+    ['it refused the login', { unauthorized: true }],
+  ])('records the environment as the cause of an agent pass whose provider refused it: %s', async (_, refusal) => {
     const result = await runCase(
       deps(
         sandbox(),
-        agent('builder', planned({ ok: false, summary: '429 usage limit exceeded' })),
+        agent('builder', planned({ ok: false, summary: 'stopped', ...refusal })),
         agent('reviewer', []),
       ),
       evalCase,
     )
 
     expect(result).toMatchObject({ passed: false, cause: 'environment' })
+    expect(failedForEnvironment(result)).toBe(true)
+  })
+
+  it.each([
+    ['the socket test fails on the heap', {}],
+    ['429 usage limit exceeded', {}],
+    ['fetch failed: socket hang up', { timedOut: true }],
+  ])('records no cause for an agent pass that did not finish, whatever it said: %s (#954)', async (summary, more) => {
+    const result = await runCase(
+      deps(
+        sandbox(),
+        agent('builder', planned({ ok: false, summary, ...more })),
+        agent('reviewer', []),
+      ),
+      evalCase,
+    )
+
+    expect(result).toMatchObject({ passed: false, reason: `the agent did not finish: ${summary}` })
+    expect(result.cause).toBeUndefined()
+    expect(failedForEnvironment(result)).toBe(false)
   })
 
   it('records no cause for a case that failed on its checks, whatever they printed (#904)', async () => {

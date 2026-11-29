@@ -151,6 +151,13 @@ function ensureLive(signal: AbortSignal | undefined): void {
 }
 
 /**
+ * Whether the harness reported, as data, that the provider refused the pass: its quota ran out or it refused the login.
+ * A cut at the time limit is not: an agent that runs out of time is a failure of the case (#954).
+ */
+const refusedByProvider = (result: HarnessResult): boolean =>
+  result.quota !== undefined || result.unauthorized === true
+
+/**
  * The steps a case finished, timed one after another from the case's start (#711). A step that throws still took its
  * time and is kept, but an agent pass refused for want of time never started; one still running when the result is
  * read is not kept. The proof of the tests runs alongside the review (#716), so those two steps overlap and
@@ -288,9 +295,9 @@ class CaseRun {
     this.cost += result.costUsd ?? 0
     this.sessionId = result.sessionId ?? this.sessionId
     if (!result.ok) {
-      // The harness's own words for a pass that did not finish, where a provider's refusal shows up.
+      // The summary can hold the agent's own last words, so it is the reason only, never the cause (#954).
       const said = `${what}: ${oneLine(result.summary).slice(0, 300)}`
-      throw new Stopped(said, errorCause(said))
+      throw new Stopped(said, refusedByProvider(result) ? 'environment' : undefined)
     }
     return result
   }
