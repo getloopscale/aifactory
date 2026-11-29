@@ -173,7 +173,12 @@ describe('a refusal of the provider, from the error event Codex prints (#1045)',
     ['ERROR: request failed (401)', 'unauthorized'],
     ['{"error":{"code":"token_expired"}}', 'unauthorized'],
     ['ERROR: You’ve hit your usage limit. Try again at 3pm.', 'quota'],
-    ['{"type":"usage_limit_reached","status":429}', 'quota'],
+    ['{"error":{"type":"usage_limit_reached","status":429}}', 'quota'],
+    ['{"error":{"code":"insufficient_quota"}}', 'quota'],
+    [
+      'Error: unexpected status 401 Unauthorized, url: https://chatgpt.com/backend-api/codex/responses',
+      'unauthorized',
+    ],
   ] as const)('reads %s on stderr, with no error event, as %s (#1063)', (stderr, refusal) => {
     expect(providerRefusal(parseCodexResult(1, '', `(node:1) Warning: x\n${stderr}\n`))).toBe(
       refusal,
@@ -184,6 +189,26 @@ describe('a refusal of the provider, from the error event Codex prints (#1045)',
     const stderr =
       'fetch of https://example.com failed: HTTP 429\nwarning: status 401 from a mirror\n'
     expect(providerRefusal(parseCodexResult(1, '', stderr))).toBeUndefined()
+  })
+
+  it.each([
+    '{"level":"error","msg":"GET https://registry.npmjs.org failed","status":401}',
+    'request failed: fetch of https://example.com: HTTP 429',
+    'HTTP 429 from https://example.com mirror',
+  ])('reads no refusal from the stderr line %s, about something else (#1074)', (stderr) => {
+    const result = parseCodexResult(1, '', `${stderr}\n`)
+    expect(result.ok).toBe(false)
+    expect(providerRefusal(result)).toBeUndefined()
+  })
+
+  it.each([
+    '{"type":"usage_limit_reached","status":429}',
+    '{"status":401,"error":"bad token"}',
+    '{"error":{"message":"Unauthorized","status":401}}',
+    '{"error":{"type":"invalid_request_error","code":"context_length_exceeded"}}',
+    '{"error":{"code":"usage_limit_reached"',
+  ])('reads no refusal from the JSON stderr line %s, not a known error body (#1074)', (stderr) => {
+    expect(providerRefusal(parseCodexResult(1, '', `${stderr}\n`))).toBeUndefined()
   })
 
   it('reads a refusal from a stderr line in the tracing format Codex 0.166 logs its errors in (#1063)', () => {
