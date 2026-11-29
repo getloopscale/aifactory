@@ -1,18 +1,9 @@
 import { and, asc, eq, isNotNull, isNull } from 'drizzle-orm'
 
 import { question as questionTable, task } from '../db/schema'
-import {
-  fetchIssue as defaultFetchIssue,
-  fetchRepositoryPrivate as defaultFetchRepositoryPrivate,
-  type Issue,
-} from '../github/issues'
-import {
-  appBotUserId,
-  byFactory,
-  changedIssueText,
-  publicUntrusted,
-  trustedAuthor,
-} from './issue-trust'
+import { fetchIssue as defaultFetchIssue, type Issue } from '../github/issues'
+import { appBotUserId, byFactory, changedIssueText } from './issue-trust'
+import { knowledgeAllowed } from './knowledge-allowed'
 import { openBlockersOf } from './blocker-check'
 import { BlockedByOpenIssues } from './blockers'
 import { trackerFor } from '../work-source/tracker'
@@ -192,28 +183,6 @@ async function execute(
 
 /** The issue's text is not the one that was labelled, and its author cannot write (`changedIssueText`). */
 class IssueChanged extends Error {}
-
-/**
- * Whether the run's agents get the knowledge base. An issue a stranger wrote, on a public repository, is read
- * by agents whose questions and pull requests anybody reads, so its run opens no feed (#843). The visibility is
- * read only for such an author, and one that could not be read is taken as public.
- */
-async function knowledgeAllowed(
-  deps: RunTaskDeps,
-  repository: string,
-  issue: Issue,
-  token: string,
-  factory: boolean,
-): Promise<boolean> {
-  if (trustedAuthor(issue.authorAssociation, factory)) return true
-  const readPrivate = deps.fetchRepositoryPrivate ?? defaultFetchRepositoryPrivate
-  const isPrivate = await readPrivate(repository, token).catch(() => undefined)
-  const untrusted = publicUntrusted(issue.authorAssociation, isPrivate, factory)
-  if (untrusted) {
-    console.log(JSON.stringify({ event: 'knowledge_withheld', repository, issue: issue.number }))
-  }
-  return !untrusted
-}
 
 /**
  * The issue's text is not the one that was labelled and its author cannot write: the task is handed to the owner
