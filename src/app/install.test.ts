@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
@@ -34,7 +34,10 @@ describe('the installable panel', () => {
     expect(html).toContain('name="theme-color"')
     expect(html).toContain('rel="apple-touch-icon"')
     expect(html).toContain('name="apple-mobile-web-app-capable"')
-    expect(read('public/index.html')).not.toContain('LoopZero App')
+  })
+
+  it('keeps no scaffold page in public/, so the root index.html is the only shell', () => {
+    expect(existsSync(join(root, 'public', 'index.html'))).toBe(false)
   })
 
   it('has a worker that handles install and activate and registers no fetch handler', () => {
