@@ -116,7 +116,7 @@ Review the work:
 - Decide whether it does what the issue asks, no more and no less.
 - Check that the tests test the behavior: not weakened, skipped, deleted or made to pass by changing the test command.
 - Look for bugs, missed edge cases, unrelated changes, secrets, and any edit under ${FORBIDDEN_PATHS.join(', ')}.
-- The builder was told:\n${forbiddenPathsRule().replace(/^/gm, '  ')}\n  A finding that can only be resolved by a change under those paths is not blocking: give it severity "minor" and say it is follow-up work for a person.
+- The builder was told:\n${forbiddenPathsRule().replace(/^/gm, '  ')}\n  A finding that can only be resolved by a change under those paths is not blocking: give it severity "minor" and say it is follow-up work for a person. An edit the change made under those paths is a blocker.
 - When you find a defect, name its class and the invariant a fix must hold (for example: every path operation is relative to a directory opened once), and list every instance of that class in the change, in this round, each with its file and line. Make that one finding, so the builder fixes the class at once instead of one instance per round.
 - You may run the project's tests. Do not edit, create or delete files, and do not run any git command that writes.
 ${
@@ -503,16 +503,11 @@ export function parseVerdict(
           : {}),
       }))
       .filter((f) => f.issue !== '')
-    let forbidden = 0
-    if (followUpPaths) {
-      for (const f of findings) {
-        if (f.file === undefined || !isForbiddenPath(f.file)) continue
-        forbidden++
-        if (f.severity === 'minor') continue
-        f.severity = 'minor'
-        f.issue = `follow-up for a person: ${f.issue}`
-      }
-    }
+    // A minor finding under a forbidden path is follow-up work for a person, as the prompt asks. A blocking one
+    // keeps its severity: it may report an edit the change made there, which nothing may lower (#866).
+    const forbidden = followUpPaths
+      ? findings.filter((f) => f.file !== undefined && isForbiddenPath(f.file)).length
+      : 0
     const summary = String(parsed.summary ?? '').slice(0, 600)
     const verdict = parsed.verdict.toLowerCase()
     if (verdict === 'changes' && forbidden > 0 && !findings.some((f) => f.severity !== 'minor')) {
