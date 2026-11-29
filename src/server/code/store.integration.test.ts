@@ -18,6 +18,7 @@ import {
   moveSession,
   turnMarker,
   CLAIM_STALE_MS,
+  LOST_WORKER,
   createSession,
   eventsAfter,
   getSession,
@@ -172,6 +173,28 @@ describe("a session's turn", () => {
     expect((await claimTurn(s.id)).kind).toBe('busy')
     const later = new Date(Date.now() + CLAIM_STALE_MS + 1000)
     expect((await claimTurn(s.id, later)).kind).toBe('claimed')
+  })
+
+  it('fails a stale turn whose message was marked, so the next message queues a turn', async () => {
+    const s = await aSession()
+    await sendMessage(s.id, 'one')
+    const claim = await claimTurn(s.id)
+    expect(claim.kind).toBe('claimed')
+    await moveSession(s.id, 'turn_started')
+    await appendEvent(s.id, { kind: 'state', content: turnMarker(1) })
+    await requestStop(s.id)
+    const later = new Date(Date.now() + CLAIM_STALE_MS + 1000)
+    expect((await claimTurn(s.id, later)).kind).toBe('nothing')
+    const session = await getSession(s.id)
+    expect(session).toMatchObject({ state: 'failed', stopRequestedAt: null })
+    expect((await eventsAfter(s.id, 2, 10)).map((e) => [e.kind, e.content])).toEqual([
+      ['error', LOST_WORKER],
+      ['state', endMarker('turn_failed')],
+    ])
+    await getPool().query('truncate table loopzero_jobs')
+    expect((await sendMessage(s.id, 'two')).kind).toBe('sent')
+    const jobs = await getPool().query("select 1 from loopzero_jobs where name = 'code-turn'")
+    expect(jobs.rowCount).toBe(1)
   })
 })
 
