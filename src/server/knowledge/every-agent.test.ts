@@ -209,8 +209,8 @@ const CREDENTIAL_BOUNDARY: Record<string, { how: string; calls: string[] }> = {
     calls: ["{ domain: 'github.com' }"],
   },
   'src/server/factory/prove-checks.ts': {
-    how: "no agent runs there (`NO_AGENT`); the proof runs the owner's checks on the integration branch",
-    calls: [],
+    how: "taken off after the clone, before the owner's setup and check commands run",
+    calls: ['dropGithubCredential('],
   },
 }
 
@@ -229,6 +229,21 @@ describe('no agent runs with the GitHub credential on the firewall', () => {
     expect(starters()).toEqual(Object.keys(CREDENTIAL_BOUNDARY).sort())
   })
 
+  it('every such file names at least one call that keeps the credential off, so none is waved through', () => {
+    for (const [file, { calls }] of Object.entries(CREDENTIAL_BOUNDARY)) {
+      expect({ file, calls: calls.length > 0 }).toEqual({ file, calls: true })
+    }
+  })
+
+  it('the run creates and restores every sandbox without the credential', () => {
+    const text = readFileSync('src/server/factory/run.ts', 'utf8')
+    const starts = [
+      ...text.matchAll(/\b(?:createIsolatedSandbox|restoreIsolatedSandbox)\(([^)]*)\)/g),
+    ]
+    expect(starts.length).toBeGreaterThan(0)
+    for (const [call] of starts) expect(call).toContain('withoutCredential(')
+  })
+
   it('every such file still makes the call that keeps the credential off', () => {
     for (const { path, text } of sources().filter((f) => f.path in CREDENTIAL_BOUNDARY)) {
       for (const call of CREDENTIAL_BOUNDARY[path]!.calls) {
@@ -241,17 +256,25 @@ describe('no agent runs with the GitHub credential on the firewall', () => {
     }
   })
 
-  it('a file that clones with the credential takes it off before an agent is prepared there', () => {
-    for (const path of [
-      'src/server/factory/plan.ts',
-      'src/server/factory/conversation.ts',
-      'src/server/factory/terminal-session.ts',
-      'src/server/code/workspace.ts',
-    ]) {
+  it('a file that clones with the credential takes it off before any code it did not write runs there', () => {
+    // The first call that runs an agent or the repository's own commands, in each file that drops the credential.
+    const firstUntrusted: Record<string, string> = {
+      'src/server/factory/plan.ts': '.prepare?.(',
+      'src/server/factory/conversation.ts': '.prepare?.(',
+      'src/server/factory/terminal-session.ts': '.prepare?.(',
+      'src/server/code/workspace.ts': '.prepare?.(',
+      'src/server/factory/prove-checks.ts': 'prepareDeclaredPackageManager(sandbox',
+    }
+    const dropping = Object.entries(CREDENTIAL_BOUNDARY)
+      .filter(([, { calls }]) => calls.includes('dropGithubCredential('))
+      .map(([file]) => file)
+      .sort()
+    expect(dropping).toEqual(Object.keys(firstUntrusted).sort())
+    for (const [path, untrusted] of Object.entries(firstUntrusted)) {
       const text = readFileSync(path, 'utf8')
       const dropped = text.lastIndexOf('dropGithubCredential(')
-      const prepared = text.indexOf('.prepare?.(')
-      expect({ file: path, before: dropped >= 0 && dropped < prepared }).toEqual({
+      const runs = text.indexOf(untrusted)
+      expect({ file: path, before: dropped >= 0 && runs > 0 && dropped < runs }).toEqual({
         file: path,
         before: true,
       })

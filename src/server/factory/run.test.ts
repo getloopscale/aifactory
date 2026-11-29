@@ -196,22 +196,38 @@ describe('a reviewer pass the provider refused with a 401', () => {
     expect(account.problem).toMatch(/refused/)
   })
 
-  it('keeps the renewed GitHub token when the Codex token is replaced later, off the firewall during the pass', async () => {
+  it('keeps the renewed GitHub token when the Codex token is replaced later', async () => {
     vi.useFakeTimers()
     try {
       const renewed = access(240)
-      const { settle, updates, c, rules, online } = reviewerRun([REFUSED], refreshing(renewed))
+      const { settle, c, rules } = reviewerRun([REFUSED], refreshing(renewed))
       await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
       expect(c.token).toBe('github-2')
+
+      await settle()
+
+      expect(rules).toEqual([
+        githubEgress('github-2'),
+        { domain: 'chatgpt.com', headers: { authorization: `Bearer ${renewed}` } },
+      ])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('holds no GitHub credential on the firewall during the pass, and attaches the renewed one only for a git step', async () => {
+    vi.useFakeTimers()
+    try {
+      const renewed = access(240)
+      const { settle, updates, online } = reviewerRun([REFUSED], refreshing(renewed))
+      await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
 
       await settle()
 
       const codex = { domain: 'chatgpt.com', headers: { authorization: `Bearer ${renewed}` } }
       expect(updates.at(-1)).toEqual([{ domain: 'github.com' }, codex])
       expect(updates.some(attachesGithubCredential)).toBe(false)
-      expect(rules[0]).toEqual(githubEgress('github-2'))
 
-      // The factory's own git step gets the renewed token, and the firewall loses it again after.
       let during: EgressRule[] | undefined
       await online(async () => {
         during = updates.at(-1)

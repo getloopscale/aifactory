@@ -147,18 +147,28 @@ describe('GitHub App installation tokens', () => {
     }
   })
 
-  it('asks for the workflows permission only when the token is asked for it, for a push that touches .github/workflows', async () => {
+  it('asks for the workflows permission, without which GitHub refuses a push that touches .github/workflows', async () => {
     const github = fakeGithub()
-    const auth = app(github.fetch)
-    await auth.installationToken('o/r')
-    await auth.installationToken('o/r', { workflows: true })
+    await app(github.fetch).installationToken('paulohenriquevn/aifactory-playground', {
+      workflows: true,
+    })
+
+    const mint = github.calls.find((c) => c.url.endsWith('/access_tokens'))
+    expect((mint?.body as { permissions: Record<string, string> }).permissions.workflows).toBe(
+      'write',
+    )
+  })
+
+  it('leaves the workflows permission out of a token not asked for it', async () => {
+    const github = fakeGithub()
+    await app(github.fetch).installationToken('o/r')
+    await app(github.fetch).installationToken('o/r', { workflows: false })
 
     const asked = github.calls
       .filter((c) => c.url.endsWith('/access_tokens'))
       .map((c) => (c.body as { permissions: Record<string, string> }).permissions)
     expect(asked).toHaveLength(2)
-    expect(asked[0]).not.toHaveProperty('workflows')
-    expect(asked[1]).toMatchObject({ workflows: 'write', contents: 'write' })
+    for (const permissions of asked) expect(permissions).not.toHaveProperty('workflows')
   })
 
   it('keeps a token with workflows apart from one without, so neither is handed out for the other', async () => {
