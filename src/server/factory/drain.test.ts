@@ -93,11 +93,10 @@ describe('a restart of a process that runs tasks', () => {
     )
   })
 
-  it('leaves the migrations to the deploy and the main process, so workers starting together do not race on them', () => {
+  it('leaves the migrations to the deploy: no process migrates when it starts (#798)', () => {
     const script = readFileSync('scripts/run-server.sh', 'utf8')
-    expect(script).toMatch(
-      /^\[ "\$\{FACTORY_WORKER_ONLY:-\}" = 1 \] \|\| pnpm exec drizzle-kit migrate$/m,
-    )
+    expect(script).not.toMatch(/drizzle-kit migrate|db:migrate/)
+    expect(script).toMatch(/^if ! node scripts\/deploy-db\.mjs startup; then$/m)
   })
 
   it('reaches loopzero itself: the script that starts it hands its process over, with no wrapper between', () => {

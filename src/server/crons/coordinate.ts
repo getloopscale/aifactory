@@ -27,6 +27,7 @@ import { createPromotionApi } from '../github/promotion-api'
  */
 export default defineCron('coordinate', {
   schedule: '*/10 * * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(
     githubPass('coordinate', async () => {

@@ -12,6 +12,7 @@ import { webPushSender } from '../push/send'
  */
 export default defineCron('push-attention', {
   schedule: '* * * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(async () => {
     const config = pushConfig()

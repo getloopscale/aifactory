@@ -11,6 +11,7 @@ import { mainProcessOnly } from '../factory/worker-only'
  */
 export default defineCron('supervise', {
   schedule: '*/5 * * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(async () => {
     let deps

@@ -7,6 +7,7 @@ import { mainProcessOnly } from '../factory/worker-only'
 /** Deletes the agents' steps older than the retention, once a day. */
 export default defineCron('prune-transcripts', {
   schedule: '17 3 * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(async () => {
     const { steps: deleted, artifacts } = await pruneRetained(getDb())
