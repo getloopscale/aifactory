@@ -3,7 +3,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { getStorageManager } from '@getloopscale/loopzero/server/storage'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
-import { getDb, getPool, readDatabaseUrl } from '../db'
+import { getDb, getPool, readDatabaseUrl, type Database } from '../db'
 import { storageFromUrl } from '../db/config'
 import { decision, delivery, ingress, review, stageEvent, task } from '../db/schema'
 import type { GithubApp } from '../github/app'
@@ -223,6 +223,27 @@ async function waitingTask(
     },
   })
   return t.id
+}
+
+/**
+ * The database, but the `nth` update of a stage event fails, as a dropped connection or a restart in the middle
+ * of a completion would leave it.
+ */
+const failingEventUpdate = (nth: number): Database => {
+  const db = getDb()
+  let updates = 0
+  return new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === 'update') {
+        return (table: Parameters<Database['update']>[0]) => {
+          if (table === stageEvent && ++updates === nth) throw new Error('connection lost')
+          return target.update(table)
+        }
+      }
+      const value = Reflect.get(target, prop, receiver) as unknown
+      return typeof value === 'function' ? (value as () => unknown).bind(target) : value
+    },
+  })
 }
 
 const row = async (id: number) => (await getDb().select().from(task).where(eq(task.id, id)))[0]
@@ -756,8 +777,67 @@ describe('pollAwaitingIntegrations', () => {
       waiting: 0,
       waitingOnBase: [],
       baseFixed: [],
+      resumed: [],
       errors: [],
       unreadEvidence: [],
+    })
+  })
+
+  it('completes on the next pass an integration whose completion failed after the claim (#803)', async () => {
+    pull({ state: 'closed', merged: true, mergeCommitSha: 'merge0001' })
+    const id = await waitingTask()
+
+    const failed = await pollAwaitingIntegrations(deps({ db: failingEventUpdate(1) }))
+
+    expect(failed.errors).toEqual([
+      expect.stringMatching(new RegExp(`^task ${id}: connection lost`)),
+    ])
+    expect(await row(id)).toMatchObject({ mergedSha: 'merge0001', awaitingCiSha: null })
+    // Claimed with its event: the merge is on record, its completion pending.
+    expect((await events(id)).at(-1)!.detail).toMatchObject({
+      mergedSha: 'merge0001',
+      integratedBy: 'auto-merge',
+      pendingCompletion: { attempts: 2, agentSummary: 'added truncate' },
+    })
+
+    expect(await pollAwaitingIntegrations(deps({ releaseMode: 'trial' }))).toMatchObject({
+      resumed: [id],
+      errors: [],
+    })
+
+    const done = (await events(id)).filter((e) => e.stage === 'done')
+    expect(done).toHaveLength(2)
+    expect(done.at(-1)!.detail).toMatchObject({
+      sha: VERIFIED,
+      integratedBy: 'auto-merge',
+      mergedSha: 'merge0001',
+      preRelease: expect.stringMatching(/^pre\/7-/),
+    })
+    expect(done.at(-1)!.detail).not.toHaveProperty('pendingCompletion')
+    expect(releases()[0].body).toContain('added truncate')
+    expect(await getDb().select().from(decision)).toMatchObject([
+      { taskId: id, kind: 'would_release' },
+    ])
+    // Completed: a later pass does nothing more.
+    expect(await pollAwaitingIntegrations(deps())).toMatchObject({ resumed: [], merged: [] })
+    expect(releases()).toHaveLength(1)
+  })
+
+  it('resumes after the pre-release on the commit it advanced to, with the same tag', async () => {
+    pull({ state: 'closed', merged: true, mergeCommitSha: 'merge0001' })
+    const id = await waitingTask()
+
+    // The second update records the pre-release: it is made, and its record is lost.
+    await pollAwaitingIntegrations(deps({ db: failingEventUpdate(2) }))
+    await pollAwaitingIntegrations(deps())
+
+    expect(branchMerges()).toEqual([{ base: 'develop', head: 'merge0001' }])
+    expect(releases()).toHaveLength(2)
+    expect(releases()[1]).toMatchObject({ tag: releases()[0].tag, sha: releases()[0].sha })
+    expect(await getDb().select().from(delivery)).toHaveLength(1)
+    expect((await events(id)).at(-1)!.detail).toMatchObject({
+      developSha: 'develop0001',
+      preRelease: releases()[0].tag,
     })
   })
 
@@ -835,6 +915,29 @@ describe('adoptMergedHandoffs', () => {
       mergedSha: 'merge0002',
     })
     // The release is the train's or a person's: nothing is released, or recorded as released, here.
+    expect(await getDb().select().from(decision)).toEqual([])
+  })
+
+  it('completes on the next pass an adoption whose completion failed, and releases nothing (#803)', async () => {
+    pull({ state: 'closed', merged: true, mergeCommitSha: 'merge0002', autoMerge: false })
+    const id = await handedOver()
+
+    const failed = await adoptMergedHandoffs(deps({ db: failingEventUpdate(1) }))
+    expect(failed.errors).toEqual([
+      expect.stringMatching(new RegExp(`^task ${id}: connection lost`)),
+    ])
+    expect(await row(id)).toMatchObject({ stage: 'done', mergedSha: 'merge0002' })
+
+    expect(await pollAwaitingIntegrations(deps({ releaseMode: 'trial' }))).toMatchObject({
+      resumed: [id],
+    })
+
+    expect((await events(id)).at(-1)!.detail).toMatchObject({
+      integratedBy: 'person',
+      mergedSha: 'merge0002',
+      preRelease: expect.stringMatching(/^pre\/7-/),
+    })
+    expect(releases()[0].body).toContain('held work')
     expect(await getDb().select().from(decision)).toEqual([])
   })
 
