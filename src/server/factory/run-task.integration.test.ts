@@ -6288,6 +6288,37 @@ describe('release', () => {
     ])
   })
 
+  it('decides between changesets and its own tag at the head it pins, when develop moves before the pull request is read (#812)', async () => {
+    const id = await delivered()
+    onDevelop({ changesets: ['config.json', 'README.md'] })
+    const moved = 'd'.repeat(40)
+    githubApi.before(
+      'findPullRequest',
+      (_call, on) => {
+        on.heads.set('develop', moved)
+        on.files(moved, {
+          '.changeset/config.json': '{}',
+          '.changeset/README.md': NAMED_CHANGESET,
+          '.changeset/brave-fox.md': NAMED_CHANGESET,
+        })
+        on.compare('main', moved, [added('.changeset/brave-fox.md')])
+      },
+      { once: true },
+    )
+    repo().tags.add('v1.2.3')
+
+    const result = await release(dependencies(), id, { bump: 'minor', actor: 'human' })
+
+    expect(result).toMatchObject({ tag: undefined, publishing: 'changesets' })
+    expect(githubApi.callsTo('mergePullRequest').at(-1)?.[1]).toBe(moved)
+    expect(githubApi.callsTo('listDirectory')).toContainEqual(['.changeset', moved])
+    expect(githubApi.callsTo('changedFiles')).toContainEqual(['main', moved])
+    expect(seen.releases.filter((r) => !r.prerelease)).toEqual([])
+    expect(await getDb().select().from(publication)).toMatchObject([
+      { taskId: id, status: 'waiting' },
+    ])
+  })
+
   it('counts a changeset a failed publication left on the release branch: a publication waits and no tag is made', async () => {
     const id = await delivered()
     onDevelop({ changesets: ['config.json', 'README.md', 'brave-fox.md'] })
