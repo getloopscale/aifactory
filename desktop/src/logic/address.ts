@@ -14,7 +14,56 @@ export function parseAddress(input: string): AddressCheck {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     return { ok: false, reason: `Only http and https addresses are allowed, not ${url.protocol}` }
   }
+  if (url.protocol === 'http:' && !isLocalHost(url.hostname)) {
+    return {
+      ok: false,
+      reason: `${url.host} is not on this machine or a private network: use https:// for it.`,
+    }
+  }
   return { ok: true, origin: url.origin }
+}
+
+/** The four bytes of a dotted IPv4 address, or null. `URL` has already normalised forms like `127.1`. */
+function ipv4(host: string): number[] | null {
+  const parts = host.split('.')
+  if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p))) return null
+  const bytes = parts.map(Number)
+  return bytes.every((b) => b <= 255) ? bytes : null
+}
+
+function privateIpv4([a, b]: number[]): boolean {
+  return (
+    a === 127 || // loopback
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254) || // link-local
+    (a === 100 && b >= 64 && b <= 127) // carrier-grade NAT, used by tailnets
+  )
+}
+
+function privateIpv6(host: string): boolean {
+  const ip = host.replace(/^\[|\]$/g, '').toLowerCase()
+  if (ip === '::1') return true
+  const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip)
+  if (mapped) {
+    const high = parseInt(mapped[1], 16)
+    return privateIpv4([high >> 8, high & 0xff])
+  }
+  return /^f[cd][0-9a-f]{2}:/.test(ip) || /^fe[89ab][0-9a-f]:/.test(ip) // unique local, link-local
+}
+
+/**
+ * Whether a host is reached without crossing the internet, so plain http is acceptable for it:
+ * `localhost` and its subdomains, and a literal loopback, private or link-local IP address. A name is
+ * never resolved: one that only looks private is still a public name.
+ */
+export function isLocalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase()
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (host.startsWith('[')) return privateIpv6(host)
+  const bytes = ipv4(host)
+  return bytes !== null && privateIpv4(bytes)
 }
 
 /** Whether a body answered by `/api/health` has the factory's shape. */
