@@ -21,6 +21,7 @@ function report(event: string, result: { started: number; skipped: number }): vo
 
 export default defineCron('retry-due', {
   schedule: '*/5 * * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(
     githubPass('retry-due', async () => {
