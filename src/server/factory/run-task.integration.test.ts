@@ -41,7 +41,12 @@ import {
   readsHistory,
   WEAKENED_TEST,
 } from '../../test/diverged-repository'
-import { FakeGithub, type FakeCheckRun, type FakePullRequest } from '../../test/fake-github'
+import {
+  FakeGithub,
+  githubAnswered,
+  type FakeCheckRun,
+  type FakePullRequest,
+} from '../../test/fake-github'
 import { knowledgeRules } from '../knowledge/prompt'
 import type { KnowledgeSource } from '../knowledge/source'
 import type { NewGap, NewNote } from '../knowledge/store'
@@ -6643,6 +6648,37 @@ describe('release', () => {
       await getDb().select().from(stageEvent).where(eq(stageEvent.stage, 'released'))
     )[0]
     expect(released.detail).toMatchObject({ mergeSha: 'merge0002' })
+    // Nothing was published, so the next release that contains its merge carries it (#810).
+    expect(await getDb().select().from(publication)).toMatchObject([
+      { taskId: id, kind: 'own_tag', status: 'failed', promotedSha: 'merge0002' },
+    ])
+  })
+
+  it('releases, with the next release of the repository, the task whose tag could not be created after the merge (#810)', async () => {
+    const id = await delivered()
+    repo().tags.add('v1.2.3')
+    githubApi.fail('createRelease', githubAnswered(502, 'creating the release v1.2.4'), {
+      when: (input) => !input.prerelease,
+      times: 1,
+    })
+
+    const first = await release(dependencies(), id, { bump: 'patch', actor: 'human' })
+
+    expect(first).toMatchObject({ tag: undefined, mergeSha: 'merge0002' })
+    expect(first.releaseError).toContain('502')
+    expect((await deliveries(id)).filter((d) => d.kind === 'release')).toEqual([])
+    expect(seen.closed).toEqual([])
+
+    const next = await resolvedWork(10, 'res0001')
+    const withIssues = { ...dependencies(), fetchIssue: openIssue }
+    const second = await release(withIssues, next, { bump: 'patch', actor: 'human' })
+
+    expect(second).toMatchObject({ tag: 'v1.2.4', mergeSha: 'merge0003' })
+    expect((await deliveries(id)).filter((d) => d.kind === 'release')).toMatchObject([
+      { tag: 'v1.2.4', sha: 'merge0003', actor: 'human' },
+    ])
+    expect(seen.closed).toContain(7)
+    expect(await stageOf(id)).toBe('released')
   })
 
   describe('into a release branch that requires status checks', () => {

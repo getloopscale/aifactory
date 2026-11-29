@@ -1,8 +1,9 @@
+import { PgDialect } from 'drizzle-orm/pg-core'
 import { describe, expect, it } from 'vitest'
 
 import type { GithubApi } from '../github/pulls'
 
-import { issueComment, readsIssueFirst, type Shipment } from './ship'
+import { issueComment, readsIssueFirst, supersededOrTag, type Shipment } from './ship'
 
 const shipment: Shipment = {
   repository: 'o/r',
@@ -76,5 +77,13 @@ describe('readsIssueFirst', () => {
     expect(readsIssueFirst({ id: 3, stage: 'released' }, { askedTaskId: 3 }, known)).toBe(false)
     expect(readsIssueFirst({ id: 3, stage: 'done' }, { askedTaskId: 1 }, known)).toBe(false)
     expect(readsIssueFirst({ id: 4, stage: 'released' }, { askedTaskId: 1 }, known)).toBe(false)
+  })
+})
+
+describe('supersededOrTag', () => {
+  it('takes a failed own release whose tag could not be created, so a later release carries its task (#810)', () => {
+    const { sql, params } = new PgDialect().sqlToQuery(supersededOrTag('o/r')!)
+    expect(sql).toContain('"publication"."kind" in')
+    expect(params).toEqual(expect.arrayContaining(['o/r', 'failed', 'tag', 'own_tag']))
   })
 })
