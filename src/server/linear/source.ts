@@ -7,12 +7,12 @@ type IssueNode = {
   url: string
   title: string
   description: string | null
-  labels: { nodes: { name: string }[] }
+  labels: { nodes: { id: string; name: string }[] }
   state: { type: string }
   team: { id: string }
 }
 
-const ISSUE = `id identifier url title description labels { nodes { name } } state { type } team { id }`
+const ISSUE = `id identifier url title description labels { nodes { id name } } state { type } team { id }`
 
 export type LinearSourceDeps = {
   query: LinearQuery
@@ -129,6 +129,7 @@ export async function readLinearFacts(
     title: item.title,
     teamId: data.issue.team.id,
     labels: item.labels,
+    labelIds: Object.fromEntries(data.issue.labels.nodes.map((l) => [l.name, l.id])),
     closed: item.state === 'closed',
   }
 }
