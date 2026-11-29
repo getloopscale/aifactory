@@ -103,6 +103,7 @@ import {
   type ChangePlan,
 } from './change-plan'
 import { restoreSession, saveSession, SESSION_ROLES, type SessionRole } from './agent-session'
+import type { ScriptChange } from './guards'
 import { buildPrompt, type Clarification, type CodingHarness, type HarnessResult } from './harness'
 import {
   blockingCount,
@@ -287,8 +288,8 @@ export class Run {
   private planned: { discarded: boolean } | undefined
   /** Every path the change under review touches, as the last review read it. */
   private touched: string[] = []
-  /** The CI's `package.json` scripts the reviewed change edits (#831). */
-  private gateScripts: string[] = []
+  /** The scripts a gate or the install can run that the reviewed change edits, by manifest (#831). */
+  private gateScripts: ScriptChange[] = []
   /** The size of the change at the commit last reviewed (#474), kept for the pull request and the delivery. */
   private changeFacts: ChangeFacts | undefined
   /** The risk of the change on the reviewed commit (#470): recorded and shown, and nothing acts on it. */

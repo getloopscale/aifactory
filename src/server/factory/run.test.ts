@@ -232,7 +232,9 @@ describe('approved work the factory holds for its owner', () => {
   it('hands over a change to a script the CI runs for a reading (#831)', () => {
     const held = heldFor(
       [],
-      heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, ['mutation']),
+      heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [
+        { manifest: 'package.json', scripts: ['mutation'] },
+      ]),
     )
     expect(held?.cause).toBe('agent_configuration')
     expect(held?.reason).toContain(

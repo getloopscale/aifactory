@@ -3,7 +3,14 @@ import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
 import { unplannedFiles, type ChangePlan } from './change-plan'
 import { MAX_PATHS, parseNumstat, type ChangeSize } from './change-size'
 import { changesetPackages, isChangesetFile } from './changesets'
-import { changedGateScripts, diffGuards, parseNameStatus, testScriptOf } from './guards'
+import {
+  changedGateScripts,
+  changedInstallScripts,
+  diffGuards,
+  parseNameStatus,
+  testScriptOf,
+  type ScriptChange,
+} from './guards'
 import type { Finding } from './review'
 import {
   repairedChecks,
@@ -26,8 +33,11 @@ export type DiffFacts = {
   touched: string[]
   /** The size of the change, and the paths that count in it (#474), for the commit measured. */
   size: ChangeSize & { paths: string[] }
-  /** The `package.json` scripts the CI runs (`GATE_SCRIPTS`) that the change edits, adds or removes (#831). */
-  gateScripts: string[]
+  /**
+   * The scripts a gate or the install before it can run that the change edits, adds or removes, by manifest
+   * (#831): the root's gate and install scripts, a workspace project's install scripts.
+   */
+  gateScripts: ScriptChange[]
 }
 
 /**
@@ -56,12 +66,8 @@ export async function diffFacts(
   const base = (await must(backend, `${git} merge-base ${input.baseSha} HEAD`)).stdout.trim()
   const nameStatus = (await must(backend, `${git} diff --name-status ${base} HEAD`)).stdout
   const changes = parseNameStatus(nameStatus)
-  const showManifest = async (rev: string) => {
-    const shown = await backend.execute(`${git} show ${rev}:package.json`)
-    return shown.exitCode === 0 ? shown.stdout : undefined
-  }
-  const baseManifest = await showManifest(base)
-  const headManifest = await showManifest('HEAD')
+  const baseManifest = await showManifest(backend, git, base, 'package.json')
+  const headManifest = await showManifest(backend, git, 'HEAD', 'package.json')
   // Fixed pathspecs only: no path the agent wrote reaches the shell.
   const tests = await must(
     backend,
@@ -89,6 +95,7 @@ export async function diffFacts(
     .split('\n')
     .flatMap((line) => line.split('\t').slice(1))
     .filter((path) => path !== '')
+  const gateScripts = await manifestScripts(backend, git, base, touched)
   const numstat = await must(backend, `${git} diff --numstat --no-color --no-renames ${base} HEAD`)
   const measured = parseNumstat(numstat.stdout)
   const size = { ...measured.size, paths: measured.paths.slice(0, MAX_PATHS) }
@@ -98,8 +105,55 @@ export async function diffFacts(
     required,
     touched,
     size,
-    gateScripts: changedGateScripts(baseManifest, headManifest),
+    gateScripts,
   }
+}
+
+/** The file at `rev:path`, or nothing when git has none there. */
+async function showManifest(
+  backend: SandboxBackend,
+  git: string,
+  rev: string,
+  path: string,
+): Promise<string | undefined> {
+  const shown = await backend.execute(`${git} show ${rev}:${path}`)
+  return shown.exitCode === 0 ? shown.stdout : undefined
+}
+
+/** A manifest path with nothing a shell reads as more than a name. */
+const PLAIN_MANIFEST = /^([\w.-]+\/)*package\.json$/
+
+/**
+ * The scripts each manifest the change touches edits, adds or removes: the root's gate and install scripts, and a
+ * workspace project's install scripts, which `pnpm install` runs before every gate. Every `package.json` below the
+ * root counts, whatever `pnpm-workspace.yaml` lists, since a change can list it there too. A path with any other
+ * character is not handed to a shell, and a manifest git shows on neither side was not compared: both are held
+ * unread.
+ */
+async function manifestScripts(
+  backend: SandboxBackend,
+  git: string,
+  base: string,
+  touched: string[],
+): Promise<ScriptChange[]> {
+  const manifests = [...new Set(touched)]
+    .filter((path) => path === 'package.json' || path.endsWith('/package.json'))
+    .sort()
+  const found: ScriptChange[] = []
+  for (const manifest of manifests) {
+    const before = PLAIN_MANIFEST.test(manifest)
+      ? await showManifest(backend, git, base, manifest)
+      : undefined
+    const after = PLAIN_MANIFEST.test(manifest)
+      ? await showManifest(backend, git, 'HEAD', manifest)
+      : undefined
+    const changed = manifest === 'package.json' ? changedGateScripts : changedInstallScripts
+    const scripts = before === undefined && after === undefined ? [] : changed(before, after)
+    if (scripts.length > 0 || (before === undefined && after === undefined)) {
+      found.push({ manifest, scripts })
+    }
+  }
+  return found
 }
 
 /**

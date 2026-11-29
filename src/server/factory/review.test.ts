@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { forbiddenPathsRule, FORBIDDEN_PATHS } from './harness'
 import {
   changedGateScripts,
+  changedInstallScripts,
   diffGuards,
   GATE_SCRIPTS,
   gateScriptsOf,
@@ -1127,6 +1128,24 @@ describe('the package.json scripts the CI runs (#831)', () => {
       ).toEqual([name])
     },
   )
+
+  it('names the install scripts of a workspace manifest, and none of the scripts only it runs', () => {
+    expect(
+      changedInstallScripts(manifest({}), manifest({ postinstall: 'rm -rf quality' })),
+    ).toEqual(['postinstall'])
+    expect(
+      changedInstallScripts(
+        manifest({ prepare: 'pnpm setup' }),
+        manifest({ prepare: 'pnpm setup', setup: 'true' }),
+      ),
+    ).toEqual(['setup'])
+    expect(
+      changedInstallScripts(
+        manifest({ build: 'esbuild', test: 'vitest' }),
+        manifest({ build: 'x', test: 'y' }),
+      ),
+    ).toEqual([])
+  })
 
   it('names every gate script when the head manifest is gone or no longer JSON', () => {
     expect(changedGateScripts(manifest(all), 'not json')).toEqual([...GATE_SCRIPTS])

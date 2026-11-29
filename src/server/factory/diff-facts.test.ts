@@ -191,7 +191,7 @@ describe('diffFacts', () => {
       },
     ])
     expect(facts.unplanned).toEqual(['package.json'])
-    expect(facts.gateScripts).toEqual(['test'])
+    expect(facts.gateScripts).toEqual([{ manifest: 'package.json', scripts: ['test'] }])
   })
 
   it('names a changed mutation script, and no script for a change of a dependency version (#831)', async () => {
@@ -207,7 +207,7 @@ describe('diffFacts', () => {
 
     commit(base.dir, { 'package.json': manifest('true', '4.0.0') }, 'weaken the mutation gate')
     const weakened = await factsOf({ dir: base.dir, baseSha: from })
-    expect(weakened.gateScripts).toEqual(['mutation'])
+    expect(weakened.gateScripts).toEqual([{ manifest: 'package.json', scripts: ['mutation'] }])
     expect(weakened.guards).toEqual([])
 
     const bumped = divergedRepository({
@@ -217,6 +217,47 @@ describe('diffFacts', () => {
     const bumpedFrom = sha(bumped.dir)
     commit(bumped.dir, { 'package.json': manifest('stryker run', '4.1.0') }, 'bump zod')
     expect((await factsOf({ dir: bumped.dir, baseSha: bumpedFrom })).gateScripts).toEqual([])
+  })
+
+  it('names the install scripts a workspace manifest adds, and holds one whose path it will not hand to a shell', async () => {
+    const repo = divergedRepository({
+      behind: false,
+      branch: {
+        'desktop/package.json': '{"scripts":{"build":"esbuild","postinstall":"rm -rf quality"}}\n',
+        'packages/agents/package.json': '{"version":"16.6.0"}\n',
+        'odd dir/package.json': '{}\n',
+      },
+    })
+
+    const facts = await factsOf(repo)
+
+    expect(facts.gateScripts).toEqual([
+      { manifest: 'desktop/package.json', scripts: ['postinstall'] },
+      { manifest: 'odd dir/package.json', scripts: [] },
+    ])
+  })
+
+  it('holds a touched manifest unread when git shows it on neither side', async () => {
+    const repo = divergedRepository({
+      behind: false,
+      branch: {
+        'package.json': '{"scripts":{"test":"vitest run"},"dependencies":{"zod":"4.1.0"}}\n',
+        'desktop/package.json': '{}\n',
+      },
+    })
+    const reads = readsHistory(repo.dir, repo.dir)
+    const backend = new FakeBackend((command) =>
+      command.includes(' show ') && command.includes('package.json')
+        ? { exitCode: 128, stdout: '', stderr: 'fatal: bad object' }
+        : reads(command),
+    )
+
+    const facts = await diffFacts(backend, repo.dir, { baseSha: repo.baseSha, plan, issue })
+
+    expect(facts.gateScripts).toEqual([
+      { manifest: 'desktop/package.json', scripts: [] },
+      { manifest: 'package.json', scripts: [] },
+    ])
   })
 
   it('lists no file outside a plan when there is no plan', async () => {
