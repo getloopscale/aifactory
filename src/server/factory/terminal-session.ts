@@ -2,6 +2,7 @@ import { fetchIssue as defaultFetchIssue } from '../github/issues'
 import { createGithubApi } from '../github/pulls'
 import { KnowledgeFeed } from '../knowledge/feed'
 import { integrationBranch } from './branches'
+import { knowledgeAllowed } from './knowledge-allowed'
 import { restoreSession, saveSession, storedSession, type SessionRole } from './agent-session'
 import { cloneRepository } from './clone'
 import { sandboxSpecFor } from './conversation'
@@ -85,6 +86,8 @@ export async function openTerminalSession(
     )
   }
   if (!harness.interactive) throw new TerminalRefused(`${harness.name} has no interactive terminal`)
+  // The kept session read the issue: a stranger's, on a public repository, gets no base (#933).
+  const knowledge = await knowledgeAllowed(deps, row.repository, issue, token)
 
   const reserved = await reserveTerminal(db, {
     taskId: row.id,
@@ -167,11 +170,13 @@ export async function openTerminalSession(
     // The clone was the one step that needed GitHub: the agent starts with no credential on the firewall.
     await dropGithubCredential(created, spec.egress)
     await harness.prepare?.(backend)
-    const feed = await KnowledgeFeed.open(deps.knowledge, backend, row.repository, {
-      taskId: row.id,
-    })
-    // Stopping the sandbox stops the feed first, so no copy goes into a sandbox that is gone.
-    sandbox = feed.attachTo(created)
+    if (knowledge !== false) {
+      const feed = await KnowledgeFeed.open(deps.knowledge, backend, row.repository, {
+        taskId: row.id,
+      })
+      // Stopping the sandbox stops the feed first, so no copy goes into a sandbox that is gone.
+      sandbox = feed.attachTo(created)
+    }
     sessionId = await restoreSession(db, backend, harness, { taskId: row.id, role: input.role })
     terminal = await backend.openTerminal(harness.interactive(sessionId), {
       cols: input.cols,

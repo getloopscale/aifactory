@@ -135,8 +135,9 @@ reads that file, not a convention.
   `PUBLIC_UNTRUSTED`: the review of a pull request the factory did not open (`factory/external-review.ts`) reads a stranger's
   diff and its answer is a public comment, so it gets no knowledge (no feed, no tool), and `plain()` makes what it
   posts inert text, with no image, link, autolink or HTML. The same holds for a task's run on an issue whose author is not `OWNER`,
-  `MEMBER` or `COLLABORATOR` in a public repository (`publicUntrusted` in `factory/issue-trust.ts`, listed as
-  `PUBLIC_UNTRUSTED_ISSUE`): it opens no feed, at the start or at a renewal. A builder's question goes on the issue
+  `MEMBER` or `COLLABORATOR` in a public repository (`publicUntrusted` in `factory/issue-trust.ts`, asked by
+  `knowledgeAllowed`, listed as `PUBLIC_UNTRUSTED_ISSUE`): it opens no feed, at the start or at a renewal, and
+  neither does a conversation or a terminal on the task's kept session. A builder's question goes on the issue
   through `plain()` (`questionComment`). An assistant that reads an issue body in its one round (the readiness judge,
   the unblocker, the scope drafter) states `knowledge: false` in its spec, so it gets neither the tools nor the note.
   A task records the hash of the title and body it was labelled with (`task.issue_text_hash`); a run that finds them

@@ -203,6 +203,9 @@ export class CaseClock {
  * - `heldFor`: approved work the factory hands over instead of integrating ends here as approved.
  * - `Run.verify` refuses a checkout that is not the pushed commit or is dirty, and decides by `gate` over the stored
  *   checks; a case commits what is left and decides by `failingChecks` on this round alone.
+ * - The knowledge feed is always opened: a case has no issue author or repository visibility, so it never asks
+ *   `knowledgeAllowed`, and a case from a stranger's issue of a public repository reads the base a `Run` on it
+ *   would not (#843, #933).
  */
 class CaseRun {
   /** The last review that asked for changes: the next round starts from its findings. */

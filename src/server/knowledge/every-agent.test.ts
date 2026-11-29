@@ -51,7 +51,13 @@ const PUBLIC_UNTRUSTED = ['src/server/factory/external-review.ts']
  * repository (`publicUntrusted`, #843), `run-task.ts` says so and the run opens no feed, at the start or at a
  * renewal; for every other issue it opens one. Every `KnowledgeFeed.open(` of these files is behind that choice.
  */
-const PUBLIC_UNTRUSTED_ISSUE = ['src/server/factory/run.ts']
+const PUBLIC_UNTRUSTED_ISSUE = [
+  'src/server/factory/conversation.ts',
+  'src/server/factory/run.ts',
+  'src/server/factory/terminal-session.ts',
+]
+/** The files of `PUBLIC_UNTRUSTED_ISSUE` that read the issue's trust themselves, as `run-task.ts` does for `run.ts`. */
+const ASKS_TRUST = ['src/server/factory/conversation.ts', 'src/server/factory/terminal-session.ts']
 
 /**
  * The knowledge base is part of what an agent is, not something each one may opt into: whatever agent the
@@ -157,8 +163,17 @@ describe('every agent of the factory reads the knowledge base', () => {
       }
     }
     const runTask = readFileSync('src/server/factory/run-task.ts', 'utf8')
-    expect(runTask).toContain('publicUntrusted(')
+    expect(runTask).toContain('knowledgeAllowed(')
     expect(runTask).toContain('knowledge: read.knowledge')
+    expect(readFileSync('src/server/factory/knowledge-allowed.ts', 'utf8')).toContain(
+      'publicUntrusted(',
+    )
+    for (const path of ASKS_TRUST) {
+      expect({ path, asks: readFileSync(path, 'utf8').includes('knowledgeAllowed(') }).toEqual({
+        path,
+        asks: true,
+      })
+    }
   })
 
   it('in a sandbox: the builder, the reviewer and the planner are told the same about it', () => {
