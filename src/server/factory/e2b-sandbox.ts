@@ -29,6 +29,7 @@ import type {
   IsolatedSandbox,
   IsolatedSandboxProvider,
   ListedSandbox,
+  ListedSnapshot,
   SandboxFile,
   SandboxSpec,
   StopOptions,
@@ -413,6 +414,15 @@ export function e2bSandboxProvider(env: NodeJS.ProcessEnv = process.env): Isolat
             metadata: info.metadata ?? {},
           })
         }
+      }
+      return found
+    },
+    async listSnapshots() {
+      // E2B says neither when a snapshot was taken nor how large it is, so both are left out.
+      const paginator = Sandbox.listSnapshots({ apiKey: env.E2B_API_KEY })
+      const found: ListedSnapshot[] = []
+      while (paginator.hasNext) {
+        for (const info of await paginator.nextItems()) found.push({ id: info.snapshotId })
       }
       return found
     },

@@ -8,7 +8,7 @@ import { readPause } from './provider-pause-store'
 import { stalledQueues, type QueueFacts } from './queue-stall'
 import { reapSandboxes } from './reap-sandboxes'
 import { MAX_RUN_MS } from './run-limit'
-import type { ListedSandbox } from './sandbox'
+import type { ListedSandbox, ListedSnapshot } from './sandbox'
 import { WATCH_WINDOW_MS } from './watch'
 
 export type { Found }
@@ -44,13 +44,44 @@ export type SuperviseDeps = {
   now?: () => Date
   limits?: Limits
   /** The snapshots the sandbox provider holds, when it can say. */
-  listSnapshots?: () => Promise<{ id: string; createdAt: Date; sizeBytes: number }[]>
+  listSnapshots?: () => Promise<ListedSnapshot[]>
+  /**
+   * When this process first saw each snapshot whose provider gives no creation time, so the grace period runs
+   * from then. It lives in memory: after a restart the grace period starts over, which only delays a finding.
+   */
+  snapshotsSeen?: Map<string, number>
   /** The sandboxes the account has up, and how to stop one, when the provider can. */
   listSandboxes?: () => Promise<ListedSandbox[]>
   killSandbox?: (id: string) => Promise<void>
 }
 
 const minutes = (ms: number) => Math.round(ms / 60_000)
+
+const SNAPSHOTS_SEEN = new Map<string, number>()
+
+/**
+ * How old a snapshot is, as far as the supervisor can tell: from its creation time, or, when the provider
+ * gives none, from the first time it was seen. Forgets the snapshots that are no longer listed.
+ */
+export function snapshotAges(
+  snaps: readonly ListedSnapshot[],
+  now: number,
+  seen: Map<string, number>,
+): number[] {
+  const listed = new Set(snaps.map((s) => s.id))
+  for (const id of seen.keys()) if (!listed.has(id)) seen.delete(id)
+  return snaps.map((snap) => {
+    if (snap.createdAt) return now - snap.createdAt.getTime()
+    if (!seen.has(snap.id)) seen.set(snap.id, now)
+    return now - seen.get(snap.id)!
+  })
+}
+
+/** What a snapshot finding says, with its size only when the provider gave one. */
+export function snapshotDetail(sizeBytes: number | undefined): string {
+  const size = sizeBytes === undefined ? '' : ` of ${Math.round(sizeBytes / 1e6)} MB`
+  return `a snapshot${size} that no waiting question needs`
+}
 
 /** The jobs still in the queue (pending, locked or failed): finished ones are deleted. */
 async function queuedJobs(db: Database, name: string, field: string) {
@@ -373,16 +404,17 @@ export async function detect(deps: SuperviseDeps): Promise<Detected> {
       .from(codeSession)
       .where(and(isNotNull(codeSession.snapshotId), ne(codeSession.state, 'ended')))
     const keep = new Set([...needed, ...retained].map((n) => n.snapshotId))
-    for (const snap of await deps.listSnapshots()) {
-      if (keep.has(snap.id) || now.getTime() - snap.createdAt.getTime() <= limits.snapshotGraceMs)
-        continue
+    const snaps = await deps.listSnapshots()
+    const ages = snapshotAges(snaps, now.getTime(), deps.snapshotsSeen ?? SNAPSHOTS_SEEN)
+    for (const [i, snap] of snaps.entries()) {
+      if (keep.has(snap.id) || ages[i] <= limits.snapshotGraceMs) continue
       found.push({
         key: `orphaned:snapshot:${snap.id}`,
         kind: 'orphaned',
         subject: 'snapshot',
         taskId: null,
         ref: snap.id,
-        detail: `a snapshot of ${Math.round(snap.sizeBytes / 1e6)} MB that no waiting question needs`,
+        detail: snapshotDetail(snap.sizeBytes),
       })
     }
   }
