@@ -538,3 +538,39 @@ describe('a run waits for a sandbox slot (#405)', () => {
     expect((run.c as { token: string }).token).toBe('after-the-wait')
   })
 })
+
+describe('a question at the end of a summary (#871)', () => {
+  const asking = (askQuestions: boolean | undefined) => {
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    const asked: [string, number][] = []
+    run.c = { repo: { egress: [], ...(askQuestions === undefined ? {} : { askQuestions }) } }
+    run.ask = async (text: string, attempt: number) => void asked.push([text, attempt])
+    const askIfAsked = (summary: string, attempt: number) =>
+      (run as unknown as { askIfAsked: (s: string, a: number) => Promise<void> }).askIfAsked(
+        summary,
+        attempt,
+      )
+    return { asked, askIfAsked }
+  }
+  const SUMMARY = 'I did half.\nQUESTION: A or B?\nLEARNED: tests run with vitest'
+
+  it('asks without the LEARNED: lines when the repository lets the agent ask', async () => {
+    for (const setting of [true, undefined]) {
+      const { asked, askIfAsked } = asking(setting)
+      await askIfAsked(SUMMARY, 2)
+      expect(asked).toEqual([['A or B?', 2]])
+    }
+  })
+
+  it('asks nothing when the repository turned questions off', async () => {
+    const { asked, askIfAsked } = asking(false)
+    await askIfAsked(SUMMARY, 1)
+    expect(asked).toEqual([])
+  })
+
+  it('asks nothing for a summary with no question', async () => {
+    const { asked, askIfAsked } = asking(true)
+    await askIfAsked('Done.\nquestion: a heading', 1)
+    expect(asked).toEqual([])
+  })
+})

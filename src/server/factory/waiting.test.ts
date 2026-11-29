@@ -27,6 +27,14 @@ describe('parseQuestion', () => {
     expect(parseQuestion('see QUESTION: in the middle of a line')).toBeUndefined()
   })
 
+  it('reads only the marker in capitals, so a Question: heading in notes is not one (#871)', () => {
+    expect(parseQuestion('Notes:\nquestion: whether to rename it\n- done anyway')).toBeUndefined()
+    expect(parseQuestion('Question: none left\nAll done.')).toBeUndefined()
+    expect(parseQuestion('QUESTION: A or B?\nQuestion: a heading after it')).toBe(
+      'A or B?\nQuestion: a heading after it',
+    )
+  })
+
   it('is nothing for an empty question, and cuts a very long one', () => {
     expect(parseQuestion('done\nQUESTION:   ')).toBeUndefined()
     expect(parseQuestion(`QUESTION: ${'x'.repeat(5000)}`)).toHaveLength(1500)
