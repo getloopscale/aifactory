@@ -212,6 +212,58 @@ describe('networkGit', () => {
     expect(existsSync(repo.mark)).toBe(false)
   })
 
+  /** `origin` moved by another clone: `main` gets a new commit and `gone` is deleted. Answers the new head. */
+  function movedOrigin(repo: { root: string; origin: string }) {
+    const other = mkdtempSync(join(repo.root, 'other-'))
+    gitIn(repo.root, 'clone', '-q', repo.origin, other)
+    gitIn(other, 'commit', '-q', '--allow-empty', '-m', 'from another task')
+    gitIn(other, 'push', '-q', 'origin', 'HEAD:refs/heads/main', ':refs/heads/gone')
+    return gitIn(other, 'rev-parse', 'HEAD')
+  }
+
+  it('writes what it fetches into the checkout when the checkout packed its refs, even a ref it deletes', () => {
+    const repo = hostileCheckout()
+    gitIn(repo.dir, 'push', '-q', repo.origin, 'HEAD:refs/heads/gone')
+    gitIn(repo.dir, 'fetch', '-q', repo.origin, '+refs/heads/*:refs/remotes/origin/*')
+    gitIn(repo.dir, 'pack-refs', '--all')
+    expect(gitIn(repo.dir, 'rev-parse', '--verify', '-q', 'origin/gone')).not.toBe('')
+    rmSync(repo.mark, { force: true })
+    const moved = movedOrigin(repo)
+    const { prepare, git } = networkGit(repo.dir, repo.origin)
+
+    expect(sh(prepare).status).toBe(0)
+    const fetched = sh(`${git} fetch -q --prune origin +refs/heads/*:refs/remotes/origin/*`)
+
+    expect(fetched.stderr).toBe('')
+    expect(gitIn(repo.dir, 'rev-parse', 'origin/main')).toBe(moved)
+    expect(gitIn(repo.dir, 'rev-parse', 'FETCH_HEAD')).toBe(moved)
+    expect(sh(`git -C ${repo.dir} rev-parse --verify -q origin/gone`).stdout).toBe('')
+    expect(sh(`${git} rev-parse --verify -q refs/remotes/origin/gone`).stdout).toBe('')
+    expect(existsSync(repo.mark)).toBe(false)
+  })
+
+  it('writes FETCH_HEAD, which a fresh clone lacks, and the shallow boundary it moves into the checkout', () => {
+    const root = mkdtempSync(join(tmpdir(), 'network-git-'))
+    const origin = join(root, 'origin.git')
+    const seed = join(root, 'seed')
+    gitIn(root, 'init', '-q', '--bare', '-b', 'main', origin)
+    gitIn(root, 'clone', '-q', origin, seed)
+    for (const n of ['one', 'two', 'three']) gitIn(seed, 'commit', '-q', '--allow-empty', '-m', n)
+    gitIn(seed, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
+    const dir = join(root, 'work')
+    gitIn(root, 'clone', '-q', '--depth', '1', `file://${origin}`, dir)
+    expect(existsSync(join(dir, '.git', 'FETCH_HEAD'))).toBe(false)
+    const { prepare, git } = networkGit(dir, `file://${origin}`)
+
+    expect(sh(prepare).status).toBe(0)
+    expect(sh(`${git} fetch -q --deepen 1 origin main`).stderr).toBe('')
+
+    expect(gitIn(dir, 'rev-parse', 'FETCH_HEAD')).toBe(gitIn(seed, 'rev-parse', 'HEAD'))
+    // The checkout reads the history the fetch deepened: the boundary moved one commit back in its own file.
+    expect(gitIn(dir, 'rev-list', '--count', 'FETCH_HEAD')).toBe('2')
+    expect(gitIn(dir, 'fsck', '--connectivity-only', '--no-dangling')).toBe('')
+  })
+
   it('builds its git directory afresh, so a config planted there earlier is not read', () => {
     const repo = hostileCheckout()
     const { prepare, git } = networkGit(repo.dir, repo.origin)

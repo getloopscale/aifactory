@@ -228,9 +228,12 @@ O cabeçalho do `github.com` não fica no firewall: a fábrica o põe só enquan
 fala com o GitHub (o clone, um fetch, um push, um `ls-remote`) e o tira logo depois (`GithubGate` em
 `factory/credential-renewal.ts`). Os comandos de git locais (`merge-base`, `diff`, `patch-id`, `ls-files`), as
 esperas entre as tentativas de um push, cada passada de agente (construtor, revisor, merge, segurança, lente),
-cada rodada de checks e o terminal rodam sem ele. O fetch e o push usam a URL do repositório e uma configuração
-fixa, num diretório de git da própria fábrica: nada do `.git/config` do checkout (um remote, um `insteadOf`, um
-hook) decide o que eles rodam.
+cada rodada de checks e o terminal rodam sem ele. Numa tarefa (`Run`) e no Code Mode, cada fetch, push e
+`ls-remote` usa a URL do repositório e uma configuração fixa, num diretório de git da própria fábrica
+(`networkGit` em `factory/run-support.ts`): nada do `.git/config` do checkout (um remote, um `insteadOf`, um
+hook) decide o que eles rodam. Os outros sandboxes (o planejador, a conversa, o terminal, a prova dos checks, a
+revisão de um pull request de fora, um caso de avaliação) só falam com o GitHub logo depois do clone, com a
+configuração que o próprio clone escreveu, e tiram o cabeçalho antes que um agente ou um check rode.
 
 **O segredo nunca entra no sandbox.** O ambiente leva um placeholder (`placeholder-not-a-secret`) e
 o firewall troca o cabeçalho na saída. Código malicioso dentro do sandbox não encontra a chave em
