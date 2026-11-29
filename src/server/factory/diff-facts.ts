@@ -3,7 +3,7 @@ import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
 import { unplannedFiles, type ChangePlan } from './change-plan'
 import { MAX_PATHS, parseNumstat, type ChangeSize } from './change-size'
 import { changesetPackages, isChangesetFile } from './changesets'
-import { diffGuards, parseNameStatus, testScriptOf } from './guards'
+import { changedGateScripts, diffGuards, parseNameStatus, testScriptOf } from './guards'
 import type { Finding } from './review'
 import {
   repairedChecks,
@@ -26,6 +26,8 @@ export type DiffFacts = {
   touched: string[]
   /** The size of the change, and the paths that count in it (#474), for the commit measured. */
   size: ChangeSize & { paths: string[] }
+  /** The `package.json` scripts the CI runs (`GATE_SCRIPTS`) that the change edits, adds or removes (#831). */
+  gateScripts: string[]
 }
 
 /**
@@ -54,10 +56,12 @@ export async function diffFacts(
   const base = (await must(backend, `${git} merge-base ${input.baseSha} HEAD`)).stdout.trim()
   const nameStatus = (await must(backend, `${git} diff --name-status ${base} HEAD`)).stdout
   const changes = parseNameStatus(nameStatus)
-  const showScript = async (rev: string) => {
+  const showManifest = async (rev: string) => {
     const shown = await backend.execute(`${git} show ${rev}:package.json`)
-    return shown.exitCode === 0 ? testScriptOf(shown.stdout) : undefined
+    return shown.exitCode === 0 ? shown.stdout : undefined
   }
+  const baseManifest = await showManifest(base)
+  const headManifest = await showManifest('HEAD')
   // Fixed pathspecs only: no path the agent wrote reaches the shell.
   const tests = await must(
     backend,
@@ -65,8 +69,8 @@ export async function diffFacts(
   )
   const guards = diffGuards({
     changes,
-    baseTestScript: await showScript(base),
-    headTestScript: await showScript('HEAD'),
+    baseTestScript: testScriptOf(baseManifest),
+    headTestScript: testScriptOf(headManifest),
     tests: { patch: tests.stdout, issue: input.issue },
   })
   // The deterministic floor of the security review: a secret the change adds blocks it, whatever the reviewer says.
@@ -88,7 +92,14 @@ export async function diffFacts(
   const numstat = await must(backend, `${git} diff --numstat --no-color --no-renames ${base} HEAD`)
   const measured = parseNumstat(numstat.stdout)
   const size = { ...measured.size, paths: measured.paths.slice(0, MAX_PATHS) }
-  return { guards, unplanned: withoutRequired(unplanned, required), required, touched, size }
+  return {
+    guards,
+    unplanned: withoutRequired(unplanned, required),
+    required,
+    touched,
+    size,
+    gateScripts: changedGateScripts(baseManifest, headManifest),
+  }
 }
 
 /**

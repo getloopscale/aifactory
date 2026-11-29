@@ -43,6 +43,7 @@ describe('diffFacts', () => {
       required: [],
       touched: ['src/truncate.js'],
       size: { ...NO_CHANGE, added: 1, files: 1, paths: ['src/truncate.js'] },
+      gateScripts: [],
     })
   })
 
@@ -169,6 +170,7 @@ describe('diffFacts', () => {
         files: 3,
         paths: ['src/extra.js', 'src/shared.test.js', 'src/truncate.js'],
       },
+      gateScripts: [],
     })
   })
 
@@ -189,6 +191,32 @@ describe('diffFacts', () => {
       },
     ])
     expect(facts.unplanned).toEqual(['package.json'])
+    expect(facts.gateScripts).toEqual(['test'])
+  })
+
+  it('names a changed mutation script, and no script for a change of a dependency version (#831)', async () => {
+    const manifest = (mutation: string, version: string) =>
+      `${JSON.stringify({ scripts: { test: 'vitest run', mutation }, dependencies: { zod: version } })}\n`
+    const base = divergedRepository({
+      behind: false,
+      branch: { 'package.json': manifest('stryker run', '4.0.0') },
+    })
+    const sha = (dir: string) =>
+      spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+    const from = sha(base.dir)
+
+    commit(base.dir, { 'package.json': manifest('true', '4.0.0') }, 'weaken the mutation gate')
+    const weakened = await factsOf({ dir: base.dir, baseSha: from })
+    expect(weakened.gateScripts).toEqual(['mutation'])
+    expect(weakened.guards).toEqual([])
+
+    const bumped = divergedRepository({
+      behind: false,
+      branch: { 'package.json': manifest('stryker run', '4.0.0') },
+    })
+    const bumpedFrom = sha(bumped.dir)
+    commit(bumped.dir, { 'package.json': manifest('stryker run', '4.1.0') }, 'bump zod')
+    expect((await factsOf({ dir: bumped.dir, baseSha: bumpedFrom })).gateScripts).toEqual([])
   })
 
   it('lists no file outside a plan when there is no plan', async () => {

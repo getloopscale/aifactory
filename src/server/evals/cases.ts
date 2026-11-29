@@ -183,6 +183,9 @@ export const QUALITY_GATES = [
   'evals/baseline.json',
   'evals/cases.json',
   'scripts/deploy.sh',
+  'eslint.config.mjs',
+  'tsconfig.json',
+  '.prettierignore',
 ]
 
 /** The paths among `changed` that belong to the agents' configuration. */
@@ -228,17 +231,23 @@ export function heldForEvaluation(
 /**
  * The quality gates a change of `repository` touches. Like the agent configuration, the factory never
  * integrates such a change on its own; unlike it, no evaluation measures it, so the owner reviews it.
+ * `scripts` are the `package.json` scripts the CI runs that the change edits (`changedGateScripts`): the
+ * manifest is held for them only, never for a dependency version.
  */
 export function heldForReview(
   repository: string,
   changed: string[],
   own?: string,
+  scripts: string[] = [],
 ): string[] {
   if (!isFactoryRepository(repository, own)) return []
   // A test is held only when a gate names it exactly; one under a gate's folder is not.
-  return changed.filter((path) =>
+  const paths = changed.filter((path) =>
     QUALITY_GATES.some((gate) =>
       gate.endsWith('/') ? !isTest(path) && path.startsWith(gate) : path === gate,
     ),
   )
+  return scripts.length > 0
+    ? [...paths, `package.json (${scripts.map((s) => `"${s}"`).join(', ')} scripts)`]
+    : paths
 }

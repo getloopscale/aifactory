@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 
 import { forbiddenPathsRule, FORBIDDEN_PATHS } from './harness'
-import { diffGuards, parseNameStatus, testScriptOf } from './guards'
+import {
+  changedGateScripts,
+  diffGuards,
+  GATE_SCRIPTS,
+  gateScriptsOf,
+  parseNameStatus,
+  testScriptOf,
+} from './guards'
 import {
   withAcceptance,
   blockingCount,
@@ -1041,5 +1048,39 @@ describe('acceptance in the review', () => {
       expect(read.verdict).toBe('changes')
       expect(read.findings.map((f) => f.issue)).toEqual([expect.stringContaining('A2')])
     })
+  })
+})
+
+describe('the package.json scripts the CI runs (#831)', () => {
+  const manifest = (scripts: Record<string, unknown>, deps: Record<string, string> = {}) =>
+    JSON.stringify({ scripts, dependencies: deps })
+  const all = Object.fromEntries(GATE_SCRIPTS.map((name) => [name, `run ${name}`]))
+
+  it.each(GATE_SCRIPTS)('names %s when it changes, is added or is removed', (name) => {
+    const without = Object.fromEntries(Object.entries(all).filter(([n]) => n !== name))
+    expect(changedGateScripts(manifest(all), manifest({ ...all, [name]: 'true' }))).toEqual([name])
+    expect(changedGateScripts(manifest(without), manifest(all))).toEqual([name])
+    expect(changedGateScripts(manifest(all), manifest(without))).toEqual([name])
+  })
+
+  it('names nothing for a dependency version or a script the CI does not run', () => {
+    expect(
+      changedGateScripts(
+        manifest({ ...all, lint: 'eslint .' }, { zod: '4.0.0' }),
+        manifest({ ...all, lint: 'true' }, { zod: '4.1.0' }),
+      ),
+    ).toEqual([])
+  })
+
+  it('reads only string scripts, and nothing from a missing or broken manifest', () => {
+    expect(gateScriptsOf(manifest({ test: 'vitest run', mutation: 5, lint: 'eslint' }))).toEqual({
+      test: 'vitest run',
+    })
+    expect(gateScriptsOf(undefined)).toEqual({})
+    expect(gateScriptsOf('not json')).toEqual({})
+    expect(gateScriptsOf('{}')).toEqual({})
+    expect(changedGateScripts(undefined, manifest({ mutation: 'stryker run' }))).toEqual([
+      'mutation',
+    ])
   })
 })

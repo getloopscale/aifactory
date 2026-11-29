@@ -24,6 +24,47 @@ export function testScriptOf(packageJson: string | undefined): string | undefine
 }
 
 /**
+ * The `package.json` scripts the factory's CI runs (`.github/workflows/`): the gates a green build stands on. A
+ * change to one changes what the checks mean, while the rest of the manifest (a dependency version) does not.
+ */
+export const GATE_SCRIPTS = [
+  'format:check',
+  'test',
+  'test:integration',
+  'build',
+  'coverage',
+  'crap',
+  'dup',
+  'mutation',
+] as const
+
+/** The gate scripts of a package.json, by name; nothing for a missing file, a script that is no string or no JSON. */
+export function gateScriptsOf(packageJson: string | undefined): Record<string, string> {
+  if (!packageJson) return {}
+  try {
+    const scripts = (JSON.parse(packageJson) as { scripts?: Record<string, unknown> }).scripts ?? {}
+    const found: Record<string, string> = {}
+    for (const name of GATE_SCRIPTS) {
+      const script = scripts[name]
+      if (typeof script === 'string') found[name] = script
+    }
+    return found
+  } catch {
+    return {}
+  }
+}
+
+/** The gate scripts that differ between two package.json files: changed, added or removed. */
+export function changedGateScripts(
+  basePackageJson: string | undefined,
+  headPackageJson: string | undefined,
+): string[] {
+  const base = gateScriptsOf(basePackageJson)
+  const head = gateScriptsOf(headPackageJson)
+  return GATE_SCRIPTS.filter((name) => base[name] !== head[name])
+}
+
+/**
  * Facts about a diff that a person would want to know, and an agent can bend. They do not depend
  * on a model: an agent that edits the command the checks run, or deletes the tests, makes
  * a green check mean nothing, and a reviewer may miss it.

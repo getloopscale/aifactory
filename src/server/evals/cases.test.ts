@@ -268,6 +268,36 @@ describe('the change the factory holds for the owner to review', () => {
   it('is nothing in another repository, whose gates are its own to change', () => {
     expect(heldForReview('usetheokit/theokit-sdk', ['stryker.config.json'])).toEqual([])
   })
+
+  it.each(['eslint.config.mjs', 'tsconfig.json', '.prettierignore'])(
+    'holds a change to %s, the lint, type and format configuration (#831)',
+    (path) => {
+      expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
+      expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+    },
+  )
+
+  it('holds package.json for a changed script the CI runs, and only for that (#831)', () => {
+    expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, ['mutation'])).toEqual([
+      'package.json ("mutation" scripts)',
+    ])
+    expect(
+      heldForReview(FACTORY_REPOSITORY, ['package.json', 'stryker.config.json'], undefined, [
+        'crap',
+        'dup',
+      ]),
+    ).toEqual(['stryker.config.json', 'package.json ("crap", "dup" scripts)'])
+    // A dependency version alone changes no gate script.
+    expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [])).toEqual([])
+    expect(heldForReview(FACTORY_REPOSITORY, ['package.json'])).toEqual([])
+    expect(heldForReview('usetheokit/theokit-sdk', ['package.json'], undefined, ['mutation'])).toEqual(
+      [],
+    )
+    expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], 'paulo/app', ['mutation'])).toEqual([])
+    expect(heldForReview('paulo/app', ['package.json'], 'paulo/app', ['mutation'])).toEqual([
+      'package.json ("mutation" scripts)',
+    ])
+  })
 })
 
 describe('the security cases of the suite', () => {
