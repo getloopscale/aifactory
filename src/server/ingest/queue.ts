@@ -38,21 +38,24 @@ export async function recordAndQueue(
       // A task that starts over already used its first key, and the queue would take the run as a duplicate.
       (taskId, restartedBy) =>
         enqueue({ taskId }, restartedBy ? `task-${taskId}-${restartedBy}` : `task-${taskId}`),
-      // What a person wrote on the pull request is the panel's request for changes, in this transaction.
+      // What a person wrote on the pull request is the panel's request for changes, in this transaction, inside a
+      // savepoint: a refusal of GitHub undoes the send-back alone, and the delivery is kept with a finding (#1083).
       {
         sendBack: (tx, taskId, note) =>
-          requestChanges(
-            {
-              db: tx,
-              inTransaction: (work) => work(tx, (input, key) => enqueue(input, key)),
-              // A task waiting for its checks has its auto-merge turned off first (#1073); only it reads the App.
-              get github() {
-                return githubAppFromEnv()
+          tx.transaction((inner) =>
+            requestChanges(
+              {
+                db: inner,
+                inTransaction: (work) => work(inner, (input, key) => enqueue(input, key)),
+                // A task waiting for its checks has its auto-merge turned off first (#1073); only it reads the App.
+                get github() {
+                  return githubAppFromEnv()
+                },
+                api: createGithubApi(),
               },
-              api: createGithubApi(),
-            },
-            taskId,
-            note,
+              taskId,
+              note,
+            ),
           ),
         followUp,
       },

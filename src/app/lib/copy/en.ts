@@ -1013,6 +1013,7 @@ export const en = {
       revert: 'A revert was never confirmed',
       back_merge: 'A back-merge conflicts and nothing will merge it',
       handoff_merge: 'Work held for a person was merged, and not by a person',
+      review_send_back: 'A review asked for changes, and GitHub kept the task from being sent back',
     },
     openOnGithub: 'Open it on GitHub',
     assistProvider: {

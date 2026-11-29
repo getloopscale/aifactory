@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   ActionRefused,
+  AutoMergeNotStopped,
   conflictNote,
   requestChanges,
   rerunChecksOf,
@@ -14,6 +15,8 @@ import {
 } from './actions'
 import { bareSha } from '../coordinator/apply'
 import { FakeGithub, githubAnswered } from '../../test/fake-github'
+import { finding } from '../db/schema'
+import { RateLimited } from '../github/rate-limit'
 
 describe('conflictNote', () => {
   it('is the same note when no file is given', () => {
@@ -312,8 +315,8 @@ describe('a send-back of a task that waits for its checks (#1073)', () => {
     api.before('disableAutoMerge', () => void seen.push('auto-merge off'))
     const tx = {
       select: () => chain(() => [row]),
-      update: () => {
-        seen.push('claim')
+      update: (table: unknown) => {
+        seen.push(table === finding ? 'clear finding' : 'claim')
         return chain(() => [{ id: 7 }])
       },
       insert: () => chain(() => [{ id: 3 }]),
@@ -335,7 +338,8 @@ describe('a send-back of a task that waits for its checks (#1073)', () => {
 
     await requestChanges(deps, 7, 'Rename it.')
 
-    expect(seen).toEqual(['claim', 'auto-merge off', 'queue'])
+    // The finding of a review whose send-back GitHub stopped ends with the send-back a person made (#1083).
+    expect(seen).toEqual(['claim', 'auto-merge off', 'queue', 'clear finding'])
     expect(pull).toMatchObject({ autoMerge: false, autoMergeSha: undefined })
   })
 
@@ -347,6 +351,33 @@ describe('a send-back of a task that waits for its checks (#1073)', () => {
 
     expect(seen).not.toContain('queue')
     expect(pull.autoMerge).toBe(true)
+  })
+
+  it.each([
+    ['answers 502', githubAnswered(502, 'changing paulo/app#12')],
+    [
+      'refuses for its rate limit',
+      new RateLimited(403, 'graphql', new Date('2026-11-29T18:00:00Z'), ''),
+    ],
+  ])('says GitHub did not turn auto-merge off when it %s (#1083)', async (_, error) => {
+    const { deps, seen, api } = setup()
+    api.fail('disableAutoMerge', error)
+
+    const refused = await requestChanges(deps, 7, 'Rename it.').catch((e: unknown) => e)
+
+    expect(refused).toBeInstanceOf(AutoMergeNotStopped)
+    expect(refused).toMatchObject({ pullRequestUrl: 'https://github.com/paulo/app/pull/12' })
+    expect(seen).not.toContain('queue')
+  })
+
+  it('says so too when GitHub gives no token', async () => {
+    const { deps } = setup()
+    const noToken = {
+      ...deps,
+      github: { installationToken: async () => Promise.reject(new Error('GitHub answered 503')) },
+    } as unknown as ActionDeps
+
+    await expect(requestChanges(noToken, 7, 'Rename it.')).rejects.toThrow(AutoMergeNotStopped)
   })
 
   it('refuses when GitHub merged the pull request meanwhile', async () => {
@@ -365,7 +396,7 @@ describe('a send-back of a task that waits for its checks (#1073)', () => {
 
     await requestChanges(deps, 7, 'Rename it.')
 
-    expect(seen).toEqual(['claim', 'queue'])
+    expect(seen).toEqual(['claim', 'queue', 'clear finding'])
   })
 
   it('refuses rather than queue a run with auto-merge unchecked when it has no GitHub', async () => {

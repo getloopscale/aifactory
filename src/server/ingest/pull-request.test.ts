@@ -3,9 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Database } from '../db'
 
 import type { RoutedIntent } from './decide'
-import { ActionRefused } from '../panel/actions'
+import { ActionRefused, AutoMergeNotStopped } from '../panel/actions'
+import { raiseFinding } from '../factory/findings'
 
 import { actOnWriting, type Reactions } from './pull-request'
+
+vi.mock('../factory/findings', () => ({ raiseFinding: vi.fn(async () => 'opened') }))
 
 /** A transaction that answers the task lookup with `row` and nothing else. */
 const database = (row: Record<string, unknown> | undefined, enabled = true) =>
@@ -148,6 +151,69 @@ describe('what is written on a pull request', () => {
     await expect(actOnWriting(database(open), review(), reactions({ sendBack }))).rejects.toThrow(
       'database down',
     )
+  })
+
+  it.each([
+    ['answers 502', 'GitHub answered 502 changing paulo/app#12'],
+    ['refuses for its rate limit', 'GitHub rate limit spent: a call was refused with 403'],
+  ])(
+    'keeps the delivery and opens a finding when GitHub %s to the auto-merge call (#1083)',
+    async (_, reason) => {
+      vi.mocked(raiseFinding).mockClear()
+      const url = 'https://github.com/paulo/app/pull/12'
+      const sendBack = vi.fn(async () => {
+        throw new AutoMergeNotStopped(url, reason)
+      })
+      const tx = database(open)
+
+      const result = await actOnWriting(tx, review(), reactions({ sendBack }))
+
+      expect(result).toEqual({
+        done: 'reported',
+        taskId: 5,
+        reason: `GitHub did not turn auto-merge off on ${url}: ${reason}`,
+      })
+      expect(raiseFinding).toHaveBeenCalledOnce()
+      const [db, found] = vi.mocked(raiseFinding).mock.calls[0]
+      expect(db).toBe(tx)
+      expect(found).toMatchObject({
+        key: 'orphaned:review_send_back:5',
+        kind: 'orphaned',
+        subject: 'review_send_back',
+        taskId: 5,
+        ref: url,
+      })
+      expect(found.detail).toContain('alice asked for changes')
+      expect(found.detail).toContain(reason)
+      expect(found.detail).toContain('Send the task back from its page')
+      expect(found.detail).toContain('misses the empty-input case')
+    },
+  )
+
+  it('quotes at most the start of a long review in the finding', async () => {
+    vi.mocked(raiseFinding).mockClear()
+    const sendBack = vi.fn(async () => {
+      throw new AutoMergeNotStopped('u', 'GitHub answered 502')
+    })
+    await actOnWriting(database(open), review({ text: 'x'.repeat(5000) }), reactions({ sendBack }))
+    const [, found] = vi.mocked(raiseFinding).mock.calls[0]
+    expect(found.detail).toContain(`${'x'.repeat(1000)}…`)
+    expect(found.detail).not.toContain('x'.repeat(1001))
+  })
+
+  it('opens no finding for a send-back that succeeds or that the panel refuses', async () => {
+    vi.mocked(raiseFinding).mockClear()
+    await actOnWriting(database(open), review(), reactions())
+    await actOnWriting(
+      database(open),
+      review(),
+      reactions({
+        sendBack: async () => {
+          throw new ActionRefused('this work is already integrated')
+        },
+      }),
+    )
+    expect(raiseFinding).not.toHaveBeenCalled()
   })
 
   it('ignores a task that no run left a pull request for, and a pull request no task has', async () => {

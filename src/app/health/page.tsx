@@ -27,7 +27,7 @@ import { useResource } from '../lib/live'
 type Action = 'retry' | 'resume' | 'delete_snapshot' | 'mark_revert_unknown'
 
 /** The kinds of finding a person resolves from the panel. */
-type Linked = 'back_merge' | 'handoff_merge'
+type Linked = 'back_merge' | 'handoff_merge' | 'review_send_back'
 type Actionable = Exclude<FindingView['subject'], Linked | 'queue'>
 
 /**
@@ -35,7 +35,8 @@ type Actionable = Exclude<FindingView['subject'], Linked | 'queue'>
  * nothing to do from here: its detail says what holds it. A back-merge that
  * conflicts is resolved on GitHub, so its finding links there and has no button: the factory clears it once
  * the conflict is gone. Work held for a person that GitHub merged on someone else's account is read there too:
- * its finding links to the pull request.
+ * its finding links to the pull request. A review GitHub kept from being sent back links to its pull request as
+ * well: the send-back is made from the task's page, and it ends the finding.
  */
 const ACTION: Record<Actionable, Action> = {
   run: 'retry',
@@ -46,7 +47,7 @@ const ACTION: Record<Actionable, Action> = {
 }
 
 const linked = (subject: FindingView['subject']): subject is Linked =>
-  subject === 'back_merge' || subject === 'handoff_merge'
+  subject === 'back_merge' || subject === 'handoff_merge' || subject === 'review_send_back'
 
 const actionable = (subject: FindingView['subject']): subject is Actionable =>
   !linked(subject) && subject !== 'queue'
