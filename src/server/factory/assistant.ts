@@ -81,7 +81,9 @@ export type OneShot = (message: string) => Promise<{ response: string; cost: num
 /**
  * An assistant that answers one message with nobody watching, as the coordinator's drafter and the
  * scheduler's readiness judge do: built by `buildAssistant` and run once per call, within `budgetUsd`. The key
- * comes from the model's provider, as LoopZero resolves it for the panel's assistants.
+ * comes from the model's provider, as LoopZero resolves it for the panel's assistants. It runs one round, and
+ * the SDK turns tools off in the last round, so a tool call never gets its result back: its spec must state
+ * `knowledge: false`, so it is neither given the base's tools nor told of them (#910).
  */
 export function oneShotAssistant(
   name: string,
@@ -89,6 +91,10 @@ export function oneShotAssistant(
   spec: AssistantSpec,
   budgetUsd: number,
 ): OneShot {
+  if (readsKnowledge(spec))
+    throw new Error(
+      `"${name}" answers in one round and cannot read the knowledge base: state knowledge: false`,
+    )
   const compiled = compileAgentDefinition(buildAssistant(model, spec))
   const runner = AgentRunner.fromSpec({ name, compiled, maxIterations: 1 }).build()
   return async (message) => {

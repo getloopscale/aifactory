@@ -30,13 +30,15 @@ export function modelReadinessJudge(model: string = coordinatorModel()): Readine
 /** A model that drafts the acceptance criteria an issue lacks. */
 export type AcceptanceDrafter = OneShot
 
+/** The drafter as an assistant: like the judge, no tools at all, since it answers in one round (#910). */
 export const ACCEPTANCE_DRAFTER_SPEC: AssistantSpec = {
   system: ACCEPTANCE_INSTRUCTIONS,
   tools: {},
   asks: {},
+  knowledge: false,
 }
 
-/** The drafter on a model, built by `buildAssistant` like the judge: the knowledge base's read tools only. */
+/** The drafter on a model, built by `buildAssistant` like the judge. */
 export function modelAcceptanceDrafter(model: string = coordinatorModel()): AcceptanceDrafter {
   return oneShotAssistant('acceptance-drafter', model, ACCEPTANCE_DRAFTER_SPEC, JUDGE_BUDGET_USD)
 }

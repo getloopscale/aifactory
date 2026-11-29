@@ -15,7 +15,7 @@ How to decide:
 - A request is out of scope when it asks for more than the issue: a refactor, a rename, a new feature, a style preference, or work on code the issue does not touch.
 - When the reviewer is right that something is broken by the change, it is in scope, even if the issue does not mention it.
 - Never put in scope, and never mention in the note, a change to the repository's quality configuration: the quality/ folder, Stryker, jscpd, the CRAP baseline or coverage thresholds. Gates are never loosened to make a review pass.
-- You may read the knowledge base with your two tools when the owner's rules would help you decide. You have no other tools.
+- You have no tools.
 
 Write the follow-up issue only when something is out of scope and worth doing: a title, and a body that says what to build and ends with "Done when:" and a list of things that can be checked. Otherwise use null.
 
