@@ -31,13 +31,17 @@ const parseLine = (line: string): Json | undefined => {
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
-/** The input of a tool call, one line: `key: value` pairs, each value as text. */
+/** The input of a tool call, one line: `key: value` pairs, each value as text. Redacted before it is cut,
+ * so the cut never leaves a prefix of a token too short to be recognised. */
 export function summarizeInput(input: unknown): string {
-  if (!isObject(input)) return text(input).slice(0, SUMMARY_MAX)
-  return Object.entries(input)
-    .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
-    .join(', ')
-    .slice(0, SUMMARY_MAX)
+  const line = isObject(input)
+    ? Object.entries(input)
+        .map(
+          ([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`,
+        )
+        .join(', ')
+    : text(input)
+  return redactSecrets(line).slice(0, SUMMARY_MAX)
 }
 
 const resultText = (content: unknown): string =>
@@ -117,20 +121,36 @@ export function codexEvents(line: string): AgentEvent[] {
   return []
 }
 
-// The token formats the factory handles: GitHub (installation, personal, fine-grained), Anthropic,
-// OpenAI projects and Vercel. Each needs a body long enough that a word like `ghs_short` is left alone.
+// The token formats a run can meet: GitHub (installation, personal, fine-grained), Anthropic, OpenAI
+// (projects, service accounts, classic), OpenRouter, Vercel, E2B, Linear, npm and AWS access key ids. Each
+// needs a body long enough that a word like `ghs_short` is left alone. Then the shapes of no one vendor: a
+// JWT, a PEM private key (to the end of the text when its end line is missing) and the password of a URL.
 const SECRET = new RegExp(
   [
     'gh[sporu]_[A-Za-z0-9]{20,}',
     'github_pat_[A-Za-z0-9_]{20,}',
-    'sk-ant-[A-Za-z0-9_-]{16,}',
-    'sk-proj-[A-Za-z0-9_-]{16,}',
+    'sk-(?:ant|proj|svcacct|or-v1)-[A-Za-z0-9_-]{16,}',
+    '\\bsk-[A-Za-z0-9]{20,}',
     'vcp_[A-Za-z0-9]{16,}',
+    '\\be2b_[A-Za-z0-9]{20,}',
+    '\\blin_api_[A-Za-z0-9]{20,}',
+    '\\bnpm_[A-Za-z0-9]{20,}',
+    '\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b',
+    'eyJ[A-Za-z0-9_-]{8,}\\.eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}',
+    '-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----|[\\s\\S]*$)',
+    '(?<=://)[^\\s/:@"\'<>]+:[^\\s/@"\'<>]+(?=@)',
   ].join('|'),
   'g',
 )
 
-export const redactSecrets = (value: string): string => value.replace(SECRET, '[redacted]')
+// An `Authorization` header, whatever its scheme (`Bearer`, `Basic`, `token`) and case, and however it is
+// written: `name: value`, a JSON or YAML key in quotes (escaped or not, as a serialized tool input has it) or
+// `NAME=value`. The name, the scheme and the credential all go.
+const AUTHORIZATION =
+  /\b(?:proxy-)?authorization\\?["']?\s*[:=]\s*\\?["']?(?:(?:bearer|basic|token)\s+)?[^\s"',;\\]+/gi
+
+export const redactSecrets = (value: string): string =>
+  value.replace(SECRET, '[redacted]').replace(AUTHORIZATION, '[redacted]')
 
 /** Cuts text to `max` bytes of UTF-8 without splitting a character, marking the cut. */
 export function cutToBytes(value: string, max: number): string {
