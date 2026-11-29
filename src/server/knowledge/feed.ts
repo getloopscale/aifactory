@@ -143,9 +143,9 @@ export class KnowledgeFeed {
   attachTo(sandbox: IsolatedSandbox): IsolatedSandbox {
     return {
       ...sandbox,
-      stop: async () => {
+      stop: async (options) => {
         this.stop()
-        await sandbox.stop()
+        await sandbox.stop(options)
       },
     }
   }
