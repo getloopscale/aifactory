@@ -67,18 +67,24 @@ describe('login', () => {
     })
   })
 
-  it('refuses a wrong token, and locks a client out after five wrong ones', async () => {
+  it('refuses a wrong token, and refuses wrong ones with 429 after five', async () => {
     const statuses: number[] = []
     for (let i = 0; i < 7; i++) {
       const outcome = await login('wrong', 'client-bad', env)
       statuses.push(outcome.ok ? 200 : outcome.status)
     }
     expect(statuses).toEqual([401, 401, 401, 401, 401, 429, 429])
-    // The right token does not get through a lockout either.
-    const locked = await login(TOKEN, 'client-bad', env)
-    expect(locked.ok).toBe(false)
     // Another client is not affected.
-    expect((await login(TOKEN, 'client-other', env)).ok).toBe(true)
+    expect(await login('wrong', 'client-other', env)).toMatchObject({ status: 401 })
+  })
+
+  it('lets the right token sign in after five wrong ones', async () => {
+    for (let i = 0; i < 5; i++) await login('wrong', 'client-owner', env)
+    const outcome = await login(TOKEN, 'client-owner', env)
+    if (!outcome.ok) throw new Error(`login refused: ${outcome.status}`)
+    expect(await ownerFromNodeRequest(nodeRequest(cookieOf(outcome.headers)), env)).toBe(true)
+    // A sign-in clears the count, so a later slip is a plain 401.
+    expect(await login('wrong', 'client-owner', env)).toMatchObject({ status: 401 })
   })
 
   it('says it is not configured instead of letting anyone in', async () => {

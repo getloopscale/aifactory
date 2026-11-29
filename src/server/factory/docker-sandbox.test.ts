@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import {
+  BoundedOutput,
   cacheVolume,
   dockerSandboxProvider,
   egressRules,
@@ -26,6 +27,7 @@ import {
   proxyUser,
   removeOrphanRules,
   removeStaleSandboxes,
+  runDocker,
   sandboxArgs,
   localhostOnIpv4,
   sandboxEnv,
@@ -34,6 +36,7 @@ import {
   type Docker,
   type DockerProviderDeps,
   type DockerResult,
+  type SpawnDocker,
 } from './docker-sandbox'
 import { streams, terminals } from './sandbox'
 
@@ -908,5 +911,86 @@ describe('a docker terminal', () => {
     await term.kill()
     expect(await term.wait()).toEqual({ exitCode: 137 })
     await sandbox.stop()
+  })
+})
+
+describe('the docker runner', () => {
+  const MB = 1024 * 1024
+  const MAX = 20 * MB
+
+  /** A `docker` child whose output the test writes, and that closes with `code`. */
+  function child() {
+    const proc = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      stdin: { end: vi.fn() },
+    })
+    return proc
+  }
+
+  it('holds no more than its bound however much arrives, and keeps the start and the end', () => {
+    const held = new BoundedOutput(MAX)
+    let most = 0
+    held.push(Buffer.from('START'))
+    const chunk = Buffer.alloc(MB, 'x')
+    for (let i = 0; i < 60; i++) {
+      held.push(chunk)
+      most = Math.max(most, held.held())
+    }
+    held.push(Buffer.from('END'))
+    most = Math.max(most, held.held())
+    expect(most).toBeLessThanOrEqual(MAX)
+    const text = held.toString()
+    expect(text.startsWith('START')).toBe(true)
+    expect(text.endsWith('xEND')).toBe(true)
+    expect(text).toContain('bytes dropped]')
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX)
+  })
+
+  it('says exactly how many bytes it dropped', () => {
+    const held = new BoundedOutput(200)
+    held.push(Buffer.alloc(100, 'a'))
+    held.push(Buffer.alloc(100, 'b'))
+    held.push(Buffer.alloc(100, 'c'))
+    // 100 head bytes, 36 tail bytes (200 - 100 - 64): 164 of the 300 went.
+    expect(held.held()).toBe(136)
+    expect(held.toString()).toBe(`${'a'.repeat(100)}\n[164 bytes dropped]\n${'c'.repeat(36)}`)
+  })
+
+  it('keeps output under the bound whole', () => {
+    const held = new BoundedOutput(MAX)
+    held.push(Buffer.from('one\n'))
+    held.push(Buffer.from('two\n'))
+    expect(held.toString()).toBe('one\ntwo\n')
+  })
+
+  it('streams every piece, bounds stdout and stderr, and reports the exit code', async () => {
+    const proc = child()
+    const start = vi.fn(() => proc) as unknown as SpawnDocker
+    const pieces: string[] = []
+    const result = runDocker(['exec', 'c'], { onStdout: (p) => pieces.push(p) }, start)
+    proc.stdout.emit('data', Buffer.from('head'))
+    for (let i = 0; i < 25; i++) {
+      proc.stdout.emit('data', Buffer.alloc(MB, 'o'))
+      proc.stderr.emit('data', Buffer.alloc(MB, 'e'))
+    }
+    proc.stdout.emit('data', Buffer.from('tail'))
+    proc.emit('close', 3)
+    const { stdout, stderr, code } = await result
+    expect(code).toBe(3)
+    expect(pieces).toHaveLength(27)
+    expect(Buffer.byteLength(stdout)).toBeLessThanOrEqual(MAX)
+    expect(Buffer.byteLength(stderr)).toBeLessThanOrEqual(MAX)
+    expect(stdout.startsWith('head')).toBe(true)
+    expect(stdout.endsWith('otail')).toBe(true)
+    expect(stderr).toContain('bytes dropped]')
+  })
+
+  it('reports a child closed by a signal as a failure, with what it printed', async () => {
+    const proc = child()
+    const result = runDocker(['exec', 'c'], {}, (() => proc) as unknown as SpawnDocker)
+    proc.stdout.emit('data', Buffer.from('partial'))
+    proc.emit('close', null)
+    expect(await result).toEqual({ stdout: 'partial', stderr: '', code: 1 })
   })
 })

@@ -83,11 +83,78 @@ export type DockerOptions = {
 /** Runs `docker` with these arguments. The provider takes it as a parameter so tests can script it. */
 export type Docker = (args: string[], opts?: DockerOptions) => Promise<DockerResult>
 
-const realDocker: Docker = (args, opts = {}) =>
+/**
+ * What a stream printed, held within `max` bytes however much arrives: the first half and the last bytes,
+ * with the middle dropped as it comes and a line that says how much went. Nothing is kept whole first.
+ */
+export class BoundedOutput {
+  private readonly head: Buffer[] = []
+  private headBytes = 0
+  private tail: Buffer[] = []
+  private tailBytes = 0
+  private dropped = 0
+  private readonly headMax: number
+  private readonly tailMax: number
+
+  constructor(max: number) {
+    this.headMax = Math.floor(max / 2)
+    // Room for the line that names the dropped bytes, so the whole stays within `max`.
+    this.tailMax = Math.max(0, max - this.headMax - 64)
+  }
+
+  push(chunk: Buffer): void {
+    const room = this.headMax - this.headBytes
+    if (room > 0) {
+      const taken = chunk.subarray(0, room)
+      this.head.push(taken)
+      this.headBytes += taken.length
+      chunk = chunk.subarray(taken.length)
+    }
+    if (chunk.length === 0) return
+    this.tail.push(chunk)
+    this.tailBytes += chunk.length
+    this.trimTail()
+  }
+
+  private trimTail(): void {
+    while (this.tailBytes > this.tailMax) {
+      const first = this.tail[0]!
+      const excess = this.tailBytes - this.tailMax
+      if (first.length <= excess) {
+        this.tail.shift()
+        this.tailBytes -= first.length
+        this.dropped += first.length
+      } else {
+        // A copy, so the dropped part of the chunk is not kept alive by a view of it.
+        this.tail[0] = Buffer.from(first.subarray(excess))
+        this.tailBytes -= excess
+        this.dropped += excess
+      }
+    }
+  }
+
+  /** The bytes held now, never more than the bound. */
+  held(): number {
+    return this.headBytes + this.tailBytes
+  }
+
+  toString(): string {
+    const head = Buffer.concat(this.head).toString()
+    const tail = Buffer.concat(this.tail).toString()
+    return this.dropped > 0 ? `${head}\n[${this.dropped} bytes dropped]\n${tail}` : head + tail
+  }
+}
+
+/** The real runner: `docker` through `start`, its output held within `MAX_OUTPUT` per stream. */
+export const runDocker = (
+  args: string[],
+  opts: DockerOptions = {},
+  start: SpawnDocker = (a) => spawn('docker', a, { stdio: ['pipe', 'pipe', 'pipe'] }),
+): Promise<DockerResult> =>
   new Promise((done, fail) => {
-    const child = spawn('docker', args, { stdio: ['pipe', 'pipe', 'pipe'] })
-    const out: Buffer[] = []
-    const err: Buffer[] = []
+    const child = start(args)
+    const out = new BoundedOutput(MAX_OUTPUT)
+    const err = new BoundedOutput(MAX_OUTPUT)
     const decoder = new StringDecoder('utf8')
     child.stdout.on('data', (d: Buffer) => {
       out.push(d)
@@ -95,15 +162,13 @@ const realDocker: Docker = (args, opts = {}) =>
     })
     child.stderr.on('data', (d: Buffer) => err.push(d))
     child.on('error', fail)
-    child.on('close', (code) =>
-      done({
-        stdout: Buffer.concat(out).toString(),
-        stderr: Buffer.concat(err).toString(),
-        code: code ?? 1,
-      }),
+    child.on('close', (code: number | null) =>
+      done({ stdout: out.toString(), stderr: err.toString(), code: code ?? 1 }),
     )
     child.stdin.end(opts.input)
   })
+
+const realDocker: Docker = (args, opts) => runDocker(args, opts)
 
 /** Starts `docker` with these arguments and keeps its pipes, for a terminal. Replaced in tests. */
 export type SpawnDocker = (args: string[]) => ChildProcessWithoutNullStreams
