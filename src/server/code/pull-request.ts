@@ -5,14 +5,7 @@ import type { GithubStep } from '../factory/credential-renewal'
 import { errorMessage } from '../factory/error-message'
 import { isForbiddenPath } from '../factory/harness'
 import { validBranch } from '../factory/repo-config'
-import {
-  COMMIT_MESSAGE,
-  GITCONFIG,
-  gitConfig,
-  githubUrl,
-  networkGit,
-  pushWithRetry,
-} from '../factory/run-support'
+import { COMMIT_MESSAGE, GITCONFIG, gitConfig, pushWithRetry } from '../factory/run-support'
 import type { GithubApi } from '../github/pulls'
 
 import { transition } from './transitions'
@@ -37,8 +30,7 @@ export type PullRequestDeps = {
   integrationBranchOf(repository: string): Promise<string>
   /**
    * The checkout of the session: the running one, or one restored for the call. `release` puts it away. `online`
-   * attaches the GitHub credential to its firewall for one git step, the fetch or one attempt of the push, and
-   * takes it off after.
+   * attaches the GitHub credential to its firewall for one git step, the fetch or the push, and takes it off after.
    */
   workspace(session: CodeSession): Promise<{
     workspace: Pick<Workspace, 'backend' | 'repoDir'> & { online: GithubStep }
@@ -67,11 +59,7 @@ export const commitMessage = ({ title, body }: PullRequestInput): string =>
 const GIT = `GIT_CONFIG_GLOBAL=${GITCONFIG} git -c core.hooksPath=/dev/null -c core.quotepath=false`
 
 async function git(backend: SandboxBackend, repoDir: string, args: string): Promise<string> {
-  return run(backend, `${GIT} -C ${shellEscapePosix(repoDir)} ${args}`, args)
-}
-
-async function run(backend: SandboxBackend, command: string, args: string): Promise<string> {
-  const result = await backend.execute(command)
+  const result = await backend.execute(`${GIT} -C ${shellEscapePosix(repoDir)} ${args}`)
   if (result.exitCode !== 0) {
     const output = (result.stderr || result.stdout).trim().slice(-300)
     throw new Error(`\`git ${args.slice(0, 80)}\` exited ${result.exitCode}: ${output}`)
@@ -79,34 +67,17 @@ async function run(backend: SandboxBackend, command: string, args: string): Prom
   return result.stdout
 }
 
-/** Where the session's repository is on GitHub, and the window that attaches the credential for one git step. */
-export type SessionRemote = { url: string; online: GithubStep }
-
-/**
- * The prefix of a git step that reaches GitHub, from the session's repository URL and with none of the checkout's
- * configuration (`networkGit`); its git directory is built first, with no credential on.
- */
-async function network(backend: SandboxBackend, repoDir: string, url: string): Promise<string> {
-  const { prepare, git } = networkGit(repoDir, url)
-  await run(backend, prepare, 'the network git directory')
-  return git
-}
-
 /**
  * Every path the work would put on the pull request: committed since the merge base with the integration branch,
- * edited, staged, or not yet tracked. Renames count as two paths. Read from git's NUL-delimited output. Only the
- * fetch of the integration branch runs with the credential on; the reads after it run with it off.
+ * edited, staged, or not yet tracked. Renames count as two paths. Read from git's NUL-delimited output.
  */
 export async function changedPaths(
   backend: SandboxBackend,
   repoDir: string,
   base: string,
-  remote: SessionRemote,
 ): Promise<string[]> {
   const ref = shellEscapePosix(base)
-  const fetch = `fetch -q origin refs/heads/${ref}:refs/remotes/origin/${ref}`
-  const prefix = await network(backend, repoDir, remote.url)
-  await remote.online(() => run(backend, `${prefix} ${fetch}`, fetch))
+  await git(backend, repoDir, `fetch -q origin refs/heads/${ref}:refs/remotes/origin/${ref}`)
   const mergeBase = (await git(backend, repoDir, `merge-base HEAD origin/${ref}`)).trim()
   const tracked = await git(
     backend,
@@ -153,8 +124,7 @@ async function open(
   const { workspace, release } = await deps.workspace(session)
   try {
     const { backend, repoDir, online } = workspace
-    const url = githubUrl(session.repository)
-    const paths = await changedPaths(backend, repoDir, base, { url, online })
+    const paths = await online(() => changedPaths(backend, repoDir, base))
     const forbidden = paths.find(isForbiddenPath)
     if (forbidden) {
       throw new PullRequestRefused(
@@ -171,8 +141,8 @@ async function open(
       await git(backend, repoDir, 'add -A')
       await git(backend, repoDir, `commit -q -F ${COMMIT_MESSAGE}`)
     }
-    const send = `${await network(backend, repoDir, url)} push origin HEAD:refs/heads/${shellEscapePosix(session.workBranch)}`
-    await pushWithRetry(backend, send, deps.pushRetryDelayMs ?? 5_000, online)
+    const send = `${GIT} -C ${shellEscapePosix(repoDir)} push origin HEAD:refs/heads/${shellEscapePosix(session.workBranch)}`
+    await online(() => pushWithRetry(backend, send, deps.pushRetryDelayMs ?? 5_000))
     const { token } = await deps.installationToken(session.repository)
     const pull = await deps.github.openPullRequest(session.repository, token, {
       head: session.workBranch,

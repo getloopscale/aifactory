@@ -335,83 +335,26 @@ function withExitCode(exitCode: number, text: string): string {
 
 /**
  * The error types Codex reports in its own error events: the code of the provider's error body it quotes, or the
- * fixed words of its own error (`UsageLimitReached`, a stream that ended before the turn completed, a connection
- * that failed or dropped, a model at capacity, and the words Codex 0.166 prints for a provider's 5xx, which name
- * no status).
+ * fixed words of its own error (`UsageLimitReached`, a stream that ended before the turn completed).
  */
 const ERROR_TYPES: [RegExp, ProviderRefusal][] = [
-  [
-    /\b(?:usage_limit_reached|insufficient_quota)\b|(?:^|: )You['’]ve hit your usage limit/i,
-    'quota',
-  ],
+  [/\b(?:usage_limit_reached|insufficient_quota)\b|^You['’]ve hit your usage limit/i, 'quota'],
   [/\btoken_expired\b/, 'unauthorized'],
-  [
-    /^(?:stream disconnected before completion|Connection failed:|Error while reading the server response:)|\bSelected model is at capacity\b|^socket hang up$|^We['’]re currently experiencing high demand\b/i,
-    'transient',
-  ],
+  [/^stream disconnected before completion/i, 'transient'],
 ]
 
+/** The HTTP status Codex quotes: `HTTP 401`, `unexpected status 401 Unauthorized`, `last status: 503`. */
+const STATUS = /(?:\bHTTP|\bstatus:?)\s+(\d{3})\b/i
+
 /**
- * The HTTP status Codex quotes: `HTTP 401`, `unexpected status 401 Unauthorized`, `last status: 503`, a JSON body's
- * `"status": 401` or `"status":401`. A bare `(401)` is read only when the message names no status that way, so a
- * number in parentheses never shadows the status the message states, wherever each one stands.
+ * The provider's refusal of a failed pass, read only from Codex's own error event (never the agent's words or its
+ * stderr), or from a kill of its process.
  */
-const NAMED_STATUS = /(?:\bHTTP\s+|\bstatus"?:\s*|\bstatus\s+)(\d{3})\b/i
-const BARE_STATUS = /\((\d{3})\)/
-
-/** The status one message quotes, its named form first. */
-function statusOf(message: string): number | undefined {
-  const status = (NAMED_STATUS.exec(message) ?? BARE_STATUS.exec(message))?.[1]
-  return status === undefined ? undefined : Number(status)
-}
-
-/** The refusal one message of Codex's own says, by its error type or the status it quotes. */
-function refusalOfMessage(message: string): ProviderRefusal | undefined {
+function codexRefusal(exitCode: number, error: string | undefined): ProviderRefusal | undefined {
+  const message = error?.trim() ?? ''
   const typed = ERROR_TYPES.find(([type]) => type.test(message))?.[1]
-  return typed ?? refusalOfStatus(statusOf(message))
-}
-
-/**
- * A stderr line that is Codex's own error: after its optional `ERROR:` or `Error:` prefix, or the tracing prefix it
- * logs its errors with (`2026-11-29T15:32:00.441182Z ERROR codex_api::endpoint: `), the line opens the way
- * Codex's errors open (a status it got, a retry limit, a failed request, the usage limit, or the JSON body it
- * quotes). A line that quotes the status of something else (`fetch of https://example.com failed: HTTP 429`) is not.
- */
-const CODEX_ERROR_LINE =
-  /^(?:(?:ERROR|Error):\s*|\d{4}-\d\d-\d\dT[\d:.]+Z\s+ERROR\s+[\w:]+:\s*)?(?:unexpected status\b|HTTP\s+\d{3}\b|exceeded retry limit\b|request failed\b|You['’]ve hit your usage limit|\{)/
-
-/**
- * A refusal of the login or the quota Codex printed only on stderr, line by line, when its stream had no error
- * event. Only those two: stderr says nothing reliable about a provider's 5xx, and the agent's words are on stdout.
- */
-function stderrRefusal(stderr: string): ProviderRefusal | undefined {
-  for (const raw of cleaned(stderr).split('\n')) {
-    const line = raw.trim()
-    if (!CODEX_ERROR_LINE.test(line)) continue
-    const refusal = refusalOfMessage(line)
-    if (refusal === 'quota' || refusal === 'unauthorized') return refusal
-  }
-  return undefined
-}
-
-/** The exit code of a pass the sandbox cut at its time limit. */
-const TIMED_OUT = 124
-
-/**
- * The provider's refusal of a failed pass, read from Codex's own error event, from its stderr when the stream had
- * none and the pass was not cut at its limit (never the agent's words), or from a kill of its process.
- */
-function codexRefusal(
-  exitCode: number,
-  error: string | undefined,
-  stderr: string,
-): ProviderRefusal | undefined {
-  const refusal =
-    error !== undefined
-      ? refusalOfMessage(error.trim())
-      : exitCode === TIMED_OUT
-        ? undefined
-        : stderrRefusal(stderr)
+  const status = STATUS.exec(message)?.[1]
+  const refusal = typed ?? refusalOfStatus(status === undefined ? undefined : Number(status))
   return refusal ?? (exitCode === KILLED ? 'transient' : undefined)
 }
 
@@ -469,9 +412,9 @@ export function parseCodexResult(exitCode: number, stdout: string, stderr: strin
   const ok = exitCode === 0 && completed && failure === undefined
   const text =
     failure ?? (ok ? '' : withExitCode(exitCode, (cleaned(stderr) || stdout).trim().slice(-1000)))
-  const refusal = ok ? undefined : codexRefusal(exitCode, failure, stderr)
+  const refusal = ok ? undefined : codexRefusal(exitCode, failure)
   return {
-    ...(!ok && exitCode === TIMED_OUT ? { timedOut: true } : {}),
+    ...(!ok && exitCode === 124 ? { timedOut: true } : {}),
     ok,
     summary: (ok ? summary : `codex failed: ${text || `exit ${exitCode}`}`).slice(0, SUMMARY_MAX),
     ...(sessionId ? { sessionId } : {}),

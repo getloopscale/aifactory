@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { Reply } from '../server/factory/fake-sandbox'
-import { NETWORK_GIT_ROOT } from '../server/factory/run-support'
 
 type Files = Record<string, string>
 
@@ -104,13 +103,7 @@ export function divergedRepository(options: { behind: boolean; branch?: Files })
  */
 export function readsHistory(dir: string, repoDir: string): (command: string) => Reply | undefined {
   const prefix = `git -C ${repoDir} `
-  // The factory's own fetch runs in a git directory of its own, linked to the checkout's (`networkGit`).
-  const networkFetch = new RegExp(
-    `^GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_DIR='?${NETWORK_GIT_ROOT}${repoDir}'? git (?:-c \\S+ )*fetch -q origin (\\S+)$`,
-  )
-  return (sent) => {
-    const fetched = networkFetch.exec(sent)
-    const command = fetched ? `${prefix}fetch -q origin ${fetched[1]}` : sent
+  return (command) => {
     if (
       !/^git -C \S+ (merge-base|rev-list|diff|show|fetch -q origin) /.test(command) ||
       !command.startsWith(prefix)

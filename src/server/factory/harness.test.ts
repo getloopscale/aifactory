@@ -379,40 +379,6 @@ describe('claudeCodeHarness resume and quota', () => {
     expect(result).not.toHaveProperty('quota')
   })
 
-  it('logs a limit text with no API status as an event of its own, and still reads no refusal (#1063)', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const result = parseClaudeResult(1, failed("You've hit your limit · resets 3pm", null), '')
-      expect(providerRefusal(result)).toBeUndefined()
-      expect(warn).toHaveBeenCalledTimes(1)
-      expect(JSON.parse(String(warn.mock.calls[0]![0]))).toEqual({
-        event: 'claude_limit_without_status',
-        exitCode: 1,
-        text: "You've hit your limit · resets 3pm",
-      })
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
-  it.each([
-    ["You've hit your limit · resets 3pm", 429, 1],
-    ['context limit reached', null, 1],
-    ["You've hit your limit", undefined, 0],
-  ])('logs no limit event for %s with status %s, exit %i (#1063)', (words, status, exitCode) => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      const stdout =
-        exitCode === 0
-          ? JSON.stringify({ type: 'result', is_error: false, result: words })
-          : failed(words, status)
-      parseClaudeResult(exitCode, stdout, '')
-      expect(warn).not.toHaveBeenCalled()
-    } finally {
-      warn.mockRestore()
-    }
-  })
-
   it('reads no refusal in a finished pass, whatever its status', () => {
     const result = parseClaudeResult(
       0,

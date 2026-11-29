@@ -43,11 +43,7 @@ vi.mock('./clone', () => ({
   },
 }))
 vi.mock('./conversation', () => ({
-  // The spec carries the GitHub credential for the clone, as a conversation's does.
-  sandboxSpecFor: async () => ({
-    timeoutMs: 1,
-    egress: [{ domain: 'github.com', headers: { authorization: 'Basic dGVybWluYWw=' } }],
-  }),
+  sandboxSpecFor: async () => ({ timeoutMs: 1, egress: [{ domain: 'github.com' }] }),
 }))
 vi.mock('./sandbox-slot', () => ({
   untilSlotFree: async () => {
@@ -65,7 +61,6 @@ vi.mock('../knowledge/feed', () => ({
   },
 }))
 
-import { attachesGithubCredential } from './credential-renewal'
 import { FakeSandbox, type TerminalFakeBackend } from './fake-sandbox'
 import { claudeCodeHarness } from './harness-claude'
 import type { RunTaskDeps } from './run-types'
@@ -135,29 +130,6 @@ describe('openTerminalSession', () => {
     await handle.resize(100, 30)
     expect(term?.sizes.at(-1)).toEqual({ cols: 100, rows: 30 })
     await handle.close()
-  })
-
-  it('opens the terminal and takes keystrokes with no GitHub credential on the firewall', async () => {
-    const { deps, sandbox } = build()
-    const backend = sandbox.backend as TerminalFakeBackend
-    const atOpen: boolean[] = []
-    const open = backend.openTerminal
-    backend.openTerminal = async (command, options) => {
-      atOpen.push(attachesGithubCredential(sandbox.inForce))
-      return open(command, options)
-    }
-
-    const handle = await openTerminalSession(deps, input())
-
-    // The sandbox started with it for the clone, and lost it before the CLI started.
-    expect(attachesGithubCredential(sandbox.specs[0]!.egress)).toBe(true)
-    expect(atOpen).toEqual([false])
-    handle.write('git push origin HEAD\n')
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(attachesGithubCredential(sandbox.inForce)).toBe(false)
-    expect(sandbox.egressUpdates.every((rules) => !attachesGithubCredential(rules))).toBe(true)
-    await handle.close()
-    expect(attachesGithubCredential(sandbox.inForce)).toBe(false)
   })
 
   it('on a closed socket saves the session, stops the sandbox and closes the row once', async () => {

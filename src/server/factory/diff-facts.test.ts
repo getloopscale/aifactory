@@ -28,7 +28,6 @@ const plan = {
   outOfScope: [],
 }
 const issue = { labels: ['bug'], title: 'Add truncate', body: 'Write truncate(text, max).' }
-const URL = 'https://github.com/acme/app.git'
 
 /** The facts of the task branch of a real repository, the way a run reads them. */
 function factsOf(repo: { dir: string; baseSha: string }) {
@@ -471,7 +470,7 @@ function gitIn(dir: string, ...args: string[]): string {
 function branchThatMergedAMovedBase(
   merge: (dir: string) => void = (dir) =>
     gitIn(dir, 'merge', '-q', '--no-edit', 'origin/workspace'),
-): { dir: string; origin: string; baseSha: string; approved: string; head: string } {
+): { dir: string; baseSha: string; approved: string; head: string } {
   const origin = mkdtempSync(join(tmpdir(), 'origin-'))
   gitIn(origin, 'init', '-q', '-b', 'workspace')
   const baseSha = commit(origin, { 'src/shared.js': 'export {}\n' }, 'W1')
@@ -482,7 +481,7 @@ function branchThatMergedAMovedBase(
   commit(origin, { 'src/x.ts': 'export const x = 1\n' }, 'W2: another task')
   gitIn(dir, 'fetch', '-q', 'origin', 'workspace')
   merge(dir)
-  return { dir, origin, baseSha, approved, head: gitIn(dir, 'rev-parse', 'HEAD') }
+  return { dir, baseSha, approved, head: gitIn(dir, 'rev-parse', 'HEAD') }
 }
 
 /** A backend that runs every git command addressed to `dir` there, as the sandbox would. */
@@ -501,7 +500,6 @@ describe('reviewBase', () => {
     const base = await reviewBase(backend, repo.dir, {
       baseSha: repo.baseSha,
       integration: 'workspace',
-      url: repo.origin,
     })
     const facts = await diffFacts(backend, repo.dir, { baseSha: base, plan, issue })
 
@@ -511,72 +509,19 @@ describe('reviewBase', () => {
     expect(facts.unplanned).toEqual([])
   })
 
-  it('fetches only inside the credential window, and reads the merge base after it closed', async () => {
-    const state = { on: false }
-    const backend = new FakeBackend(() => ({ stdout: `${'c'.repeat(40)}\n` }))
-    const ran: { command: string; on: boolean }[] = []
-    const execute = backend.execute.bind(backend)
-    backend.execute = async (command: string) => {
-      ran.push({ command, on: state.on })
-      return execute(command)
-    }
-    const online = async <T>(step: () => Promise<T>) => {
-      state.on = true
-      try {
-        return await step()
-      } finally {
-        state.on = false
-      }
-    }
-
-    await reviewBase(backend, '/w', { baseSha: 'abc', integration: 'workspace', url: URL, online })
-    await samePatch(backend, '/w', {
-      integration: 'workspace',
-      url: URL,
-      online,
-      approved: 'a'.repeat(40),
-      head: 'b'.repeat(40),
-    })
-
-    expect(ran.filter(({ on }) => on).map(({ command }) => / fetch /.test(command))).toEqual([
-      true,
-      true,
-    ])
-    expect(ran.some(({ command, on }) => !on && / patch-id /.test(command))).toBe(true)
-    expect(ran.some(({ command, on }) => !on && / merge-base /.test(command))).toBe(true)
-  })
-
-  it('fetches from the URL it is given, whatever remote and rewrite the checkout configures', async () => {
-    const repo = branchThatMergedAMovedBase()
-    const decoy = mkdtempSync(join(tmpdir(), 'decoy-'))
-    gitIn(decoy, 'init', '-q', '--bare', '-b', 'workspace')
-    gitIn(repo.dir, 'config', 'remote.origin.url', decoy)
-    gitIn(repo.dir, 'config', `url.${decoy}.insteadOf`, repo.origin)
-    commit(repo.origin, { 'src/y.ts': 'export const y = 1\n' }, 'W3')
-    const moved = gitIn(repo.origin, 'rev-parse', 'HEAD')
-
-    await reviewBase(gitBackend(repo.dir), repo.dir, {
-      baseSha: repo.baseSha,
-      integration: 'workspace',
-      url: repo.origin,
-    })
-
-    expect(gitIn(repo.dir, 'rev-parse', 'FETCH_HEAD')).toBe(moved)
-  })
-
   it('keeps the base the run cloned when the fetched head has no common commit with the work', async () => {
     const backend = new FakeBackend(() => ({ stdout: '' }))
 
-    expect(
-      await reviewBase(backend, '/w', { baseSha: 'abc', integration: 'workspace', url: URL }),
-    ).toBe('abc')
+    expect(await reviewBase(backend, '/w', { baseSha: 'abc', integration: 'workspace' })).toBe(
+      'abc',
+    )
   })
 
   it('refuses an integration branch name a shell would read as more than a name', async () => {
     const backend = new FakeBackend(() => ({}))
 
     await expect(
-      reviewBase(backend, '/w', { baseSha: 'abc', integration: 'workspace; rm -rf /', url: URL }),
+      reviewBase(backend, '/w', { baseSha: 'abc', integration: 'workspace; rm -rf /' }),
     ).rejects.toThrow('not a plain branch name')
     expect(backend.commands).toEqual([])
   })
@@ -592,7 +537,6 @@ describe('what a later review reads as changed since the earlier one', () => {
     const base = await reviewBase(backend, repo.dir, {
       baseSha: repo.baseSha,
       integration: 'workspace',
-      url: repo.origin,
     })
     const inRepo = (command: string) =>
       spawnSync('sh', ['-c', command], { encoding: 'utf8', cwd: repo.dir }).stdout
@@ -612,7 +556,6 @@ describe('samePatch', () => {
 
     const same = await samePatch(gitBackend(repo.dir), repo.dir, {
       integration: 'workspace',
-      url: repo.origin,
       approved: repo.approved,
       head: repo.head,
     })
@@ -632,7 +575,6 @@ describe('samePatch', () => {
 
     const same = await samePatch(gitBackend(repo.dir), repo.dir, {
       integration: 'workspace',
-      url: repo.origin,
       approved: repo.approved,
       head: repo.head,
     })
@@ -645,7 +587,6 @@ describe('samePatch', () => {
 
     const same = await samePatch(backend, '/w', {
       integration: 'workspace',
-      url: URL,
       approved: 'a'.repeat(40),
       head: 'b'.repeat(40),
     })
@@ -659,7 +600,6 @@ describe('samePatch', () => {
     await expect(
       samePatch(backend, '/w', {
         integration: 'workspace',
-        url: URL,
         approved: 'HEAD; rm -rf /',
         head: 'b'.repeat(40),
       }),
