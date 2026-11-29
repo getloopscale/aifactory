@@ -1818,6 +1818,13 @@ export class Run {
   ): Promise<{ sha: string; resolved: boolean } | { upToDate: true }> {
     const { backend, git } = this
     const message = `Merge ${integrationBranch(this.c.repo)} at ${head.slice(0, 7)} into ${this.c.branch}`
+    // The merge commit takes everything uncommitted with it, so a leftover would enter it unreviewed (#868).
+    const dirty = (await must(backend, `git -C ${this.repoDir} status --porcelain`)).stdout.trim()
+    if (dirty !== '') {
+      throw new StageFailure(
+        `the checkout has uncommitted changes before merging ${head.slice(0, 7)}: ${dirty.split('\n').slice(0, 5).join(', ')}`,
+      )
+    }
     await backend.uploadFile(GITCONFIG, gitConfig(this.c.deps.author))
     const merged = await mergeIntegration(backend, git, head)
     if ('upToDate' in merged) return merged
@@ -2144,12 +2151,14 @@ export class Run {
     // --ignore-scripts left a node_modules without its native binaries, and the install check took it as done.
     await must(this.backend, `git -C ${this.repoDir} clean -fdxq`)
     await uploadChangesetCheck(this.backend, this.checks)
+    // A check that writes (an install that rewrites the lockfile, a formatter, a snapshot) must not leave it for
+    // the next commit, which would carry content nobody reviewed under an approval for other content (#868).
     const results = await runChecks(
       this.backend,
       this.repoDir,
       this.checks,
       this.timeouts.checkMs ?? DEFAULT_CHECK_MS,
-    )
+    ).finally(() => this.restoreVerified(sha))
     for (const check of results) await storeEvidence(db, taskId, sha, check)
     const rows = await this.checkRuns()
     const verdict = gate({ headSha: sha, required: this.checks.map((c) => c.name), evidence: rows })
@@ -2164,6 +2173,15 @@ export class Run {
       summary: checkSummary(here, row.repository),
     })
     return { results, here, verdict }
+  }
+
+  /**
+   * Puts the checkout back at the verified commit: tracked files as `sha` has them, and untracked files git does
+   * not ignore removed. What git ignores (the dependencies the checks installed) stays.
+   */
+  private async restoreVerified(sha: string): Promise<void> {
+    await must(this.backend, `git -C ${this.repoDir} reset -q --hard ${sha}`)
+    await must(this.backend, `git -C ${this.repoDir} clean -fdq`)
   }
 
   /** Every result of the factory's checks on this task, oldest first. */

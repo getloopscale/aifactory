@@ -4379,6 +4379,8 @@ describe('runTask merging an integration branch that passes the checks again', (
 
   it('fails for a person, naming the file, when the merge agent leaves the conflict unresolved', async () => {
     const { id, queued } = await sentToMergeTheBase()
+    // A merge-only run starts on a fresh clone, which holds nothing uncommitted (#868).
+    dirty = false
     const sandbox = new FakeSandbox(
       changed((command) => {
         if (command.includes('ls-remote')) return { stdout: `${verified}\trefs/heads/factory/7\n` }
