@@ -274,11 +274,13 @@ export async function reviewBase(
 const COMMIT_HASH = /^[0-9a-f]{7,64}$/
 
 /**
- * Fetches the integration branch into `FETCH_HEAD`, and answers the git command prefix for `repoDir`. Only the
- * fetch runs inside the credential window, from `url` and with none of the checkout's configuration; what reads
- * `FETCH_HEAD` after it runs once the window is closed.
+ * Fetches the integration branch into `FETCH_HEAD` and `refs/remotes/origin/<integration>`, and answers the git
+ * command prefix for `repoDir`. Only the fetch runs inside the credential window, from `url` and with none of the
+ * checkout's configuration; what reads the fetched head after it runs once the window is closed. The step's config
+ * is empty, so it has no refspec of its own: the one on the command line is what moves the tracking ref, which the
+ * `changeset` check compares against (#1072).
  */
-async function fetchIntegration(
+export async function fetchIntegration(
   backend: SandboxBackend,
   repoDir: string,
   { integration, url, online = (step) => step() }: IntegrationRemote,
@@ -290,7 +292,12 @@ async function fetchIntegration(
   }
   const network = networkGit(repoDir, url)
   await must(backend, network.prepare)
-  await online(() => must(backend, `${network.git} fetch -q origin ${integration}`))
+  await online(() =>
+    must(
+      backend,
+      `${network.git} fetch -q origin +refs/heads/${integration}:refs/remotes/origin/${integration}`,
+    ),
+  )
   return `git -C ${repoDir}`
 }
 

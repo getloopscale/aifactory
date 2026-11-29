@@ -16,7 +16,7 @@ import {
 import { FACTORY_REPOSITORY, heldForEvaluation } from '../evals/cases'
 
 import { NO_CHANGE } from './change-size'
-import { cutPatch, diffFacts, reviewBase, samePatch } from './diff-facts'
+import { cutPatch, diffFacts, fetchIntegration, reviewBase, samePatch } from './diff-facts'
 import { FakeBackend } from './fake-sandbox'
 import { changedSinceCommand } from './review'
 
@@ -579,6 +579,80 @@ describe('reviewBase', () => {
       reviewBase(backend, '/w', { baseSha: 'abc', integration: 'workspace; rm -rf /', url: URL }),
     ).rejects.toThrow('not a plain branch name')
     expect(backend.commands).toEqual([])
+  })
+})
+
+describe('fetchIntegration (#1072)', () => {
+  /** A clone of `workspace`, after which the integration branch moved on GitHub. */
+  function cloneThenMove() {
+    const origin = mkdtempSync(join(tmpdir(), 'origin-'))
+    gitIn(origin, 'init', '-q', '-b', 'workspace')
+    const cloned = commit(origin, { 'src/shared.js': 'export {}\n' }, 'W1')
+    const dir = mkdtempSync(join(tmpdir(), 'clone-'))
+    gitIn(dir, 'clone', '-q', '-b', 'workspace', origin, '.')
+    gitIn(dir, 'switch', '-q', '-c', 'factory/7')
+    commit(origin, { 'src/x.ts': 'export const x = 1\n' }, 'W2: another task')
+    return { dir, origin, cloned, moved: gitIn(origin, 'rev-parse', 'HEAD') }
+  }
+
+  it('moves origin/<integration> to the fetched commit, as FETCH_HEAD, after the branch moved since the clone', async () => {
+    const repo = cloneThenMove()
+    expect(gitIn(repo.dir, 'rev-parse', 'refs/remotes/origin/workspace')).toBe(repo.cloned)
+
+    await fetchIntegration(gitBackend(repo.dir), repo.dir, {
+      integration: 'workspace',
+      url: repo.origin,
+    })
+
+    expect(gitIn(repo.dir, 'rev-parse', 'FETCH_HEAD')).toBe(repo.moved)
+    expect(gitIn(repo.dir, 'rev-parse', 'refs/remotes/origin/workspace')).toBe(repo.moved)
+  })
+
+  it('follows an integration branch that was rewritten, as a remote-tracking ref does', async () => {
+    const repo = cloneThenMove()
+    const fetch = () =>
+      fetchIntegration(gitBackend(repo.dir), repo.dir, {
+        integration: 'workspace',
+        url: repo.origin,
+      })
+    await fetch()
+    gitIn(repo.origin, 'reset', '-q', '--hard', repo.cloned)
+    const forced = commit(repo.origin, { 'src/z.ts': 'export const z = 1\n' }, 'W2 rewritten')
+
+    await fetch()
+
+    expect(gitIn(repo.dir, 'rev-parse', 'refs/remotes/origin/workspace')).toBe(forced)
+  })
+
+  it('runs only the fetch with the credential on', async () => {
+    const repo = cloneThenMove()
+    const backend = gitBackend(repo.dir)
+    const state = { on: false }
+    const ran: { command: string; on: boolean }[] = []
+    const execute = backend.execute.bind(backend)
+    backend.execute = async (command: string) => {
+      ran.push({ command, on: state.on })
+      return execute(command)
+    }
+    const online = async <T>(step: () => Promise<T>) => {
+      state.on = true
+      try {
+        return await step()
+      } finally {
+        state.on = false
+      }
+    }
+
+    await fetchIntegration(backend, repo.dir, {
+      integration: 'workspace',
+      url: repo.origin,
+      online,
+    })
+
+    expect(
+      ran.filter(({ on }) => on).map(({ command }) => / fetch -q origin /.test(command)),
+    ).toEqual([true])
+    expect(ran.filter(({ on }) => !on).length).toBeGreaterThan(0)
   })
 })
 
