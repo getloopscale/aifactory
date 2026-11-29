@@ -14,14 +14,16 @@ import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
 import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
 import { CONFLICT_NOTE_OPENING } from './merge-base'
-import { heldFor, Run } from './run'
-import { Asked, StageFailure } from './run-support'
+import { budgetsOf, heldFor, Run } from './run'
+import { Asked, MAX_CHECK_REWORKS, StageFailure } from './run-support'
 import { Preparation } from './sandbox-prepared'
 import type { EgressRule } from './sandbox'
 
+const stages = vi.hoisted(() => ({ entered: [] as { stage: string; detail?: object }[] }))
 vi.mock('./stages', async (original) => ({
   ...(await original<typeof import('./stages')>()),
-  enterRunStage: async () => {},
+  enterRunStage: async (_db: unknown, _task: number, stage: string, detail?: object) =>
+    void stages.entered.push({ stage, detail }),
 }))
 
 const NOW = 1_800_000_000_000
@@ -304,6 +306,7 @@ describe('the install before the builder', () => {
     const db = {
       insert: () => chain,
       update: () => chain,
+      select: () => ({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) }),
       transaction: async () => {},
     }
     const run = Object.create(Run.prototype) as Record<string, unknown>
@@ -620,6 +623,7 @@ describe('a question the agent asks (#875)', () => {
     run.repoDir = '/work/repo'
     run.baseSha = 'abc'
     run.cost = 0
+    run.securitySeen = new Set<string>()
     const ask = () =>
       (run as unknown as { ask: (text: string, attempt: number) => Promise<never> }).ask(
         'Which?',
@@ -762,5 +766,157 @@ describe('a conflict send-back whose GitHub token is renewed (#869)', () => {
       run as unknown as { reopenedOrEmpty: (sha: string) => Promise<unknown> }
     ).reopenedOrEmpty('a'.repeat(40))
     expect(tokens).toEqual(['github-2', 'github-2'])
+  })
+})
+
+describe('the rework budgets of a run resumed after a question (#874)', () => {
+  const FAILING = [{ name: 'test', command: 'pnpm test', passed: false, output: 'red' }]
+
+  /**
+   * A Run whose checks always fail and whose rework is scripted; `ask`, `firstPass` and `loop` are the real
+   * ones. The waiting events the run records are what the database gives back to the resumed run.
+   */
+  function failingRun(opts: { resuming?: object; askOnRework?: number } = {}) {
+    const reworks: number[] = []
+    const waiting = () =>
+      stages.entered
+        .filter((e) => e.stage === 'waiting')
+        .map((e, i) => ({ id: i + 1, stage: 'waiting', detail: e.detail }))
+        .reverse()
+    const chain = {
+      values: () => Object.assign(Promise.resolve(), { returning: async () => [{ id: 1 }] }),
+    }
+    const db = {
+      transaction: async (work: (tx: unknown) => Promise<unknown>) => work(db),
+      insert: () => chain,
+      update: () => ({ set: () => ({ where: async () => {} }) }),
+      select: () => ({ from: () => ({ where: () => ({ orderBy: async () => waiting() }) }) }),
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      taskId: 1,
+      deps: { db, sandbox: { name: 'fake', restore: async () => {} } },
+      row: { repository: 'o/r', issueNumber: 7 },
+      api: { commentOnIssue: async () => 'comment-2' },
+      token: 't',
+      state: { current: 'start' },
+      resuming: opts.resuming,
+    }
+    run.securitySeen = new Set<string>()
+    run.securityReworks = 0
+    run.lensReworks = 0
+    run.checkReworks = 0
+    run.builder = { name: 'fake-builder', resume: async () => ({ ok: true, summary: '' }) }
+    run.sandbox = { snapshot: async () => 'snap-1' }
+    run.sessionId = 's1'
+    run.repoDir = '/work/repo'
+    run.baseSha = 'a'.repeat(40)
+    run.cost = 0
+    run.priorCounts = async () => []
+    run.agentTimeout = async () => 60_000
+    run.settle = async () => ({ ok: true, summary: 'done', sessionId: 's1' })
+    run.applyFixes = async (sha: string) => ({ sha })
+    run.verify = async () => ({
+      verdict: { open: false, reasons: ['test failed'] },
+      results: FAILING,
+    })
+    run.refuseRedBase = async () => {}
+    run.rework = async function (
+      this: { ask: (t: string, a: number) => Promise<never> },
+      attempt: number,
+    ) {
+      reworks.push(attempt)
+      if (reworks.length === opts.askOnRework) await this.ask('which fixture?', attempt)
+      return `sha-${attempt}`
+    }
+    const api = run as unknown as {
+      loop: (sha: string) => Promise<unknown>
+      firstPass: () => Promise<unknown>
+      securitySeen: Set<string>
+      securityReworks: number
+      lensReworks: number
+      checkReworks: number
+    }
+    return { api, reworks }
+  }
+
+  beforeEach(() => {
+    stages.entered.length = 0
+  })
+
+  it('gives no further check rework to a run resumed from a question asked on the last one', async () => {
+    const first = failingRun({ askOnRework: MAX_CHECK_REWORKS })
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    expect(first.reworks).toHaveLength(MAX_CHECK_REWORKS)
+    const parked = stages.entered.find((e) => e.stage === 'waiting')!.detail
+    expect(parked).toMatchObject({
+      commentId: 'comment-2',
+      budgets: { checkReworks: MAX_CHECK_REWORKS },
+    })
+
+    const resuming = {
+      commentId: 'comment-2',
+      sessionId: 's1',
+      attempt: MAX_CHECK_REWORKS + 1,
+      body: 'q',
+      answer: 'a',
+    }
+    const resumed = failingRun({ resuming })
+    await resumed.api.firstPass()
+    await expect(resumed.api.loop('sha-r')).rejects.toBeInstanceOf(StageFailure)
+    expect(resumed.reworks).toEqual([])
+  })
+
+  it('keeps the security and lens budgets, and the findings already seen, across two questions', async () => {
+    const first = failingRun({ askOnRework: 1 })
+    first.api.securitySeen.add('a.ts:sql')
+    first.api.securityReworks = 1
+    first.api.lensReworks = 1
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+
+    // The resumed builder asks again before any rework: the second question keeps what the first one kept.
+    const resuming = { commentId: 'comment-2', sessionId: 's1', attempt: 2, body: 'q', answer: 'a' }
+    const second = failingRun({ resuming, askOnRework: 1 })
+    await second.api.firstPass()
+    expect(second.api.securitySeen).toEqual(new Set(['a.ts:sql']))
+    expect([second.api.securityReworks, second.api.lensReworks, second.api.checkReworks]).toEqual([
+      1, 1, 1,
+    ])
+    await expect(second.api.loop('sha-1')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    expect(stages.entered.filter((e) => e.stage === 'waiting').at(-1)!.detail).toMatchObject({
+      budgets: { checkReworks: 2, securityReworks: 1, securitySeen: ['a.ts:sql'], lensReworks: 1 },
+    })
+  })
+
+  it('takes nothing from the waiting event of another question', async () => {
+    const first = failingRun({ askOnRework: 1 })
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    const resuming = { commentId: 'comment-1', sessionId: 's1', attempt: 2, body: 'q', answer: 'a' }
+    const other = failingRun({ resuming })
+    await other.api.firstPass()
+    expect(other.api.checkReworks).toBe(0)
+  })
+
+  it('starts a fresh run with every budget unspent', async () => {
+    const fresh = failingRun()
+    await expect(fresh.api.loop('sha-0')).rejects.toBeInstanceOf(StageFailure)
+    expect(fresh.reworks).toHaveLength(MAX_CHECK_REWORKS)
+  })
+
+  it('reads a waiting event that kept no budgets, or kept nonsense, as none spent', () => {
+    const none = { checkReworks: 0, securityReworks: 0, securitySeen: [], lensReworks: 0 }
+    expect(budgetsOf(undefined)).toEqual(none)
+    expect(budgetsOf(null)).toEqual(none)
+    expect(budgetsOf({ question: 'q' })).toEqual(none)
+    expect(
+      budgetsOf({
+        budgets: { checkReworks: -1, securityReworks: 1.5, securitySeen: 'x', lensReworks: '2' },
+      }),
+    ).toEqual(none)
+    expect(
+      budgetsOf({
+        budgets: { checkReworks: 2, securityReworks: 1, securitySeen: ['k', 3], lensReworks: 1 },
+      }),
+    ).toEqual({ checkReworks: 2, securityReworks: 1, securitySeen: ['k'], lensReworks: 1 })
   })
 })
