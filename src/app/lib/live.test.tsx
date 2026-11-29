@@ -38,6 +38,18 @@ describe('announceChange', () => {
   })
 })
 
+describe('useResource', () => {
+  it('treats a text 401 response as signed out', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('Unauthorized', { status: 401 })),
+    )
+    const { result } = renderHook(() => useResource('/z', { stream: false, everyMs: 600_000 }))
+    await waitFor(() => expect(result.current.signedOut).toBe(true))
+    expect(result.current.error).toBeUndefined()
+  })
+})
+
 describe('onStreamOpen', () => {
   it('fires each time the shared stream connects, and stops after its cleanup', () => {
     const sources: { onopen?: () => void; onmessage?: unknown; close: () => void }[] = []
