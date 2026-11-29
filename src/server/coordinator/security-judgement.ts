@@ -27,10 +27,12 @@ Answer with one JSON object and nothing after it:
 
 {"action":"${SECURITY_ACTIONS.join('"|"')}","version":"...","advisory":"...","tracked":"...","reason":"one sentence"}`
 
+/** The judge as an assistant: no tools at all, since it answers in one round (#910). */
 export const SECURITY_JUDGE_SPEC: AssistantSpec = {
   system: SECURITY_JUDGE_INSTRUCTIONS,
   tools: {},
   asks: {},
+  knowledge: false,
 }
 
 /** The most one judgement may spend. */

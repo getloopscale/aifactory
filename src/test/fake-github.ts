@@ -1021,6 +1021,18 @@ export class FakeGithub implements GithubApi {
     )
   }
 
+  async closePullRequest(repo: string, token: string, number: number): Promise<void> {
+    return this.call(
+      { method: 'closePullRequest', repo, token, args: [number], failed: false },
+      (r) => {
+        const pull = this.pullOrRefuse(r, number, `reading ${repo}#${number}`)
+        pull.state = 'closed'
+        pull.autoMerge = false
+        pull.autoMergeSha = undefined
+      },
+    )
+  }
+
   async disableAutoMerge(repo: string, token: string, number: number): Promise<void> {
     return this.call(
       { method: 'disableAutoMerge', repo, token, args: [number], failed: false },

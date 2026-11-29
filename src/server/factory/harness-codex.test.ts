@@ -1,4 +1,13 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -216,7 +225,7 @@ describe('codexHarness', () => {
     const everything = [...sandbox.backend.commands, ...sandbox.backend.files.values()].join('\n')
     expect(everything).not.toContain('sk-real')
     const run = sandbox.backend.commands.at(-1)!
-    expect(run).toContain('cd /work/repo && OPENAI_API_KEY=placeholder-not-a-secret')
+    expect(run).toContain("cd '/work/repo' && OPENAI_API_KEY=placeholder-not-a-secret")
     expect(run).toContain(
       'exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox --json -',
     )
@@ -294,6 +303,30 @@ describe('codexHarness', () => {
     expect(command).toContain('--sandbox read-only')
     expect(command).not.toContain('--dangerously-bypass-approvals-and-sandbox')
     expect(command).toContain('< /tmp/factory-prompt.md')
+  })
+})
+
+describe('codexHarness in a directory with a space', () => {
+  it('changes into the directory, and runs nothing that follows the space', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'harness-cwd-'))
+    const cwd = join(root, "work dir; touch pwned '$(x)")
+    mkdirSync(cwd)
+    try {
+      const harness = codexHarness({ kind: 'api-key', secret: 'sk' })
+      const sandbox = new FakeSandbox(() => ({ stdout: line({ type: 'turn.completed' }) }))
+      const { backend } = await sandbox.create({ timeoutMs: 1, egress: [] })
+
+      await harness.prepare?.(backend)
+      await harness.run(backend, { prompt: 'P', cwd, timeoutMs: 5 })
+
+      const run = sandbox.backend.commands.at(-1)!
+      const cd = run.slice(0, run.indexOf(' && '))
+      const pwd = execFileSync('sh', ['-c', `${cd} && pwd -P`], { cwd: root, encoding: 'utf8' })
+      expect(pwd.trim()).toBe(realpathSync(cwd))
+      expect(existsSync(join(root, 'pwned'))).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

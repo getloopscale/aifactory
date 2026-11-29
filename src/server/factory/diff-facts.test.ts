@@ -221,6 +221,32 @@ describe('diffFacts', () => {
     expect((await factsOf({ dir: bumped.dir, baseSha: bumpedFrom })).gateScripts).toEqual([])
   })
 
+  it('names the keys a gate or pnpm reads that a manifest changes, and none for a dependency version (#977)', async () => {
+    const before = {
+      scripts: { test: 'vitest run' },
+      dependencies: { zod: '4.0.0' },
+      pnpm: { overrides: { a: '1', b: '2' } },
+    }
+    const sha = (dir: string) =>
+      spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+    const after = async (manifest: object) => {
+      const repo = divergedRepository({
+        behind: false,
+        branch: { 'package.json': `${JSON.stringify(before)}\n` },
+      })
+      const from = sha(repo.dir)
+      commit(repo.dir, { 'package.json': `${JSON.stringify(manifest)}\n` }, 'change the manifest')
+      return (await factsOf({ dir: repo.dir, baseSha: from })).gateScripts
+    }
+
+    expect(
+      await after({ ...before, prettier: { semi: true }, packageManager: 'pnpm@10.0.0' }),
+    ).toEqual([{ manifest: 'package.json', scripts: [], keys: ['prettier', 'packageManager'] }])
+    expect(await after({ ...before, dependencies: { zod: '4.1.0' } })).toEqual([])
+    // The same overrides in another order are the same configuration.
+    expect(await after({ ...before, pnpm: { overrides: { b: '2', a: '1' } } })).toEqual([])
+  })
+
   it('names the install scripts a workspace manifest adds, and holds one whose path it will not hand to a shell', async () => {
     const repo = divergedRepository({
       behind: false,

@@ -135,6 +135,15 @@ describe('trace export', () => {
     expect(received).toEqual([])
   })
 
+  it('records the pass and queues no job when the endpoint is refused', async () => {
+    process.env.FACTORY_TRACE_ENDPOINT = 'http://example.com/v1/traces'
+    const t = await aTask()
+    const id = await recordPass(getDb(), pass(t.id))
+    expect(enqueue).not.toHaveBeenCalled()
+    expect(await getDb().select().from(agentRun).where(eq(agentRun.id, id))).toHaveLength(1)
+    expect(received).toEqual([])
+  })
+
   it('fails the job and leaves the task and the pass as they are when the server answers 500', async () => {
     process.env.FACTORY_TRACE_ENDPOINT = endpoint
     const db = getDb()

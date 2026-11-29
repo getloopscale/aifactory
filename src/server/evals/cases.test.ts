@@ -300,6 +300,59 @@ describe('the change the factory holds for the owner to review', () => {
     },
   )
 
+  it.each([
+    '.prettierrc.json',
+    '.prettierrc.yaml',
+    'prettier.config.js',
+    'prettier.config.mjs',
+    '.editorconfig',
+    'desktop/.prettierrc',
+    'desktop/tsconfig.json',
+    'desktop/vitest.config.ts',
+    'tsconfig.build.json',
+    'vitest.config.ts',
+    'vitest.stryker.config.ts',
+    'stryker.config.json',
+    '.jscpd.json',
+    'packages/agents/eslint.config.mjs',
+  ])('holds a change to %s, a configuration a gate reads, in any directory (#977)', (path) => {
+    expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
+    expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+  })
+
+  it('holds no file that only resembles a gate configuration (#977)', () => {
+    expect(
+      heldForReview(FACTORY_REPOSITORY, [
+        'src/tsconfig.ts',
+        'docs/prettier.md',
+        'src/vitest.config.test.ts',
+        'src/editorconfig.ts',
+        'desktop/src/main.ts',
+      ]),
+    ).toEqual([])
+  })
+
+  it.each(['prettier', 'jscpd', 'eslintConfig', 'pnpm', 'overrides', 'packageManager'])(
+    'holds package.json for a changed "%s" key and names it (#977)',
+    (key) => {
+      const change = { manifest: 'package.json', scripts: [], keys: [key] }
+      expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [change])).toEqual([
+        `package.json ("${key}" keys)`,
+      ])
+      expect(heldForReview('usetheokit/theokit-sdk', ['package.json'], undefined, [change])).toEqual(
+        [],
+      )
+    },
+  )
+
+  it('names the scripts and the keys of one manifest together (#977)', () => {
+    expect(
+      heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [
+        { manifest: 'package.json', scripts: ['dup'], keys: ['jscpd', 'pnpm'] },
+      ]),
+    ).toEqual(['package.json ("dup" scripts; "jscpd", "pnpm" keys)'])
+  })
+
   const mutation = { manifest: 'package.json', scripts: ['mutation'] }
 
   it('holds package.json for a changed script the CI runs, and only for that (#831)', () => {
