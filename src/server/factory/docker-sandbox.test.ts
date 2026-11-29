@@ -1,8 +1,19 @@
 import { EventEmitter } from 'node:events'
 import { spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 
 import {
   cacheVolume,
@@ -10,13 +21,18 @@ import {
   egressRules,
   lineSplitter,
   orphanNetworks,
+  orphanRules,
   proxyArgs,
+  proxyUser,
+  removeOrphanRules,
   removeStaleSandboxes,
   sandboxArgs,
   localhostOnIpv4,
   sandboxEnv,
   staleNames,
+  ORPHAN_RULES_MS,
   type Docker,
+  type DockerProviderDeps,
   type DockerResult,
 } from './docker-sandbox'
 import { streams, terminals } from './sandbox'
@@ -96,6 +112,10 @@ const spec = {
   ],
 }
 const instant = async () => {}
+// The rules directories of these sandboxes go under a root of their own, so a sweep never touches the machine's.
+const ROOT = mkdtempSync(join(tmpdir(), 'docker-sandbox-test-'))
+afterAll(() => rmSync(ROOT, { recursive: true, force: true }))
+const provider = (deps: DockerProviderDeps) => dockerSandboxProvider({ rulesRoot: ROOT, ...deps })
 
 describe('creating a docker sandbox', () => {
   it('does not sweep a live sandbox with a longer limit than its own', async () => {
@@ -108,7 +128,7 @@ describe('creating a docker sandbox', () => {
       if (line.includes('{{.Names}} {{.CreatedAt}}')) return ok(`factory-sbx-long ${created}\n`)
       return undefined
     })
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create({
+    const sandbox = await provider({ docker, sleep: instant }).create({
       ...spec,
       timeoutMs: 30 * 60_000,
     })
@@ -118,7 +138,7 @@ describe('creating a docker sandbox', () => {
 
   it('makes a network with no way out, a proxy on it, and a sandbox with no capabilities', async () => {
     const { docker, all } = fakeDocker()
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
 
     const commands = all()
     const index = (needle: string) => commands.findIndex((c) => c.includes(needle))
@@ -137,7 +157,7 @@ describe('creating a docker sandbox', () => {
 
   it('never puts the value of a credential on a docker command: only the proxy reads it, from a host file', async () => {
     const { docker, calls } = fakeDocker()
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
 
     const everything = JSON.stringify(calls)
     expect(everything).not.toContain('TOP-SECRET-VALUE')
@@ -150,7 +170,7 @@ describe('creating a docker sandbox', () => {
 
   it('hands the proxy new credentials while the sandbox runs, by replacing its rules file whole', async () => {
     const { docker, calls } = fakeDocker()
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
     const proxy = calls.find((c) => c.args.includes('--entrypoint'))!.args
     const rulesDir = proxy.find((a) => a.endsWith(':/rules:ro'))!.split(':')[0]
 
@@ -167,9 +187,53 @@ describe('creating a docker sandbox', () => {
     await sandbox.stop()
   })
 
+  it('keeps the rules where only the proxy, which runs as this process user, can read them', async () => {
+    const { docker, calls } = fakeDocker()
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
+    const proxy = calls.find((c) => c.args.includes('--entrypoint'))!.args
+    const rulesDir = proxy.find((a) => a.endsWith(':/rules:ro'))!.split(':')[0]
+    const mode = (path: string) => statSync(path).mode & 0o777
+
+    expect(rulesDir).toBe(
+      join(ROOT, `factory-rules-${proxy[proxy.indexOf('--name') + 1].replace('factory-px-', '')}`),
+    )
+    expect(mode(rulesDir)).toBe(0o700)
+    expect(mode(join(rulesDir, 'rules.json'))).toBe(0o600)
+    expect(proxy[proxy.indexOf('--user') + 1]).toBe(proxyUser())
+    // A file a crash left half written keeps no wider mode into the renewed rules.
+    writeFileSync(join(rulesDir, '.rules.json.next'), 'stale', { mode: 0o644 })
+    await sandbox.updateEgress!([{ domain: 'github.com', headers: { authorization: 'Basic R' } }])
+    expect(mode(join(rulesDir, 'rules.json'))).toBe(0o600)
+    expect(readdirSync(rulesDir)).toEqual(['rules.json'])
+    await sandbox.stop()
+  })
+
+  it('removes, before it makes its own, the rules a sandbox that did not stop cleanly left behind', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'docker-sandbox-orphans-'))
+    try {
+      const left = join(root, 'factory-rules-0123456789')
+      mkdirSync(left)
+      const old = new Date(Date.now() - 2 * ORPHAN_RULES_MS)
+      utimesSync(left, old, old)
+      const { docker } = fakeDocker()
+      const sandbox = await dockerSandboxProvider({
+        docker,
+        sleep: instant,
+        rulesRoot: root,
+      }).create(spec)
+
+      const remaining = readdirSync(root)
+      expect(remaining).not.toContain('factory-rules-0123456789')
+      expect(remaining).toHaveLength(1)
+      await sandbox.stop()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('refuses new egress rules that would leave the sandbox without a policy', async () => {
     const { docker } = fakeDocker()
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
 
     await expect(sandbox.updateEgress!([])).rejects.toThrow(/refusing to run without isolation/)
     await sandbox.stop()
@@ -177,7 +241,7 @@ describe('creating a docker sandbox', () => {
 
   it('trusts the proxy certificate for every tool before it lets the run start', async () => {
     const { docker, calls, all } = fakeDocker()
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
 
     const upload = calls.find(
       (c) => c.args.join(' ').includes('cat > "$1"') && c.args.at(-1) === '/tmp/factory-ca.pem',
@@ -194,7 +258,7 @@ describe('creating a docker sandbox', () => {
     const { docker, calls } = fakeDocker((args) =>
       args.at(-1) === '/etc/hosts' && args.includes('cat') ? ok(hosts) : undefined,
     )
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
 
     const write = calls.find((c) => c.args.join(' ').includes('cat > /etc/hosts'))
     expect(write?.args.slice(0, 4)).toEqual(['exec', '-i', '-u', 'root'])
@@ -204,7 +268,7 @@ describe('creating a docker sandbox', () => {
 
   it('removes the sandbox, the proxy, the network and the rules once it is stopped', async () => {
     const { docker, all, calls } = fakeDocker()
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
     const rulesDir = calls
       .find((c) => c.args.includes('--entrypoint'))!
       .args.find((a) => a.endsWith(':/rules:ro'))!
@@ -225,7 +289,7 @@ describe('creating a docker sandbox', () => {
         : undefined,
     )
 
-    await expect(dockerSandboxProvider({ docker, sleep: instant }).create(spec)).rejects.toThrow(
+    await expect(provider({ docker, sleep: instant }).create(spec)).rejects.toThrow(
       /docker run -d failed: no space left/,
     )
     expect(all().some((c) => c.startsWith('rm -f '))).toBe(true)
@@ -243,7 +307,7 @@ describe('creating a docker sandbox', () => {
       waits += 1
     }
 
-    await expect(dockerSandboxProvider({ docker, sleep }).create(spec)).rejects.toThrow(
+    await expect(provider({ docker, sleep }).create(spec)).rejects.toThrow(
       'the egress proxy did not start',
     )
     expect(waits).toBe(31)
@@ -257,7 +321,7 @@ describe('creating a docker sandbox', () => {
       probes += 1
       return { stdout: '', stderr: '', code: probes < 3 ? 1 : 0 }
     })
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
     expect(probes).toBe(3)
     await sandbox.stop()
   })
@@ -274,10 +338,10 @@ describe('creating a docker sandbox', () => {
       if (args[0] === 'run' && args.includes('cat')) return ok(made ? CERT : '')
       return undefined
     })
-    const provider = dockerSandboxProvider({ docker, sleep: instant })
+    const sandboxes = provider({ docker, sleep: instant })
 
-    await (await provider.create(spec)).stop()
-    await (await provider.create(spec)).stop()
+    await (await sandboxes.create(spec)).stop()
+    await (await sandboxes.create(spec)).stop()
 
     expect(all().filter((c) => c.startsWith('build ')).length).toBe(1)
     expect(all().filter((c) => c.includes('mitmdump --listen-port 18080')).length).toBe(1)
@@ -287,7 +351,7 @@ describe('creating a docker sandbox', () => {
     const { docker } = fakeDocker((args) =>
       args[0] === 'run' && args.includes('cat') ? ok('') : undefined,
     )
-    await expect(dockerSandboxProvider({ docker, sleep: instant }).create(spec)).rejects.toThrow(
+    await expect(provider({ docker, sleep: instant }).create(spec)).rejects.toThrow(
       'no CA certificate',
     )
   })
@@ -317,6 +381,15 @@ describe('creating a docker sandbox', () => {
     expect(sandboxArgs('n', 'net', {})).not.toContain('-v')
   })
 
+  it('runs the proxy as the given user, with no way to reach the host', () => {
+    const proxy = proxyArgs('px', '/rules-dir', '1000:1001')
+    expect(proxy.join(' ')).toContain('--user 1000:1001')
+    expect(proxy).not.toContain('--add-host')
+    expect(proxy.join(' ')).not.toContain('host.docker.internal')
+    expect(proxyUser({ uid: () => 1000, gid: () => 1001 })).toBe('1000:1001')
+    expect(proxyUser({})).toBe('mitmproxy')
+  })
+
   it('keeps a repository downloads in a volume of its own, shared only by its sandboxes', () => {
     const args = sandboxArgs('n', 'net', {}, 'usetheokit/Theokit-SDK')
     expect(args.join(' ')).toContain('-v aifactory-cache-usetheokit-theokit-sdk:/cache')
@@ -328,7 +401,7 @@ describe('creating a docker sandbox', () => {
 describe('using a docker sandbox', () => {
   const run = async (reply: DockerResult) => {
     const { docker, calls } = fakeDocker((args) => (args.includes('timeout') ? reply : undefined))
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
     return { sandbox, calls }
   }
 
@@ -372,7 +445,7 @@ describe('using a docker sandbox', () => {
           ? ok('true\n')
           : undefined,
     )
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
     const result = await sandbox.backend.execute('pnpm build', { timeoutMs: 60_000 })
     expect(result).toMatchObject({ exitCode: 137, timedOut: false, stdout: 'partial' })
     expect(result.stderr).toContain('out of memory')
@@ -389,7 +462,7 @@ describe('using a docker sandbox', () => {
           ? ok('false\n')
           : undefined,
     )
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
     expect(await sandbox.backend.execute('sleep 99', { timeoutMs: 2_000 })).toMatchObject({
       exitCode: 124,
       timedOut: true,
@@ -491,6 +564,72 @@ describe('cleaning up what a crash left', () => {
   })
 })
 
+describe('cleaning up the rules a crash left', () => {
+  const now = Date.parse('2026-11-29T12:00:00Z')
+  const old = now - ORPHAN_RULES_MS
+  const young = now - ORPHAN_RULES_MS + 1
+
+  it('names the old rules no container owns, and keeps those of a live sandbox or of one that is starting', () => {
+    const dirs = [
+      { name: 'factory-rules-aaa', modifiedMs: old },
+      { name: 'factory-rules-bbb', modifiedMs: old },
+      { name: 'factory-rules-ccc', modifiedMs: young },
+      { name: 'factory-rules-x7Yz2q', modifiedMs: old },
+      { name: 'something-else', modifiedMs: old },
+    ]
+    expect(orphanRules(dirs, ['factory-px-aaa', 'factory-sbx-aaa'], ORPHAN_RULES_MS, now)).toEqual([
+      'factory-rules-bbb',
+      'factory-rules-x7Yz2q',
+    ])
+    expect(orphanRules(dirs.slice(1, 2), ['factory-sbx-bbb'], ORPHAN_RULES_MS, now)).toEqual([])
+    expect(orphanRules([], [], ORPHAN_RULES_MS, now)).toEqual([])
+  })
+
+  it('removes them from the disk, and only them', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'docker-sandbox-orphans-'))
+    try {
+      const make = (name: string, at: number) => {
+        mkdirSync(join(root, name))
+        writeFileSync(join(root, name, 'rules.json'), '{}')
+        utimesSync(join(root, name), at / 1000, at / 1000)
+      }
+      make('factory-rules-aaa', old)
+      make('factory-rules-bbb', old)
+      make('factory-rules-ccc', young)
+      make('other', old)
+      writeFileSync(join(root, 'factory-rules-file'), '')
+      utimesSync(join(root, 'factory-rules-file'), old / 1000, old / 1000)
+      const { docker } = fakeDocker((args) =>
+        args.join(' ').includes('{{.Names}}') ? ok('factory-px-aaa\n') : undefined,
+      )
+
+      expect(await removeOrphanRules(root, docker, now)).toEqual(['factory-rules-bbb'])
+      expect(readdirSync(root).sort()).toEqual([
+        'factory-rules-aaa',
+        'factory-rules-ccc',
+        'factory-rules-file',
+        'other',
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('removes nothing when Docker cannot say which sandboxes exist', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'docker-sandbox-orphans-'))
+    try {
+      mkdirSync(join(root, 'factory-rules-bbb'))
+      utimesSync(join(root, 'factory-rules-bbb'), old / 1000, old / 1000)
+      const { docker } = fakeDocker(() => ({ stdout: '', stderr: 'daemon down', code: 1 }))
+
+      await expect(removeOrphanRules(root, docker, now)).rejects.toThrow(/daemon down/)
+      expect(readdirSync(root)).toEqual(['factory-rules-bbb'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('the test suites and the real Docker', () => {
   it('never reach it: the docker on the PATH of a test, or of a mutant of this module, refuses to run', () => {
     // What the provider spawns when no `docker` is given. Asking it directly, rather than through `create`,
@@ -523,7 +662,7 @@ describe('reading a command while it runs', () => {
       opts?.onStdout?.('o\n')
       return { stdout: 'one\ntwo\n', stderr: 'warn', code: 0 }
     }
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
     const lines: string[] = []
     if (!streams(sandbox.backend)) throw new Error('the docker backend must stream')
     const result = await sandbox.backend.executeStreaming('claude -p', {
@@ -555,7 +694,7 @@ describe('a docker sandbox that reaches its time limit', () => {
           ? { stdout: '', stderr: 'Error response from daemon: No such container: x', code: 1 }
           : undefined,
       )
-      const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create({
+      const sandbox = await provider({ docker, sleep: instant }).create({
         ...spec,
         timeoutMs: 1_800_000,
       })
@@ -584,7 +723,7 @@ describe('a docker sandbox that reaches its time limit', () => {
           ? { stdout: '', stderr: 'Error response from daemon: No such container: x', code: 1 }
           : undefined,
       )
-      const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create({
+      const sandbox = await provider({ docker, sleep: instant }).create({
         ...spec,
         timeoutMs: 3_000_000,
       })
@@ -608,7 +747,7 @@ describe('a docker sandbox that reaches its time limit', () => {
         ? { stdout: '', stderr: 'no space left on device', code: 1 }
         : undefined,
     )
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
 
     await expect(sandbox.backend.uploadFile('/tmp/msg', 'x')).rejects.toThrow(
       /docker exec -i failed: no space left on device/,
@@ -624,7 +763,7 @@ describe('a docker sandbox that reaches its time limit', () => {
           ? { stdout: 'ok\n', stderr: '', code: 0 }
           : undefined,
       )
-      const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+      const sandbox = await provider({ docker, sleep: instant }).create(spec)
       await vi.advanceTimersByTimeAsync(spec.timeoutMs)
 
       expect(await sandbox.backend.execute('true')).toMatchObject({ stdout: 'ok\n', exitCode: 0 })
@@ -640,7 +779,7 @@ describe('a docker sandbox that reaches its time limit', () => {
         ? { stdout: '', stderr: 'npm ERR! missing script', code: 1 }
         : undefined,
     )
-    const sandbox = await dockerSandboxProvider({ docker, sleep: instant }).create(spec)
+    const sandbox = await provider({ docker, sleep: instant }).create(spec)
 
     const result = await sandbox.backend.execute('npm test')
 
@@ -695,7 +834,7 @@ describe('a docker terminal', () => {
     const { docker, all } = fakeDocker()
     const proc = fakeProcess()
     let args: string[] = []
-    const sandbox = await dockerSandboxProvider({
+    const sandbox = await provider({
       docker,
       sleep: instant,
       spawn: (a) => {

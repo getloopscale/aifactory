@@ -1,6 +1,14 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
@@ -468,10 +476,16 @@ async function buildBrowserImageIfMissing(docker: Docker): Promise<void> {
   ])
 }
 
-/** The rules go in a directory of their own on the host, which the proxy mounts and the sandbox never sees. */
-function writeRules(spec: SandboxSpec): string {
-  const dir = mkdtempSync(join(tmpdir(), 'factory-rules-'))
-  chmodSync(dir, 0o755)
+const RULES_PREFIX = 'factory-rules-'
+
+/**
+ * The rules go in a directory of their own on the host, named after the sandbox, which the proxy mounts and the
+ * sandbox never sees. Only the user of this process may read it: the proxy runs as that user (`proxyUser`).
+ */
+export function writeRules(root: string, id: string, spec: SandboxSpec): string {
+  const dir = join(root, `${RULES_PREFIX}${id}`)
+  mkdirSync(dir, { mode: 0o700 })
+  chmodSync(dir, 0o700)
   replaceRules(dir, spec)
   return dir
 }
@@ -482,13 +496,80 @@ function writeRules(spec: SandboxSpec): string {
  */
 function replaceRules(dir: string, spec: SandboxSpec): void {
   const next = join(dir, '.rules.json.next')
-  writeFileSync(next, JSON.stringify(egressRules(spec)))
-  chmodSync(next, 0o644)
+  // A file left by a crash keeps its mode through a write, so it goes first.
+  rmSync(next, { force: true })
+  writeFileSync(next, JSON.stringify(egressRules(spec)), { mode: 0o600 })
+  chmodSync(next, 0o600)
   renameSync(next, join(dir, 'rules.json'))
 }
 
+/** How long a rules directory no container names is kept: another process may be starting its proxy. */
+export const ORPHAN_RULES_MS = 10 * 60_000
+
+/**
+ * The rules directories to remove: those whose sandbox id no container carries, once they are `maxAgeMs` old.
+ * One whose name holds no id (made before directories were named after their sandbox) is kept only by its age.
+ */
+export function orphanRules(
+  dirs: { name: string; modifiedMs: number }[],
+  containers: string[],
+  maxAgeMs: number,
+  now: number,
+): string[] {
+  const live = new Set(containers.map(idOf))
+  return dirs
+    .filter(({ name }) => name.startsWith(RULES_PREFIX))
+    .filter(({ name }) => !live.has(name.slice(RULES_PREFIX.length)))
+    .filter(({ modifiedMs }) => now - modifiedMs >= maxAgeMs)
+    .map(({ name }) => name)
+}
+
+/**
+ * Removes the rules directories under `root` that no sandbox owns: a sandbox that did not stop cleanly left its
+ * credentials there. Nothing is removed when Docker cannot say which containers exist.
+ */
+export async function removeOrphanRules(
+  root: string,
+  docker: Docker = realDocker,
+  now = Date.now(),
+): Promise<string[]> {
+  const containers = lines(
+    await must(docker, ['ps', '-a', '--filter', `label=${LABEL}`, '--format', '{{.Names}}']),
+  )
+  const dirs = readdirSync(root)
+    .filter((name) => name.startsWith(RULES_PREFIX))
+    .flatMap((name) => {
+      const stat = lstatSync(join(root, name), { throwIfNoEntry: false })
+      return stat?.isDirectory() ? [{ name, modifiedMs: stat.mtimeMs }] : []
+    })
+  const removed: string[] = []
+  for (const name of orphanRules(dirs, containers, ORPHAN_RULES_MS, now)) {
+    try {
+      rmSync(join(root, name), { recursive: true, force: true })
+      removed.push(name)
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'rules_sweep_failed', name, error: String(error) }))
+    }
+  }
+  return removed
+}
+
+/**
+ * The user the proxy runs as: the one of this process, which alone may read the rules. Where the platform has no
+ * user ids, the image's own user.
+ */
+export function proxyUser(
+  ids: { uid?: () => number; gid?: () => number } = {
+    uid: process.getuid?.bind(process),
+    gid: process.getgid?.bind(process),
+  },
+): string {
+  if (!ids.uid || !ids.gid) return 'mitmproxy'
+  return `${ids.uid()}:${ids.gid()}`
+}
+
 /** The proxy: the one thing on the sandbox's network that reaches the internet, under the spec's rules. */
-export function proxyArgs(name: string, rulesDir: string): string[] {
+export function proxyArgs(name: string, rulesDir: string, user = proxyUser()): string[] {
   return [
     'run',
     '-d',
@@ -496,13 +577,14 @@ export function proxyArgs(name: string, rulesDir: string): string[] {
     name,
     '--label',
     `${LABEL}=1`,
-    // The image's own entrypoint changes ownership, which a container with no capabilities cannot do.
+    // The image's own entrypoint changes ownership, which a container with no capabilities cannot do. The
+    // user is this process's, the owner of the rules, which nobody else may read.
     '--user',
-    'mitmproxy',
+    user,
+    '-e',
+    'HOME=/tmp',
     '--entrypoint',
     'mitmdump',
-    '--add-host',
-    'host.docker.internal:host-gateway',
     '--memory',
     '512m',
     '--cap-drop',
@@ -639,6 +721,8 @@ export type DockerProviderDeps = {
   spawn?: SpawnDocker
   env?: NodeJS.ProcessEnv
   sleep?: (ms: number) => Promise<void>
+  /** Where the rules directories are made on the host; tests give one of their own. */
+  rulesRoot?: string
 }
 
 /**
@@ -652,6 +736,7 @@ export function dockerSandboxProvider(deps: DockerProviderDeps = {}): IsolatedSa
   const docker = deps.docker ?? realDocker
   const env = deps.env ?? process.env
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const rulesRoot = deps.rulesRoot ?? tmpdir()
   let image: Promise<void> | undefined
   let ca: Promise<string> | undefined
   let browser: Promise<void> | undefined
@@ -689,11 +774,14 @@ export function dockerSandboxProvider(deps: DockerProviderDeps = {}): IsolatedSa
           console.warn(JSON.stringify({ event: 'sandbox_sweep_failed', error: String(error) }))
         },
       )
+      await removeOrphanRules(rulesRoot, docker).catch((error) => {
+        console.warn(JSON.stringify({ event: 'rules_sweep_failed', error: String(error) }))
+      })
       const id = randomBytes(5).toString('hex')
       const net = `factory-sbx-${id}`
       const proxy = `factory-px-${id}`
       const name = `factory-sbx-${id}`
-      const rulesDir = writeRules(spec)
+      const rulesDir = writeRules(rulesRoot, id, spec)
       const stop = async () => {
         await docker(['rm', '-f', name, proxy])
         await docker(['network', 'rm', net])
