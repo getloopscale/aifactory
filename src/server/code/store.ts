@@ -504,10 +504,44 @@ export async function unansweredMessage(
   return row?.event
 }
 
+/** The error a session whose turn's worker went away with no message waiting is left with. */
+export const LOST_WORKER =
+  'The worker running this turn stopped answering, so the turn was ended. Send a message to try again.'
+
+/** What a claim does with a session: wait, take the message, end a lost turn, or nothing. */
+export type ClaimStep =
+  | { kind: 'busy' }
+  | { kind: 'claim'; state: CodeState }
+  | { kind: 'lost'; state: CodeState }
+  | { kind: 'nothing' }
+
+/**
+ * Decides a claim over the session's state, how long ago its row was touched and whether a message waits. A
+ * `starting` or `running` claim untouched for `CLAIM_STALE_MS` is given back; when no message waits (its turn
+ * already marked it), the turn is failed, so the session takes a message again instead of staying `running`.
+ */
+export function claimStep(state: CodeState, idleMs: number, hasMessage: boolean): ClaimStep {
+  let current = state
+  if (state === 'starting' || state === 'running') {
+    if (idleMs < CLAIM_STALE_MS) return { kind: 'busy' }
+    const released = transition(state, 'turn_released')
+    if (released.action !== 'move') return { kind: 'busy' }
+    if (!hasMessage) {
+      const failed = transition(state, 'turn_failed')
+      return failed.action === 'move' ? { kind: 'lost', state: failed.state } : { kind: 'busy' }
+    }
+    current = released.state
+  }
+  const outcome = transition(current, 'turn_started')
+  if (!hasMessage || outcome.action !== 'move') return { kind: 'nothing' }
+  return { kind: 'claim', state: outcome.state }
+}
+
 /**
  * Takes the session's turn: under the row's lock, a `queued` session with an unanswered message moves to
  * `starting` through `transitions.ts`. The state is the writer claim, so two jobs never both get it. A claim
- * nothing touched for `CLAIM_STALE_MS` belongs to a worker that is gone: it is given back first.
+ * nothing touched for `CLAIM_STALE_MS` belongs to a worker that is gone: it is given back first, and when its
+ * message was already marked, the turn is failed with an `error` event saying why, in the same transaction.
  */
 export async function claimTurn(sessionId: string, now = new Date()): Promise<Claim> {
   return getDb().transaction(async (tx) => {
@@ -519,22 +553,19 @@ export async function claimTurn(sessionId: string, now = new Date()): Promise<Cl
     if (!session) return { kind: 'nothing' }
     // While a pull request is being opened from the workspace, no turn writes to it: the job queues itself again.
     if (!(await pullRequestUnlocked(tx, sessionId))) return { kind: 'busy' }
-    let state = session.state
-    if (state === 'starting' || state === 'running') {
-      if (now.getTime() - session.updatedAt.getTime() < CLAIM_STALE_MS) return { kind: 'busy' }
-      const released = transition(state, 'turn_released')
-      if (released.action !== 'move') return { kind: 'busy' }
-      state = released.state
-    }
     const message = await unansweredMessage(sessionId, tx)
-    const outcome = transition(state, 'turn_started')
-    if (!message || outcome.action !== 'move') return { kind: 'nothing' }
+    const idleMs = now.getTime() - session.updatedAt.getTime()
+    const step = claimStep(session.state, idleMs, message !== undefined)
+    if (step.kind === 'busy' || step.kind === 'nothing') return { kind: step.kind }
     const [moved] = await tx
       .update(codeSession)
-      .set({ state: outcome.state, stopRequestedAt: null, updatedAt: sql`now()` })
+      .set({ state: step.state, stopRequestedAt: null, updatedAt: sql`now()` })
       .where(eq(codeSession.id, sessionId))
       .returning()
-    return { kind: 'claimed', session: moved!, message }
+    if (step.kind === 'claim') return { kind: 'claimed', session: moved!, message: message! }
+    await insertEvent(tx, sessionId, { kind: 'error', content: LOST_WORKER })
+    await insertEvent(tx, sessionId, { kind: 'state', content: endMarker('turn_failed') })
+    return { kind: 'nothing' }
   })
 }
 
