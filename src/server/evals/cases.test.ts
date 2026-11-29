@@ -332,7 +332,51 @@ describe('the change the factory holds for the owner to review', () => {
     ).toEqual([])
   })
 
-  it.each(['prettier', 'jscpd', 'eslintConfig', 'pnpm', 'overrides', 'packageManager'])(
+  it.each([
+    'stryker.conf.json',
+    '.stryker.conf.js',
+    '.stryker.config.mjs',
+    'stryker.conf.cjs',
+    'packages/agents/stryker.conf.json',
+    'desktop/.stryker.conf.js',
+    'desktop/nested/.stryker.config.mjs',
+  ])('holds a change to %s, a file Stryker reads when no path is given (#1046)', (path) => {
+    expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
+    expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+  })
+
+  it.each(['.pnpmfile.mjs', '.pnpmfile.js', 'package.yaml', 'package.yml', 'desktop/package.yaml'])(
+    'holds a change to %s, which pnpm reads before the gates (#1046)',
+    (path) => {
+      expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
+      expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+    },
+  )
+
+  it.each([
+    'src/test/quiet-jsdom-css.ts',
+    'src/test/jsdom-resize-observer.ts',
+    'src/test/no-real-docker.ts',
+    'src/test/use-test-database.ts',
+  ])('holds a change to %s, a setup file Vitest runs before the tests (#1046)', (path) => {
+    expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
+    expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+  })
+
+  it('holds no file that only resembles a Stryker or pnpm configuration (#1046)', () => {
+    expect(
+      heldForReview(FACTORY_REPOSITORY, [
+        'docs/stryker.md',
+        'src/stryker-config.test.ts',
+        'src/stryker.conf.ts.bak',
+        'src/package.ts',
+        'src/test/fake-github.ts',
+        'pnpmfile.mjs',
+      ]),
+    ).toEqual([])
+  })
+
+  it.each(['prettier', 'jscpd', 'eslintConfig', 'pnpm', 'overrides', 'resolutions', 'packageManager'])(
     'holds package.json for a changed "%s" key and names it (#977)',
     (key) => {
       const change = { manifest: 'package.json', scripts: [], keys: [key] }
