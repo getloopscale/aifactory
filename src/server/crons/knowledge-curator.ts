@@ -14,6 +14,7 @@ import { getDb } from '../db'
  */
 export default defineCron('knowledge-curator', {
   schedule: '*/30 * * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(async () => {
     const mode = curatorModeFromEnv(process.env)
