@@ -85,6 +85,19 @@ export type WatchResult = {
   red: number[]
   silent: number[]
   waiting: number
+  /** The watches this pass could not finish, each with what went wrong. The others went on. */
+  errors: { id: number; repository: string; error: string }[]
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** The line the cron logs for a pass, or null when nothing ended and nothing failed. */
+export function watchLog(result: WatchResult): string | null {
+  const ended = result.red.length + result.green.length + result.silent.length
+  if (ended === 0 && result.errors.length === 0) return null
+  return JSON.stringify({ event: 'watch_main', ...result })
 }
 
 function failingDetail(seen: ReleaseState): string {
@@ -110,6 +123,113 @@ function revertBody(input: {
   ].join('\n')
 }
 
+type Open = { w: typeof watch.$inferSelect; title: string; issueNumber: number }
+type Pass = {
+  now: Date
+  windowMs: number
+  end: (id: number, status: 'green' | 'red' | 'silent', fields?: object) => Promise<boolean>
+  result: WatchResult
+}
+type Read = { token: string; seen: ReleaseState }
+
+/** Reads the merge commit's checks, and its first parent's when the merge commit is red. */
+async function readRelease(deps: WatchDeps, w: Open['w']): Promise<Read> {
+  const { token } = await deps.github.installationToken(w.repository)
+  const merged = await deps.api.commitChecks(w.repository, token, w.sha)
+  let parent: CommitChecks | null = null
+  if (classify(merged).state === 'red') {
+    const first = await deps.api.firstParent(w.repository, token, w.sha)
+    if (first) parent = await deps.api.commitChecks(w.repository, token, first)
+  }
+  return { token, seen: blameRelease(merged, parent) }
+}
+
+const expired = (pass: Pass, w: Open['w']) =>
+  pass.now.getTime() - w.startedAt.getTime() > pass.windowMs
+
+/**
+ * One watch. A read that fails is reported in `errors` and leaves the watch open while the window
+ * lasts (so no revert is opened on a guess), then ends it `silent` with the error on the row, so one
+ * broken repository never keeps its watch open for ever.
+ */
+async function watchOne(deps: WatchDeps, pass: Pass, item: Open): Promise<void> {
+  const { w } = item
+  let read: Read
+  try {
+    read = await readRelease(deps, w)
+  } catch (error) {
+    pass.result.errors.push({ id: w.id, repository: w.repository, error: message(error) })
+    if (!expired(pass, w)) return
+    const minutes = Math.round(pass.windowMs / 60_000)
+    const detail = `the checks could not be read after ${minutes} minutes: ${message(error)}`
+    if (await pass.end(w.id, 'silent', { detail })) pass.result.silent.push(w.id)
+    return
+  }
+  await settle(deps, pass, item, read)
+}
+
+/** What a watch whose checks were read becomes: red (with a revert), green, silent or still waiting. */
+async function settle(
+  deps: WatchDeps,
+  pass: Pass,
+  { w, title, issueNumber }: Open,
+  { token, seen }: Read,
+): Promise<void> {
+  const { now, windowMs, end, result } = pass
+
+  if (seen.state === 'red') {
+    // Taken before the revert is made, so two passes cannot open two. It stays `reverting`, not
+    // `red`, until the attempt is over: a red watch is read as "no revert was opened" if it has none.
+    const taken = await deps.db
+      .update(watch)
+      .set({ status: 'reverting', detail: failingDetail(seen) })
+      .where(and(eq(watch.id, w.id), eq(watch.status, 'watching')))
+      .returning({ id: watch.id })
+    if (taken.length === 0) return
+    result.red.push(w.id)
+    let revertUrl: string | null = null
+    let detail = failingDetail(seen)
+    try {
+      const revert = await deps.api.revertPullRequest(w.repository, token, w.pullRequestNumber, {
+        title: `Revert: ${title} (${issueRef(issueNumber)})`,
+        body: revertBody({
+          title,
+          issueNumber,
+          pullRequestNumber: w.pullRequestNumber,
+          sha: w.sha,
+          tag: w.tag,
+          failing: seen.failing,
+        }),
+      })
+      revertUrl = revert.url
+    } catch (error) {
+      detail += `; no revert was opened: ${message(error)}`
+    }
+    await deps.db
+      .update(watch)
+      .set({ status: 'red', endedAt: now, revertUrl, detail })
+      .where(eq(watch.id, w.id))
+  } else if (seen.state === 'base') {
+    const detail = `left to the base, failing on the parent too: ${seen.base.join(', ')}`
+    if (await end(w.id, 'silent', { detail })) result.silent.push(w.id)
+  } else if (seen.state === 'green') {
+    if (await end(w.id, 'green')) result.green.push(w.id)
+  } else if (expired(pass, w)) {
+    const why =
+      seen.state === 'none' ? 'no check reported on the merge commit' : 'checks were still running'
+    const left = seen.base.length > 0 ? `; left to the base: ${seen.base.join(', ')}` : ''
+    if (
+      await end(w.id, 'silent', {
+        detail: `${why} after ${Math.round(windowMs / 60_000)} minutes${left}`,
+      })
+    ) {
+      result.silent.push(w.id)
+    }
+  } else {
+    result.waiting += 1
+  }
+}
+
 /**
  * Looks at every release under watch. Green ends the watch, red opens a pull request that reverts the
  * merge (and nothing merges it), and checks that never report end it as `silent` once the window is
@@ -123,7 +243,7 @@ export async function pollWatches(deps: WatchDeps): Promise<WatchResult> {
     .from(watch)
     .innerJoin(task, eq(task.id, watch.taskId))
     .where(eq(watch.status, 'watching'))
-  const result: WatchResult = { green: [], red: [], silent: [], waiting: 0 }
+  const result: WatchResult = { green: [], red: [], silent: [], waiting: 0, errors: [] }
 
   const end = async (id: number, status: 'green' | 'red' | 'silent', fields: object = {}) => {
     const done = await deps.db
@@ -134,69 +254,12 @@ export async function pollWatches(deps: WatchDeps): Promise<WatchResult> {
     return done.length > 0
   }
 
-  for (const { w, title, issueNumber } of open) {
-    const { token } = await deps.github.installationToken(w.repository)
-    const merged = await deps.api.commitChecks(w.repository, token, w.sha)
-    // The parent is read only for a red merge commit. A read that fails leaves the watch open.
-    let parent: CommitChecks | null = null
-    if (classify(merged).state === 'red') {
-      const first = await deps.api.firstParent(w.repository, token, w.sha)
-      if (first) parent = await deps.api.commitChecks(w.repository, token, first)
-    }
-    const seen = blameRelease(merged, parent)
-
-    if (seen.state === 'red') {
-      // Taken before the revert is made, so two passes cannot open two. It stays `reverting`, not
-      // `red`, until the attempt is over: a red watch is read as "no revert was opened" if it has none.
-      const taken = await deps.db
-        .update(watch)
-        .set({ status: 'reverting', detail: failingDetail(seen) })
-        .where(and(eq(watch.id, w.id), eq(watch.status, 'watching')))
-        .returning({ id: watch.id })
-      if (taken.length === 0) continue
-      result.red.push(w.id)
-      let revertUrl: string | null = null
-      let detail = failingDetail(seen)
-      try {
-        const revert = await deps.api.revertPullRequest(w.repository, token, w.pullRequestNumber, {
-          title: `Revert: ${title} (${issueRef(issueNumber)})`,
-          body: revertBody({
-            title,
-            issueNumber,
-            pullRequestNumber: w.pullRequestNumber,
-            sha: w.sha,
-            tag: w.tag,
-            failing: seen.failing,
-          }),
-        })
-        revertUrl = revert.url
-      } catch (error) {
-        detail += `; no revert was opened: ${error instanceof Error ? error.message : String(error)}`
-      }
-      await deps.db
-        .update(watch)
-        .set({ status: 'red', endedAt: now, revertUrl, detail })
-        .where(eq(watch.id, w.id))
-    } else if (seen.state === 'base') {
-      const detail = `left to the base, failing on the parent too: ${seen.base.join(', ')}`
-      if (await end(w.id, 'silent', { detail })) result.silent.push(w.id)
-    } else if (seen.state === 'green') {
-      if (await end(w.id, 'green')) result.green.push(w.id)
-    } else if (now.getTime() - w.startedAt.getTime() > windowMs) {
-      const why =
-        seen.state === 'none'
-          ? 'no check reported on the merge commit'
-          : 'checks were still running'
-      const left = seen.base.length > 0 ? `; left to the base: ${seen.base.join(', ')}` : ''
-      if (
-        await end(w.id, 'silent', {
-          detail: `${why} after ${Math.round(windowMs / 60_000)} minutes${left}`,
-        })
-      ) {
-        result.silent.push(w.id)
-      }
-    } else {
-      result.waiting += 1
+  // Each watch on its own: one that fails is reported and the pass goes on with the others.
+  for (const item of open) {
+    try {
+      await watchOne(deps, { now, windowMs, end, result }, item)
+    } catch (error) {
+      result.errors.push({ id: item.w.id, repository: item.w.repository, error: message(error) })
     }
   }
   return result
