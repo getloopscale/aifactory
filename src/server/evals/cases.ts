@@ -41,6 +41,8 @@ export type EvalCase = {
   checks: CheckSpec[]
   /** The repository's integration checks, run on the approved work as the factory runs them before integrating it (#227). */
   integrationChecks?: CheckSpec[]
+  /** The repository's risk patterns, which `assessRisk` reads as `Run.assess` gives them; absent means none. */
+  riskPatterns?: string[]
   /** The repository's fix commands, run before each round of checks; absent means none. */
   fixes?: string[]
   /** Domains the repository's checks reach besides the registry, as the owner set them. */

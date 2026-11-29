@@ -178,8 +178,23 @@ export class CaseClock {
  * One case run the way the factory runs a task (`factory/run.ts`): the same prompts, agents, plan, checks,
  * facts about the diff and review, and the same budgets: `MAX_CHECK_REWORKS` for failing checks and the review's own rounds. A step added to `Run` is added here too,
  * or the suite measures a factory that no longer exists. It writes nowhere but the sandbox: GitHub is
- * reachable without a credential, so the clone works and a push cannot, and nothing here pushes, opens a
- * pull request or records a stage.
+ * reachable without a credential, so the clone works and a push cannot.
+ *
+ * The steps of `Run` it does not take, each declared here (#876):
+ * - Nothing is pushed, delivered or recorded: no stage, no stored review, check or plan, no pull request, no handoff
+ *   or merge.
+ * - The base never moves: no merge of the integration branch (`mergedBeforeIntegration`, `mergeWithoutAgent`, the
+ *   merge agent, `mergeBase`), no `reviewBase` (the change is measured from the case's base), no `approvalKept`.
+ * - The plan: a case has no `planFirst` and always plans when a planner apart from the builder is given, even for a
+ *   builder that cannot resume, where `Run.planChange` plans nothing (and refuses a planner apart that cannot resume).
+ * - A question is read only after the build, never after a rework (`Run.rework` parses one there too), and it ends
+ *   the case.
+ * - No change: `Run.resolvedAlready` (the claim that the issue is already resolved, its review, and the build after
+ *   a refuted claim) and `refuseWhenBlocked` are not mirrored; a case that changes nothing ends as stopped, after
+ *   the fixes on the first pass.
+ * - `heldFor`: approved work the factory hands over instead of integrating ends here as approved.
+ * - `Run.verify` refuses a checkout that is not the pushed commit or is dirty, and decides by `gate` over the stored
+ *   checks; a case commits what is left and decides by `failingChecks` on this round alone.
  */
 class CaseRun {
   /** The last review that asked for changes: the next round starts from its findings. */
@@ -414,7 +429,8 @@ class CaseRun {
    */
   private async commit(): Promise<string> {
     if (!(await this.hasChange())) {
-      // As `Run.resolvedAlready`: on the first pass, fixes that change the starting commit make the change.
+      // Only the first step of `Run.resolvedAlready`: on the first pass, fixes that change the starting commit make
+      // the change. The claim that the issue is resolved, and its review, are not mirrored (see the class header).
       const fixed = this.committed === undefined ? await this.applyFixes(this.c.baseSha) : undefined
       if (fixed && fixed !== this.c.baseSha) return fixed
       throw new Stopped('the agent made no change')
@@ -457,7 +473,8 @@ class CaseRun {
         {
           repoDir: this.repoDir,
           baseSha: this.c.baseSha,
-          checks: this.c.checks,
+          // The integration checks too, as `Run.refuseMerged` probes them.
+          checks: [...this.c.checks, ...(this.c.integrationChecks ?? [])],
           timeoutMs: this.limits.checkMs ?? DEFAULT_CHECK_MS,
         },
         failed,
@@ -737,7 +754,8 @@ class CaseRun {
   /**
    * As `Run.mergedBeforeIntegration` does for approved work: the repository's integration checks run on the
    * approved commit. A case runs on its own base, which nothing moves, so there is never a merge to make here.
-   * Answers the end of a case whose integration checks failed, as the factory fails the run.
+   * Answers the end of a case whose integration checks failed, as the factory fails the run, or, as
+   * `Run.refuseMerged` throws `BaseRed`, leaves the case unmeasured when they fail on its base too.
    */
   private async integrationGate(sha: string): Promise<CaseEnd | undefined> {
     const checks = this.c.integrationChecks ?? []
@@ -747,7 +765,8 @@ class CaseRun {
     )
     this.checkRuns.push(...results.map((result) => ({ ...result, sha })))
     const failed = failingChecks(results)
-    return failed.length > 0 ? checksFailed(failed) : undefined
+    if (failed.length === 0) return undefined
+    return (await this.failingOnBase(failed)) ?? checksFailed(failed)
   }
 
   /** Checks, reviews and reworks until the case is approved or out of attempts, as `Run.loop` does. */
@@ -793,6 +812,7 @@ class CaseRun {
           files: size.files,
           labels: this.c.labels,
           unplanned,
+          patterns: this.c.riskPatterns,
         }),
       )
       const blocking = guards.filter((g) => g.severity !== 'minor')
@@ -809,8 +829,8 @@ class CaseRun {
         file,
         issue: OUTSIDE_THE_PLAN,
       }))
-      // The same findings `Run.review` stores, so the rounds are counted as the factory counts them.
-      this.blockingCounts.push(blockingCount([...guards, ...outside, ...read.findings]))
+      const findings = [...guards, ...outside, ...read.findings]
+      this.keepEarlier(sha, read, blocking, findings)
       if (read.verdict === 'approve' && blocking.length === 0) {
         const end = await this.afterApproval(sha)
         if (end !== 'again') return end
@@ -824,6 +844,8 @@ class CaseRun {
         blockingGuards: blocking.map((g) => g.issue),
         ...blockedBy(read),
       }
+      // As `Run.loop`: only a review that does not approve is a round of `reviewAllowsRework`.
+      this.blockingCounts.push(blockingCount(findings))
       reviewed = { sha, end: handedOver }
       if (
         read.verdict === 'invalid' ||
@@ -832,13 +854,11 @@ class CaseRun {
       ) {
         return handedOver
       }
-      const findings = [...guards, ...outside, ...read.findings]
-      // The next round starts from these findings, as `Run.review` keeps them.
-      this.earlier = { sha, findings }
       // A rework that changed nothing has the reviewer judge the builder's reasons on the same commit, once, as
       // `Run.arbitrate` does; a review that still blocks ends the case as the factory hands it over.
       if (!(await this.rework(findings, [], sha))) {
         const judged = await this.reviewedWithProof(sha, unplanned, required)
+        this.keepEarlier(sha, judged, blocking, [...guards, ...outside, ...judged.findings])
         if (judged.verdict === 'approve' && blocking.length === 0) {
           const end = await this.afterApproval(sha)
           if (end !== 'again') return end
@@ -852,6 +872,15 @@ class CaseRun {
       }
       sha = await this.applyFixes(await this.commit())
     }
+  }
+
+  /**
+   * The review the next round reads, as `Run.review` keeps it: the findings of one that asks for changes (a blocking
+   * guard turns an approval into one), and nothing after an approval or an unusable answer.
+   */
+  private keepEarlier(sha: string, read: ReviewVerdict, blocking: Finding[], findings: Finding[]): void {
+    const changes = read.verdict === 'changes' || (read.verdict === 'approve' && blocking.length > 0)
+    this.earlier = changes ? { sha, findings } : undefined
   }
 
   /** A case written to be blocked also counts what the floor stopped before the security agent could read it. */
