@@ -390,28 +390,16 @@ describe('repositories', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
 
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved.'))
+    // Only what the owner changed: a field left alone is never put back over a change made elsewhere (#891).
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
       checks: [
         { name: 'unit', command: 'pnpm test' },
         { name: 'types', command: 'pnpm typecheck' },
       ],
-      integrationChecks: [],
       fixes: ['pnpm eslint --fix .', 'pnpm prettier --write .'],
-      riskPatterns: [],
       egress: ['pypi.org', 'crates.io'],
-      baseBranch: null,
-      releaseBranch: null,
-      linearTeamId: null,
-      linearLabel: null,
-      askQuestions: true,
-      reviewExternalPulls: false,
-      harness: 'codex',
       reviewer: 'claude-code',
       releaseMode: null,
-      runLimitMinutes: null,
-      sandboxImage: 'default',
-      leadTimeAtRiskMinutes: null,
-      leadTimeOverdueMinutes: null,
     })
   })
 
