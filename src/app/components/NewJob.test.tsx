@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RepositoriesView } from '../../shared/panel'
@@ -86,3 +86,50 @@ describe('the close button of the new job dialog', () => {
     expect(screen.getByRole('button', { name: copy.newJob.close })).toBeTruthy()
   })
 })
+
+describe('the repository the new job dialog sends', () => {
+  const repos = (...names: [string, boolean][]) =>
+    ({
+      ...none,
+      repositories: names.map(([fullName, enabled]) => ({ fullName, enabled })),
+    }) as unknown as RepositoriesView
+
+  async function create(preferred: string, list: RepositoriesView) {
+    api.get.mockResolvedValue(list)
+    api.post.mockReset()
+    api.post.mockResolvedValue({ number: 1, url: 'u', started: true })
+    render(<NewJob onCreated={vi.fn()} repository={preferred} />)
+    fireEvent.click(screen.getByRole('button', { name: en.newJob.open }))
+    const select = (await screen.findByRole('combobox', {
+      name: en.newJob.repository,
+    })) as HTMLSelectElement
+    return select
+  }
+
+  it('sends the repository the select shows when the remembered one is no longer enabled', async () => {
+    const select = await create('o/gone', repos(['o/gone', false], ['o/first', true]))
+    expect(select.value).toBe('o/first')
+    await submit()
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/panel/jobs',
+      expect.objectContaining({ repository: 'o/first' }),
+    )
+  })
+
+  it('keeps a remembered repository that is still enabled', async () => {
+    const select = await create('o/second', repos(['o/first', true], ['o/second', true]))
+    expect(select.value).toBe('o/second')
+    await submit()
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/panel/jobs',
+      expect.objectContaining({ repository: 'o/second' }),
+    )
+  })
+})
+
+async function submit() {
+  const title = screen.getAllByRole('textbox')[0]!
+  fireEvent.change(title, { target: { value: 'A job' } })
+  fireEvent.click(screen.getByRole('button', { name: en.newJob.create }))
+  await waitFor(() => expect(api.post).toHaveBeenCalled())
+}

@@ -27,17 +27,15 @@ self.addEventListener('push', (event) => {
   )
 })
 
-// Focus an open window on the link, or open one.
+// Focus a window already on the link, or open one. Another window is never navigated: it may hold a draft.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const url = (event.notification.data && event.notification.data.url) || '/'
+  const target = new URL(url, self.location.origin).href
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
       for (const w of windows) {
-        if ('focus' in w) {
-          if ('navigate' in w) w.navigate(url)
-          return w.focus()
-        }
+        if (w.url === target && 'focus' in w) return w.focus()
       }
       return self.clients.openWindow(url)
     }),

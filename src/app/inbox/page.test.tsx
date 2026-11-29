@@ -103,6 +103,29 @@ describe('the inbox', () => {
     expect(await screen.findByText(/no way on/)).toBeTruthy()
   })
 
+  it('lists a task twice when it waits for a stage and a red watch, each row its own', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const list = {
+      items: [
+        { ...item(1), kind: 'review', summary: 'the stage' },
+        { ...item(1), kind: 'main_red', summary: 'the watch' },
+      ],
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        String(url).includes('/api/panel/inbox')
+          ? Response.json(list)
+          : Response.json({ error: 'not found' }, { status: 404 }),
+      ),
+    )
+    render(<Page />)
+    expect(await screen.findByText('the stage')).toBeDefined()
+    expect(screen.getByText('the watch')).toBeDefined()
+    expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/)
+    errors.mockRestore()
+  })
+
   it('offers the notification button', async () => {
     vi.stubGlobal(
       'fetch',
