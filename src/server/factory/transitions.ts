@@ -31,7 +31,9 @@ type PanelEvent =
  * Actions jobs of the pull request's head, `merged_by_person` a person merging the pull request a handoff left,
  * `needs_refinement` the scheduler finding a queued issue not ready to build (`scheduler/apply.ts`),
  * `merge_due` the `merge-task` job taking approved work to its pull request and the integration branch,
- * `run_step` a run recording the stage it reached (`enterRunStage` in `stages.ts`).
+ * `run_step` a run recording the stage it reached (`enterRunStage` in `stages.ts`), `run_stopped` and `merge_stopped`
+ * a job of one attempt (`run-task` or `resume-task`, and `merge-task`) delivered a second time because the worker that
+ * ran it stopped and its lease lapsed (`factory/job-redelivery.ts`).
  */
 type AutomaticEvent =
   | 'retry_due'
@@ -48,6 +50,8 @@ type AutomaticEvent =
   | 'needs_refinement'
   | 'merge_due'
   | 'run_step'
+  | 'run_stopped'
+  | 'merge_stopped'
 
 /** A delivery from GitHub: the label that hands an issue over, and every intent the event router gives. */
 /** A pull request to review is not about a task, so no stage has an outcome for it. */
@@ -84,6 +88,8 @@ export type Action =
   | 'integrate_approved'
   /** The run records the stage it reached and goes on. */
   | 'record_stage'
+  /** The worker of the run or merge stopped half way: the task fails for a person, and nothing runs it again. */
+  | 'fail_stopped'
   /** A new run merges the integration branch into the task's branch itself, with no agent, and checks the merge. */
   | 'merge_base'
   /** The failed GitHub Actions jobs of the pull request's head run again; the task itself does not move. */
@@ -294,6 +300,7 @@ const ownerMergeBase: Rule = (task) =>
 const NOBODY_WORKING = ignore(
   'no run is working on this task and nothing of it waits for the repository checks',
 )
+const RUN_OVER = ignore('the run already ended: the task is not queued or working')
 const NOT_AT_ITS_PULL_REQUEST = ignore('only a run that reached its pull request integrates it')
 /**
  * GitHub merges no draft, so the draft a handoff left is marked ready first (getloopscale/aifactory#56).
@@ -528,6 +535,22 @@ const TRANSITIONS: Record<TransitionEvent, Record<TaskStage, Rule>> = {
       act('record_stage'),
     ),
     cancelled: refuse('the task was cancelled: its issue was closed or lost the factory label'),
+  },
+  // A run that stopped half way left the task queued or in one of its stages; past `review` the merge job owns it.
+  run_stopped: {
+    ...each(
+      ['intake', 'sandbox', 'plan', 'build', 'push', 'verify', 'review'],
+      act('fail_stopped'),
+    ),
+    ...each(['merge', 'pr'], ignore('approved work waits for its merge job, not for the run')),
+    ...each(['waiting', 'done', 'released', 'handoff', 'failed', 'cancelled'], RUN_OVER),
+  },
+  merge_stopped: {
+    ...each(['merge', 'pr'], act('fail_stopped')),
+    ...each(
+      TASK_STAGES.filter((stage) => stage !== 'merge' && stage !== 'pr'),
+      ignore("only approved work in merge or at its pull request is the merge job's"),
+    ),
   },
 
   issue_labeled: {

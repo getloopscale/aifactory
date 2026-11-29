@@ -88,7 +88,7 @@ export async function enterMerge(taskId: number, detail: MergeDetail): Promise<v
 }
 
 /** What the last `merge` stage of the task recorded, or nothing when it never entered one. */
-async function mergeDetailOf(
+export async function mergeDetailOf(
   db: RunTaskDeps['db'],
   taskId: number,
 ): Promise<MergeDetail | undefined> {

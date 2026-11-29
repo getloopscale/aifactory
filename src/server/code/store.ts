@@ -565,6 +565,36 @@ export async function moveSession(
   })
 }
 
+/**
+ * Fails the turn a worker that stopped held, when its job is delivered again: the session leaves `starting` or
+ * `running` as `failed` with `reason` as its error, instead of the message being run a second time. A turn still in
+ * `starting` had not marked its message yet, so the marker is written here and the next message is not held behind
+ * it; a `running` one wrote it when it started. Answers whether the session moved. Under the row's lock.
+ */
+export async function failStoppedTurn(sessionId: string, reason: string): Promise<boolean> {
+  return getDb().transaction(async (tx) => {
+    const [session] = await tx
+      .select({ state: codeSession.state })
+      .from(codeSession)
+      .where(eq(codeSession.id, sessionId))
+      .for('update')
+    if (!session || (session.state !== 'starting' && session.state !== 'running')) return false
+    const failed = transition(session.state, 'turn_failed')
+    if (failed.action !== 'move') return false
+    const message =
+      session.state === 'starting' ? await unansweredMessage(sessionId, tx) : undefined
+    if (message)
+      await insertEvent(tx, sessionId, { kind: 'state', content: turnMarker(message.seq) })
+    await insertEvent(tx, sessionId, { kind: 'error', content: reason })
+    await tx
+      .update(codeSession)
+      .set({ state: failed.state, stopRequestedAt: null, updatedAt: sql`now()` })
+      .where(eq(codeSession.id, sessionId))
+    await insertEvent(tx, sessionId, { kind: 'state', content: endMarker('turn_failed') })
+    return true
+  })
+}
+
 /** Says the worker holding the claim is alive: the claim is stale only when this stops. */
 export async function touchSession(sessionId: string): Promise<void> {
   await getDb()
