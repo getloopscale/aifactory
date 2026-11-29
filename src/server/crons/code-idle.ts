@@ -10,6 +10,7 @@ import { mainProcessOnly } from '../factory/worker-only'
 /** Closes the workspace of a code session nobody used for `CODE_IDLE_MS`, and frees what ended sessions hold. */
 export default defineCron('code-idle', {
   schedule: '* * * * *',
+  concurrency: 'forbid',
   handler: mainProcessOnly(async () => {
     const run = factoryDeps(await effectiveEnv(getDb()))
     const result = await closeIdleWorkspaces({
