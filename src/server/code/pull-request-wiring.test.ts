@@ -43,7 +43,13 @@ function deps(access: WorkspaceAccess, state: () => CodeSession): PullRequestDep
     github: {
       openPullRequest: vi.fn(async () => {
         pulls = 1
-        return { number: 70, url: 'https://github.com/acme/app/pull/70', draft: true }
+        return {
+          number: 70,
+          url: 'https://github.com/acme/app/pull/70',
+          draft: true,
+          baseRef: 'workspace',
+          headRepo: 'acme/app',
+        }
       }),
       openPullRequestsBetween: vi.fn(async () =>
         pulls ? [{ number: 70 }] : [],

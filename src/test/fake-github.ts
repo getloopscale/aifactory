@@ -738,10 +738,15 @@ export class FakeGithub implements GithubApi {
       { method: 'openPullRequest', repo, token, args: [pull], failed: false },
       (r) => {
         const open = r.pulls.find(
-          (p) => p.state === 'open' && p.headRef === pull.head && p.headRepo === r.name,
+          (p) =>
+            p.state === 'open' &&
+            p.headRef === pull.head &&
+            p.headRepo === r.name &&
+            (pull.base === undefined || p.baseRef === pull.base),
         )
         if (open) {
-          return { number: open.number, url: open.url, draft: open.draft, title: open.title }
+          const { number, url, draft, title, baseRef, headRepo } = open
+          return { number, url, draft, title, baseRef, headRepo }
         }
         const made = r.pullRequest({
           headRef: pull.head,
@@ -750,7 +755,7 @@ export class FakeGithub implements GithubApi {
           body: pull.body,
           draft: pull.draft ?? false,
         })
-        return { number: made.number, url: made.url }
+        return { number: made.number, url: made.url, baseRef: made.baseRef, headRepo: r.name }
       },
     )
   }
@@ -836,11 +841,14 @@ export class FakeGithub implements GithubApi {
     )
   }
 
-  async findPullRequest(repo: string, token: string, head: string) {
+  async findPullRequest(repo: string, token: string, head: string, base?: string) {
     return this.call(
-      { method: 'findPullRequest', repo, token, args: [head], failed: false },
+      { method: 'findPullRequest', repo, token, args: [head, base], failed: false },
       (r) => {
-        const pull = r.pulls.filter((p) => p.headRef === head && p.headRepo === r.name).at(-1)
+        const pull = r.pulls
+          .filter((p) => p.headRef === head && p.headRepo === r.name)
+          .filter((p) => base === undefined || p.baseRef === base)
+          .at(-1)
         if (!pull) return undefined
         return {
           number: pull.number,
@@ -850,6 +858,8 @@ export class FakeGithub implements GithubApi {
           state: pull.state,
           merged: pull.merged,
           mergedAt: pull.mergedAt,
+          baseRef: pull.baseRef,
+          headRepo: pull.headRepo,
         }
       },
     )

@@ -5,9 +5,10 @@ import { decision, task } from '../db/schema'
 import type { GithubApp } from '../github/app'
 import {
   autoMergeOrMergeable,
+  pullRequestMismatch,
   titleToRestore,
   type GithubApi,
-  type PullRequest,
+  type OpenedPullRequest,
 } from '../github/pulls'
 
 import { PRE_RELEASE_BRANCH } from './branches'
@@ -203,13 +204,18 @@ export type ApprovedWork = {
  * The pull request may be the draft a handoff left, when a person asked for changes and the new run was
  * approved. A draft is marked ready for review first, with its title restored, on either path: GitHub
  * merges no draft. One that is not a draft gets no call.
+ *
+ * A pull request that does not go into the integration branch, or does not come from the repository itself, is
+ * refused before anything touches it: it stays open for a person, with the reason.
  */
 export async function integrate(
   work: ApprovedWork,
   sha: string,
-  opened: PullRequest,
+  opened: OpenedPullRequest,
 ): Promise<Integrated> {
   const { db, api, repository, token, title } = work
+  const mismatch = pullRequestMismatch(opened, { repository, base: work.integration })
+  if (mismatch) return { error: mismatch }
   const markReady = (to: string) => api.markReadyForReview(repository, token, opened.number, to)
   const restored = titleToRestore(opened, title)
   if (restored !== undefined) await markReady(restored)
