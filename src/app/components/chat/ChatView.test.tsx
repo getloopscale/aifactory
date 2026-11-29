@@ -206,6 +206,97 @@ describe('a new conversation', () => {
   })
 })
 
+describe('a conversation that could not be kept', () => {
+  const id = '44444444-4444-4444-8444-444444444444'
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => unhandled.push(reason)
+  beforeEach(() => {
+    unhandled.length = 0
+    process.on('unhandledRejection', onUnhandled)
+  })
+  afterEach(() => {
+    process.off('unhandledRejection', onUnhandled)
+  })
+
+  /** One answer finishes: the stream starts and ends with the thread given. */
+  const answer = (
+    view: ReturnType<typeof render>,
+    ui: () => ReactElement,
+    thread: Agent['thread'],
+  ) => {
+    agent.status = 'streaming'
+    view.rerender(ui())
+    agent.status = 'done'
+    agent.thread = thread
+    view.rerender(ui())
+  }
+  const puts = () => calls.filter((c) => c.method === 'PUT')
+  const posts = () => calls.filter((c) => c.method === 'POST')
+
+  it('says so when the save fails, keeps the answer on the page, and leaves no rejection', async () => {
+    routes[`GET /api/panel/chats/${id}`] = json({
+      chat: {
+        id,
+        title: 'T',
+        pinned: false,
+        model: 'openrouter',
+        updatedAt: '2026-11-05T10:00:00Z',
+      },
+      messages: [text('a', 'user', 'oi')],
+    })
+    routes[`PUT /api/panel/chats/${id}/messages`] = () => new Response('{}', { status: 500 })
+    const view = render(tree(id))
+    await waitFor(() => expect(screen.getByText('oi')).toBeDefined())
+    answer(view, () => tree(id), [text('c', 'assistant', 'Pronto.')])
+
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(ptBR.chat.notSaved))
+    expect(screen.getByText('Pronto.')).toBeDefined()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(unhandled).toEqual([])
+  })
+
+  it('says so when the conversation cannot be created, and gives it no address', async () => {
+    routes['POST /api/panel/chats'] = () => new Response('{}', { status: 500 })
+    agent.thread = [text('u', 'user', 'oi')]
+    const view = render(tree())
+    answer(view, () => tree(), [text('u', 'user', 'oi'), text('r', 'assistant', 'Olá!')])
+
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(ptBR.chat.notSaved))
+    expect(screen.getByText('Olá!')).toBeDefined()
+    expect(screen.getByLabelText('where').textContent).toBe('/')
+    expect(puts()).toEqual([])
+    fireEvent.change(screen.getByLabelText(ptBR.composer.message), { target: { value: 'e aí' } })
+    fireEvent.keyDown(screen.getByLabelText(ptBR.composer.message), { key: 'Enter' })
+    expect(agent.send).toHaveBeenCalled()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(unhandled).toEqual([])
+  })
+
+  it('tries again after the next answer, in the conversation it created, and clears the message', async () => {
+    routes['POST /api/panel/chats'] = json({ id, title: '', pinned: false, model: 'openrouter' })
+    routes[`PUT /api/panel/chats/${id}/messages`] = () => new Response('{}', { status: 500 })
+    agent.thread = [text('u', 'user', 'oi')]
+    const view = render(tree())
+    answer(view, () => tree(), [text('u', 'user', 'oi'), text('r', 'assistant', 'Olá!')])
+    await waitFor(() => expect(screen.getByRole('alert')).toBeDefined())
+    expect(screen.getByLabelText('where').textContent).toBe('/')
+
+    routes[`PUT /api/panel/chats/${id}/messages`] = json({ id })
+    answer(view, () => tree(), [
+      text('u', 'user', 'oi'),
+      text('r', 'assistant', 'Olá!'),
+      text('u2', 'user', 'e aí'),
+      text('r2', 'assistant', 'Tudo certo.'),
+    ])
+
+    await waitFor(() => expect(screen.getByLabelText('where').textContent).toBe(`/chat/${id}`))
+    expect(posts()).toHaveLength(1)
+    const saved = puts().at(-1)?.body as { messages: { id: string }[] }
+    expect(saved.messages.map((m) => m.id)).toEqual(['u', 'r', 'u2', 'r2'])
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+})
+
 describe('the page a new conversation is taken to', () => {
   const Kept = () => {
     const { chatId } = useParams()
