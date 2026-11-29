@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What the aifactory service runs: wait for Postgres, apply migrations, serve the build.
+# What the aifactory service runs: wait for Postgres, refuse a database with a migration pending, serve the build.
 # The environment comes from .env.local; the server listens on this machine only.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,11 +15,15 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 
+# No process migrates when it starts: scripts/deploy.sh applies the migrations only after the evaluation and the
+# build passed (#641), and a restart in between would apply them with neither, under a build that cannot read
+# them (#798). A migration the checkout holds and the database lacks stops the start and names it; a first install
+# migrates by hand before it starts the services (docs/como-funciona.md, "Serviços").
+if ! node scripts/deploy-db.mjs startup; then
+  echo "refusing to start: the database is not at the migrations this checkout holds; scripts/deploy.sh applies them" >&2
+  exit 1
+fi
 [ -f .loopzero/manifest.json ] || pnpm build
-# The deploy migrates before it restarts anything, and the main process migrates when it starts. Workers that
-# start at the same moment would race on the same migrations, so they leave them alone.
-# drizzle-kit directly: `loopzero db migrate` reports it as not found (getloopscale/loopzero#1).
-[ "${FACTORY_WORKER_ONLY:-}" = 1 ] || pnpm exec drizzle-kit migrate
 # loopzero itself becomes the service's main process, so a stop's SIGTERM reaches it with no wrapper between
 # (KillMode=mixed signals only the main process). Its shim execs node.
 exec node_modules/.bin/loopzero start
