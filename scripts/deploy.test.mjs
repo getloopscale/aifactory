@@ -42,6 +42,11 @@ function deploy({
   applied = '300',
   copyFails = false,
   slowEval = false,
+  installFails = false,
+  backupFails = false,
+  workersAfter = {},
+  unhealthyPorts = [],
+  locked = false,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'deploy-test-'))
   homes.push(root)
@@ -53,6 +58,16 @@ function deploy({
   )
   chmodSync(join(root, 'scripts', 'write-units.sh'), 0o755)
   copyFileSync(new URL('./deploy-db.mjs', import.meta.url), join(root, 'scripts', 'deploy-db.mjs'))
+  const calls = join(root, 'calls.log')
+  // The real backup needs a real container (backup.test.mjs covers it); this one writes down what it was given.
+  writeFileSync(
+    join(root, 'scripts', 'backup.mjs'),
+    `import { appendFileSync } from 'node:fs'
+const e = process.env
+appendFileSync(${JSON.stringify(calls)}, \`backup \${e.BACKUP_CONTAINER} \${e.BACKUP_PG_USER} \${e.BACKUP_DB}\\n\`)
+process.exit(${backupFails ? 1 : 0})
+`,
+  )
   mkdirSync(join(root, 'drizzle', 'meta'), { recursive: true })
   writeFileSync(
     join(root, 'drizzle', 'meta', '_journal.json'),
@@ -88,7 +103,6 @@ function deploy({
     chmodSync(join(elsewhere, 'cloudflared'), 0o755)
     writeFileSync(tunnel, `ExecStart=${join(elsewhere, 'cloudflared')} run\n`)
   }
-  const calls = join(root, 'calls.log')
   const fake = (name, body = '') => {
     writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${calls}\n${body}\n`)
     chmodSync(join(bin, name), 0o755)
@@ -96,6 +110,7 @@ function deploy({
   fake(
     'docker',
     `case "$*" in
+*"compose ps -q postgres"*) echo pgcontainer ;;
 *"max(created_at)"*) echo ${applied} ;;
 *pg_dump*) ${copyFails ? 'exit 1' : 'echo dump'} ;;
 *pg_restore*) cat >/dev/null ;;
@@ -106,7 +121,7 @@ esac`,
   // `pnpm evals:check` is the agent-configuration gate; the deploy must stop when it fails.
   fake(
     'pnpm',
-    `echo "pnpm sees DATABASE_URL=$DATABASE_URL" >> ${calls}\n${slowEval ? `case "$*" in evals:check*) sleep 1; echo "evaluation finished" >> ${calls} ;; esac` : ''}\n${checkFails ? 'case "$*" in evals:check*) exit 1 ;; esac' : ''}\n${buildFails ? 'case "$*" in build*) exit 1 ;; esac' : ''}\n${migrateFails ? 'case "$*$DATABASE_URL" in db:migrate*_eval_*) ;; db:migrate*) exit 1 ;; esac' : ''}`,
+    `echo "pnpm sees DATABASE_URL=$DATABASE_URL" >> ${calls}\n${slowEval ? `case "$*" in evals:check*) sleep 1; echo "evaluation finished" >> ${calls} ;; esac` : ''}\n${checkFails ? 'case "$*" in evals:check*) exit 1 ;; esac' : ''}\n${buildFails ? 'case "$*" in build*) exit 1 ;; esac' : ''}\n${installFails ? 'case "$*" in install*) exit 1 ;; esac' : ''}\n${migrateFails ? 'case "$*$DATABASE_URL" in db:migrate*_eval_*) ;; db:migrate*) exit 1 ;; esac' : ''}`,
   )
   // The fake systemctl keeps state: a unit is enabled when a file of its name is in `enabled`. `list-dependencies`
   // answers with those, `enable` and `disable` add and remove them, and `daemon-reload` and the first `restart`
@@ -120,32 +135,63 @@ esac`,
   ]) {
     writeFileSync(join(state, 'enabled', unit), '')
   }
+  // Each worker runs process 100 before the restart; the restart gives it process 200 in the state `workersAfter`
+  // names (active by default), and a worker still draining keeps process 100 while it is deactivating.
+  mkdirSync(join(state, 'pid'))
+  mkdirSync(join(state, 'active'))
+  for (const unit of enabledWorkers) {
+    writeFileSync(join(state, 'pid', unit), '100')
+    writeFileSync(join(state, 'active', unit), 'active')
+  }
+  const after = Object.entries(workersAfter)
+    .map(([u, a]) =>
+      a === 'unchanged'
+        ? `${u}) ;;`
+        : `${u}) echo ${a} > ${state}/active/$u; [ ${a} = deactivating ] || echo 200 > ${state}/pid/$u ;;`,
+    )
+    .join('\n')
   const installed = join(home, '.config', 'systemd', 'user', 'aifactory.service')
   fake(
     'systemctl',
     `case "$*" in
+*" show "*) for u in "$@"; do :; done; case "$*" in *MainPID*) cat ${state}/pid/$u 2>/dev/null || echo 0 ;; *) cat ${state}/active/$u 2>/dev/null || echo inactive ;; esac ;;
 *list-dependencies*) ls ${state}/enabled ;;
 *daemon-reload*) cat ${installed} > ${state}/at-reload 2>/dev/null ;;
 *is-enabled*) for u in "$@"; do :; done; [ -e ${state}/enabled/$u ] ;;
 *" enable "*) for u in "$@"; do case "$u" in *.service|*.timer) touch ${state}/enabled/$u ;; esac; done ;;
 *" disable "*) for u in "$@"; do rm -f ${state}/enabled/$u; done ;;
-*" restart "*) [ -e ${state}/at-restart ] || cat ${installed} > ${state}/at-restart 2>/dev/null ;;
+*" restart "*) [ -e ${state}/at-restart ] || cat ${installed} > ${state}/at-restart 2>/dev/null
+  for u in "$@"; do case "$u" in
+${after}
+aifactory-worker@*) echo active > ${state}/active/$u; echo 200 > ${state}/pid/$u ;;
+esac; done ;;
 esac`,
   )
-  fake('curl')
+  fake('curl', unhealthyPorts.map((p) => `case "$*" in *:${p}/*) exit 7 ;; esac`).join('\n'))
   // cloudflared is on the PATH of the deploy, or on none of the directories of it.
   if (cloudflared) fake('cloudflared')
   const path = process.env.PATH.split(':')
     .filter((dir) => !existsSync(join(dir, 'cloudflared')))
     .join(':')
   fake('journalctl')
-  const run = spawnSync('bash', [join(root, 'scripts', 'deploy.sh')], {
-    env: { ...withoutDatabase(process.env), HOME: home, PATH: `${bin}:${path}` },
+  // `locked`: another deploy holds the lock while this one starts.
+  mkdirSync(join(root, '.state'))
+  const script = join(root, 'scripts', 'deploy.sh')
+  const [command, args] = locked
+    ? ['flock', [join(root, '.state', 'deploy.lock'), 'bash', script]]
+    : ['bash', [script]]
+  const run = spawnSync(command, args, {
+    env: {
+      ...withoutDatabase(process.env),
+      HOME: home,
+      PATH: `${bin}:${path}`,
+      DEPLOY_WAIT_SECONDS: '2',
+    },
     encoding: 'utf8',
   })
   const code = run.status
   const output = `${run.stdout}${run.stderr}`
-  const log = readFileSync(calls, 'utf8').trim().split('\n')
+  const log = (readIfThere(calls) ?? '').trim().split('\n').filter(Boolean)
   return {
     code,
     output,
@@ -159,6 +205,7 @@ esac`,
     atRestart: readIfThere(join(state, 'at-restart')),
     enabled: readdirSync(join(state, 'enabled')).sort(),
     systemctl: log.filter((l) => l.startsWith('systemctl ')),
+    backups: log.filter((l) => l.startsWith('backup ')),
   }
 }
 
@@ -204,16 +251,22 @@ describe('the deploy script', () => {
   it('does not wait for a worker to drain its run, so the next deploy is not held behind it', () => {
     const { systemctl } = deploy({ busy: '1', enabledWorkers: ['aifactory-worker@1.service'] })
 
-    expect(systemctl.filter((l) => l.includes('aifactory-worker@'))).toEqual([
-      'systemctl --user restart --no-block aifactory-worker@1.service',
-    ])
+    expect(
+      systemctl.filter((l) => l.includes('aifactory-worker@') && l.includes(' restart ')),
+    ).toEqual(['systemctl --user restart --no-block aifactory-worker@1.service'])
   })
 
-  it('checks the agent configuration on a migrated copy, builds, then migrates production', () => {
+  it('installs, checks the agent configuration on a migrated copy, builds, then migrates production', () => {
     const { code, pnpm } = deploy()
 
     expect(code).toBe(0)
-    expect(pnpm).toEqual(['pnpm db:migrate', 'pnpm evals:check', 'pnpm build', 'pnpm db:migrate'])
+    expect(pnpm).toEqual([
+      'pnpm install --frozen-lockfile',
+      'pnpm db:migrate',
+      'pnpm evals:check',
+      'pnpm build',
+      'pnpm db:migrate',
+    ])
   })
 
   it('has nothing that waits on an agent between the production migration and the restart', () => {
@@ -263,7 +316,7 @@ describe('the deploy script', () => {
     const { code, pnpm, systemctl, output, log } = deploy({ copyFails: true })
 
     expect(code).not.toBe(0)
-    expect(pnpm).toEqual([])
+    expect(pnpm).toEqual(['pnpm install --frozen-lockfile'])
     expect(systemctl).toEqual([])
     expect(output).toMatch(/could not copy the database for the evaluation/)
     expect(log.some((l) => l.includes('drop database'))).toBe(true)
@@ -283,7 +336,7 @@ describe('the deploy script', () => {
     const { code, pnpm, systemctl, output } = deploy({ checkFails: true })
 
     expect(code).not.toBe(0)
-    expect(pnpm).toEqual(['pnpm db:migrate', 'pnpm evals:check'])
+    expect(pnpm).toEqual(['pnpm install --frozen-lockfile', 'pnpm db:migrate', 'pnpm evals:check'])
     expect(systemctl.filter((l) => l.includes('restart'))).toEqual([])
     expect(output).toMatch(/the agents did worse than the baseline/)
   })
@@ -299,7 +352,12 @@ describe('the deploy script', () => {
     const { code, pnpm, systemctl } = deploy({ buildFails: true })
 
     expect(code).not.toBe(0)
-    expect(pnpm).toEqual(['pnpm db:migrate', 'pnpm evals:check', 'pnpm build'])
+    expect(pnpm).toEqual([
+      'pnpm install --frozen-lockfile',
+      'pnpm db:migrate',
+      'pnpm evals:check',
+      'pnpm build',
+    ])
     expect(systemctl).toEqual([])
   })
 
@@ -308,27 +366,33 @@ describe('the deploy script', () => {
 
     expect(code).toBe(0)
     const prod = 'pnpm sees DATABASE_URL=postgres://factory:factory@localhost:54329/factory'
-    expect(pnpmEnv[0]).toMatch(
+    expect(pnpmEnv[1]).toMatch(
       /^pnpm sees DATABASE_URL=postgres:\/\/factory:factory@localhost:54329\/factory_eval_[0-9a-f]{8}$/,
     )
-    expect(pnpmEnv[1]).toBe(pnpmEnv[0])
-    expect(pnpmEnv[2]).toBe(prod)
+    expect(pnpmEnv[2]).toBe(pnpmEnv[1])
     expect(pnpmEnv[3]).toBe(prod)
+    expect(pnpmEnv[4]).toBe(prod)
   })
 
   it('migrates production in the database .env.local names, after the evaluation', () => {
     const { code, pnpmEnv } = deploy({ envFile: 'DATABASE_URL=postgres://other/db\n' })
 
     expect(code).toBe(0)
-    expect(pnpmEnv[0]).toMatch(/^pnpm sees DATABASE_URL=postgres:\/\/other\/db_eval_/)
-    expect(pnpmEnv[3]).toBe('pnpm sees DATABASE_URL=postgres://other/db')
+    expect(pnpmEnv[1]).toMatch(/^pnpm sees DATABASE_URL=postgres:\/\/other\/db_eval_/)
+    expect(pnpmEnv[4]).toBe('pnpm sees DATABASE_URL=postgres://other/db')
   })
 
   it('ends before the restart when the production migration fails', () => {
     const { code, pnpm, systemctl, output } = deploy({ migrateFails: true })
 
     expect(code).not.toBe(0)
-    expect(pnpm).toEqual(['pnpm db:migrate', 'pnpm evals:check', 'pnpm build', 'pnpm db:migrate'])
+    expect(pnpm).toEqual([
+      'pnpm install --frozen-lockfile',
+      'pnpm db:migrate',
+      'pnpm evals:check',
+      'pnpm build',
+      'pnpm db:migrate',
+    ])
     expect(systemctl.filter((l) => l.includes('restart'))).toEqual([])
     expect(output).toMatch(/the migrations failed/)
   })
@@ -444,6 +508,119 @@ describe('the deploy script', () => {
 
     expect(code).toBe(0)
     expect(tunnel).toBe(`ExecStart=${join(bin, 'cloudflared')} run\n`)
+  })
+
+  it('exits at once and changes nothing while another deploy holds the lock', () => {
+    const { code, output, log } = deploy({ locked: true })
+
+    expect(code).not.toBe(0)
+    expect(output).toMatch(/another deploy is running/)
+    expect(log).toEqual([])
+  })
+
+  it('stops before it migrates, builds or restarts anything when the install fails', () => {
+    const { code, pnpm, systemctl, output, log } = deploy({ installFails: true })
+
+    expect(code).not.toBe(0)
+    expect(pnpm).toEqual(['pnpm install --frozen-lockfile'])
+    expect(systemctl).toEqual([])
+    expect(log.some((l) => l.includes('create database'))).toBe(false)
+    expect(output).toMatch(/the install failed/)
+  })
+
+  it('backs up the database the service uses, in its container, right before a pending migration', () => {
+    const { code, log, backups } = deploy({
+      applied: '200',
+      envFile: 'DATABASE_URL=postgres://owner:pw@localhost:54329/prod\n',
+    })
+
+    expect(code).toBe(0)
+    expect(backups).toEqual(['backup pgcontainer owner prod'])
+    const build = log.indexOf('pnpm build')
+    const backup = log.indexOf(backups[0])
+    const migrations = log.flatMap((l, i) => (l === 'pnpm db:migrate' ? [i] : []))
+    expect(build).toBeLessThan(backup)
+    expect(backup).toBeLessThan(migrations[1])
+  })
+
+  it('takes no backup when no migration is pending', () => {
+    const { code, backups } = deploy({ applied: '400' })
+
+    expect(code).toBe(0)
+    expect(backups).toEqual([])
+  })
+
+  it('migrates and restarts nothing when the backup fails', () => {
+    const { code, pnpm, systemctl, output } = deploy({ backupFails: true })
+
+    expect(code).not.toBe(0)
+    expect(pnpm.at(-1)).toBe('pnpm build')
+    expect(systemctl.filter((l) => l.includes('restart'))).toEqual([])
+    expect(output).toMatch(/could not back up the database before migrating it/)
+  })
+
+  it('passes the database URL to its helper by the environment, never as an argument', () => {
+    const script = readFileSync(new URL('./deploy.sh', import.meta.url), 'utf8')
+    expect(script).toMatch(/node scripts\/deploy-db\.mjs names\)/)
+    expect(script).not.toMatch(/deploy-db\.mjs names "\$DATABASE_URL"/)
+  })
+
+  it('asks every restarted worker on its own port for its health', () => {
+    const { code, log, output } = deploy({
+      enabledWorkers: ['aifactory-worker@1.service', 'aifactory-worker@2.service'],
+    })
+
+    expect(code).toBe(0)
+    expect(log).toContain('curl -fs -o /dev/null http://127.0.0.1:3001/api/health')
+    expect(log).toContain('curl -fs -o /dev/null http://127.0.0.1:3002/api/health')
+    expect(output).toMatch(/aifactory-worker@1.service is up/)
+    expect(output).toMatch(/aifactory-worker@2.service is up/)
+  })
+
+  it('fails and names the worker that does not come back, with its journal', () => {
+    const { code, output, log } = deploy({
+      enabledWorkers: ['aifactory-worker@1.service', 'aifactory-worker@2.service'],
+      workersAfter: { 'aifactory-worker@2.service': 'activating' },
+    })
+
+    expect(code).not.toBe(0)
+    expect(output).toMatch(/aifactory-worker@2.service did not come back on :3002/)
+    expect(output).toMatch(/these workers are not running: aifactory-worker@2.service$/m)
+    expect(output).not.toMatch(/aifactory-worker@1.service did not/)
+    expect(log).toContain('journalctl --user -u aifactory-worker@2.service -n 30 --no-pager')
+  })
+
+  it('fails for a worker that runs but does not answer', () => {
+    const { code, output } = deploy({
+      enabledWorkers: ['aifactory-worker@1.service'],
+      unhealthyPorts: [3001],
+    })
+
+    expect(code).not.toBe(0)
+    expect(output).toMatch(/aifactory-worker@1.service did not come back on :3001/)
+  })
+
+  it('does not take the answer of the process from before the restart for the new one', () => {
+    // The worker still runs process 100 and answers, but that is the old build.
+    const { code, output } = deploy({
+      enabledWorkers: ['aifactory-worker@1.service'],
+      workersAfter: { 'aifactory-worker@1.service': 'unchanged' },
+    })
+
+    expect(code).not.toBe(0)
+    expect(output).toMatch(/aifactory-worker@1.service did not come back on :3001/)
+  })
+
+  it('names a worker still draining its run and does not wait for it', () => {
+    const { code, output, log } = deploy({
+      busy: '1',
+      enabledWorkers: ['aifactory-worker@1.service'],
+      workersAfter: { 'aifactory-worker@1.service': 'deactivating' },
+    })
+
+    expect(code).toBe(0)
+    expect(output).toMatch(/aifactory-worker@1.service is still draining its run/)
+    expect(log.some((l) => l.includes(':3001/'))).toBe(false)
   })
 
   it('leaves a unit that was disabled disabled, and one that was enabled enabled', () => {

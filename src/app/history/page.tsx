@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 
 import { HISTORY_ROLES, type HistoryReport } from '../../shared/panel'
@@ -34,11 +34,17 @@ export default function HistoryPage() {
   const [error, setError] = useState<string>()
   const [short, setShort] = useState(false)
 
+  // Each request is a new generation: an answer to an older one is dropped, whatever its outcome.
+  const generation = useRef(0)
+
   async function run(filters: Filters, at: number) {
+    const mine = ++generation.current
     setError(undefined)
     try {
-      setReport(await get<HistoryReport>(address(filters, at)))
+      const answer = await get<HistoryReport>(address(filters, at))
+      if (generation.current === mine) setReport(answer)
     } catch (e) {
+      if (generation.current !== mine) return
       setReport(undefined)
       setError(e instanceof ApiError && e.status === 502 ? t.history.unavailable : String(e))
     }

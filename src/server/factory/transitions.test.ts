@@ -69,6 +69,8 @@ describe('the transition table', () => {
       needs_refinement: true,
       merge_due: true,
       run_step: true,
+      run_stopped: true,
+      merge_stopped: true,
       issue_labeled: true,
       issue_comment_created: true,
       pull_request_comment_created: true,
@@ -82,7 +84,7 @@ describe('the transition table', () => {
     }
     expect([...EVENTS].sort()).toEqual(Object.keys(events).sort())
     const pairs = EVENTS.flatMap((event) => TASK_STAGES.map((stage) => ({ event, stage })))
-    expect(pairs).toHaveLength(34 * 15)
+    expect(pairs).toHaveLength(36 * 15)
     for (const { event, stage } of pairs) {
       const declared = outcome({ stage }, event)
       expect(['action', 'ignored', 'refused'], `${stage} + ${event}`).toContain(declared?.kind)
@@ -303,6 +305,16 @@ describe('approved work while the factory merges it', () => {
     ])
   })
 
+  it('fails for a person when the merge job is delivered again, and only in merge or at its pull request', () => {
+    expect(acting('merge_stopped', facts)).toEqual({ merge: 'fail_stopped', pr: 'fail_stopped' })
+    expect(outcome({ stage: 'done' }, 'merge_stopped').kind).toBe('ignored')
+  })
+
+  it('is left to its merge job when the run that approved it is delivered again', () => {
+    expect(outcome({ stage: 'merge' }, 'run_stopped').kind).toBe('ignored')
+    expect(outcome({ stage: 'pr' }, 'run_stopped').kind).toBe('ignored')
+  })
+
   it('is started over from a supervisor finding, as a stalled run is', () => {
     expect(outcome({ ...facts, stage: 'merge' }, 'retry_from_finding')).toEqual(act('start_over'))
   })
@@ -520,6 +532,22 @@ describe('what a run records as it goes', () => {
     expect(outcome({ stage: 'cancelled' }, 'run_step')).toEqual(
       refused('the task was cancelled: its issue was closed or lost the factory label'),
     )
+  })
+  it('fails a task whose run is delivered again only while the run is the one working on it', () => {
+    const stages: TaskStage[] = ['intake', 'sandbox', 'plan', 'build', 'push', 'verify', 'review']
+    expect(acting('run_stopped')).toEqual(each(stages, 'fail_stopped'))
+    for (const stage of [
+      'waiting',
+      'done',
+      'released',
+      'handoff',
+      'failed',
+      'cancelled',
+    ] as const) {
+      expect(outcome({ stage }, 'run_stopped')).toEqual(
+        ignored('the run already ended: the task is not queued or working'),
+      )
+    }
   })
 })
 

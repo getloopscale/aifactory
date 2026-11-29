@@ -1,15 +1,53 @@
 import type { Finding } from './review'
 import { issueNamesModule, moduleStem, TEST_FILE, testWeakening } from './test-weakening'
 
-export type Change = { status: string; path: string }
+/** One changed file; a rename or a copy also keeps the path it came `from`. */
+export type Change = { status: string; path: string; from?: string }
 
-/** One line of `git diff --name-status`: a status letter, then the path (a rename lists two). */
+/**
+ * `git diff --name-status`, read from its `-z` form (records separated by NUL, paths never quoted) or from its
+ * line form: a status letter, then the path, two of them for a rename or a copy (old, then new).
+ */
 export function parseNameStatus(output: string): Change[] {
+  return output.includes('\0') ? parseNulNameStatus(output) : parseLineNameStatus(output)
+}
+
+function parseLineNameStatus(output: string): Change[] {
   return output
     .split('\n')
     .map((line) => line.split('\t'))
     .filter((parts) => parts.length >= 2 && parts[0] !== '')
-    .map((parts) => ({ status: parts[0][0], path: parts[parts.length - 1] }))
+    .map((parts) => change(parts[0], parts.slice(1)))
+}
+
+function parseNulNameStatus(output: string): Change[] {
+  const fields = output.split('\0')
+  const changes: Change[] = []
+  let i = 0
+  while (i < fields.length) {
+    const status = fields[i].trim()
+    if (status === '') {
+      i++
+      continue
+    }
+    const count = /^[RC]/.test(status) ? 2 : 1
+    const paths = fields.slice(i + 1, i + 1 + count).filter((path) => path !== '')
+    if (paths.length > 0) changes.push(change(status, paths))
+    i += 1 + count
+  }
+  return changes
+}
+
+function change(status: string, paths: string[]): Change {
+  const path = paths[paths.length - 1]
+  return paths.length > 1
+    ? { status: status[0], path, from: paths[0] }
+    : { status: status[0], path }
+}
+
+/** Every path a change touches: the old path of a rename or a copy, then the new one. */
+export function changedPaths(changes: Change[]): string[] {
+  return changes.flatMap((c) => (c.from === undefined ? [c.path] : [c.from, c.path]))
 }
 
 /** The `test` script of a package.json, or nothing when there is no file, no script or no JSON. */
@@ -148,7 +186,8 @@ export function diffGuards(input: {
   tests?: { patch: string; issue: { labels: string[]; title: string; body: string } }
 }): Finding[] {
   const findings: Finding[] = []
-  for (const { path } of input.changes.filter((c) => c.path.startsWith('.github/'))) {
+  const github = changedPaths(input.changes)
+  for (const path of new Set(github.filter((p) => p.startsWith('.github/')))) {
     findings.push({ severity: 'blocker', file: path, issue: 'the change touches .github/' })
   }
   if (input.baseTestScript !== input.headTestScript) {
@@ -161,11 +200,27 @@ export function diffGuards(input: {
   const deletedModules = input.changes
     .filter((c) => c.status === 'D' && !TEST_FILE.test(c.path))
     .map((c) => c.path)
-  for (const { path } of input.changes.filter((c) => c.status === 'D' && TEST_FILE.test(c.path))) {
+  for (const path of deletedTests(input.changes)) {
     findings.push(deletedTest(path, deletedModules, input.tests?.issue))
   }
   if (input.tests) findings.push(...testWeakening(input.tests))
   return findings
+}
+
+/** The test files the change deletes, a test renamed to a name that is not a test's included (by its old path). */
+function deletedTests(changes: Change[]): string[] {
+  return changes.flatMap((c) => {
+    if (c.status === 'D' && TEST_FILE.test(c.path)) return [c.path]
+    if (
+      c.status === 'R' &&
+      c.from !== undefined &&
+      TEST_FILE.test(c.from) &&
+      !TEST_FILE.test(c.path)
+    ) {
+      return [c.from]
+    }
+    return []
+  })
 }
 
 /**

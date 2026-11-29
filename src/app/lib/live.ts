@@ -85,6 +85,11 @@ export type Resource<T> = {
   signedOut: boolean
   /** Reads again; settles once the read ended, whatever it answered (an error lands in `error` or `signedOut`). */
   reload: () => Promise<void>
+  /**
+   * Reads again and resolves once what the page holds is at least as new as this read: `true` then,
+   * `false` when the read failed or the resource left the page.
+   */
+  refresh: () => Promise<boolean>
 }
 
 type Loaded<T> = {
@@ -121,26 +126,39 @@ export function useResource<T>(
     error: undefined,
     signedOut: false,
   })
+  // Every read is numbered, and an answer older than the one already shown is dropped: a slow poll that
+  // started before a save must not put back what the save replaced.
+  const asked = useRef(0)
+  const shown = useRef(0)
   // The reader of the effect that is running now: `reload` from an earlier render reaches the current path.
-  const current = useRef<() => Promise<void>>(() => Promise.resolve())
-  const reload = useCallback((): Promise<void> => current.current(), [])
+  const current = useRef<() => Promise<boolean>>(() => Promise.resolve(false))
+  const refresh = useCallback((): Promise<boolean> => current.current(), [])
+  const reload = useCallback(async (): Promise<void> => {
+    await current.current()
+  }, [])
 
   useEffect(() => {
     // One flag per effect: an answer to a request of an earlier path or a page that left is dropped.
     let alive = true
-    const read = (): Promise<void> =>
-      get<T>(path)
-        .then((value) => {
-          if (alive) setState({ path, data: value, error: undefined, signedOut: false })
-        })
-        .catch((e: unknown) => {
-          if (!alive) return
-          const failure =
-            e instanceof ApiError && (e.status === 403 || e.status === 401)
-              ? { signedOut: true }
-              : { error: e instanceof Error ? e.message : String(e) }
-          setState((last) => ({ ...samePath(last, path), ...failure }))
-        })
+    const read = async (): Promise<boolean> => {
+      const mine = ++asked.current
+      try {
+        const value = await get<T>(path)
+        if (!alive) return false
+        if (mine < shown.current) return true
+        shown.current = mine
+        setState({ path, data: value, error: undefined, signedOut: false })
+        return true
+      } catch (e: unknown) {
+        if (!alive || mine < shown.current) return false
+        const failure =
+          e instanceof ApiError && (e.status === 403 || e.status === 401)
+            ? { signedOut: true }
+            : { error: e instanceof Error ? e.message : String(e) }
+        setState((last) => ({ ...samePath(last, path), ...failure }))
+        return false
+      }
+    }
     current.current = read
     void read()
     const timer = setInterval(() => void read(), everyMs)
@@ -165,6 +183,6 @@ export function useResource<T>(
     }
   }, [path, only, everyMs, stream])
 
-  const shown = samePath(state, path)
-  return { data: shown.data, error: shown.error, signedOut: shown.signedOut, reload }
+  const kept = samePath(state, path)
+  return { data: kept.data, error: kept.error, signedOut: kept.signedOut, reload, refresh }
 }
