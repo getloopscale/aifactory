@@ -41,6 +41,9 @@ export const CODEX_VERSION = '0.166.0'
 /** Codex's sessions, under `$HOME`; its login (`.codex/auth.json`) is outside it. */
 export const CODEX_SESSION_FOLDER = '.codex/sessions'
 const CODEX = '$HOME/.local/bin/codex'
+/** The hosts the egress rules sign: the API for a key, ChatGPT for a subscription. */
+const API_DOMAIN = 'api.openai.com'
+const SUBSCRIPTION_DOMAIN = 'chatgpt.com'
 const AUTH_FILE = '$HOME/.codex/auth.json'
 
 /**
@@ -254,13 +257,13 @@ export function codexHarness(
       if (credential.kind === 'api-key') {
         return [
           {
-            domain: 'api.openai.com',
+            domain: API_DOMAIN,
             headers: { authorization: `Bearer ${credential.secret}` },
           },
         ]
       }
       const { accessToken } = (await subscriptionLogin())!
-      return [{ domain: 'chatgpt.com', headers: { authorization: `Bearer ${accessToken}` } }]
+      return [{ domain: SUBSCRIPTION_DOMAIN, headers: { authorization: `Bearer ${accessToken}` } }]
     },
 
     async prepare(backend) {
@@ -287,7 +290,10 @@ export function codexHarness(
             login = await renewCodexLogin(installed, authDeps())
             await placeAuth(backend, login)
             return [
-              { domain: 'chatgpt.com', headers: { authorization: `Bearer ${login.accessToken}` } },
+              {
+                domain: SUBSCRIPTION_DOMAIN,
+                headers: { authorization: `Bearer ${login.accessToken}` },
+              },
             ]
           },
         }
@@ -380,13 +386,28 @@ function refusalOfMessage(message: string): ProviderRefusal | undefined {
 const CODEX_ERROR_LINE =
   /^(?:(?:ERROR|Error):\s*|\d{4}-\d\d-\d\dT[\d:.]+Z\s+ERROR\s+[\w:]+:\s*)?(?:(\{.*)$|unexpected status\b|HTTP\s+\d{3}\b|exceeded retry limit\b|request failed\b|You['’]ve hit your usage limit)/
 
-/** The hosts Codex talks to: a line that names any other is about a request of someone else (#1074). */
-const PROVIDER_HOST = /^(?:[\w-]+\.)*(?:chatgpt\.com|openai\.com)$/i
-const URL_HOST = /\bhttps?:\/\/([^\s/:"'()]+)/gi
+/** The hosts Codex talks to, its egress rules: a line that names any other is about a request of someone else (#1074). */
+const PROVIDER_DOMAINS = [API_DOMAIN, SUBSCRIPTION_DOMAIN]
+/** A host: dotted labels ending in letters, so a version (`5.1`) or a time (`15:32:00.44Z`) is none, nor a trailing `.`. */
+const HOST = String.raw`(?:[a-z0-9-]+\.)+[a-z]{2,}(?![\w-])`
+const URL_IN_LINE = new RegExp(String.raw`\bhttps?:\/\/(${HOST})?[^\s"'()]*`, 'gi')
+const BARE_HOST = new RegExp(String.raw`(?<![\w.@/-])${HOST}`, 'gi')
+
+function isProviderHost(host: string): boolean {
+  const name = host.toLowerCase()
+  return PROVIDER_DOMAINS.some((domain) => name === domain || name.endsWith(`.${domain}`))
+}
+
+/** The hosts a line names: of each URL its host (never a file of its path), and every host written with no scheme. */
+function hostsOf(line: string): string[] {
+  const urlHosts = [...line.matchAll(URL_IN_LINE)].map(([, host]) => host ?? '')
+  const bare = line.replace(URL_IN_LINE, ' ').match(BARE_HOST) ?? []
+  return [...urlHosts, ...bare]
+}
 
 /** Whether a line names a host that is not the provider's. */
 function namesAnotherHost(line: string): boolean {
-  return [...line.matchAll(URL_HOST)].some(([, host]) => !PROVIDER_HOST.test(host ?? ''))
+  return hostsOf(line).some((host) => !isProviderHost(host))
 }
 
 /** The error types and codes of a provider's error body that refuse the quota or the login. */
