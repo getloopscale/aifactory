@@ -21,7 +21,7 @@ import {
   issuesItem,
   labelItem,
   manifestVersion,
-  providerRefusal,
+  sandboxProviderRefused,
   publishItem,
   publishMode,
   readOf,
@@ -710,25 +710,31 @@ describe('recipe', () => {
 
 describe('a failure that is the sandbox provider refusing', () => {
   it('is an environment failure about credit or spending', () => {
-    expect(providerRefusal({ error: 'the sandbox did not start: Status code 402' })).toBe(true)
-    expect(providerRefusal({ error: '403: team is blocked: spend_limit' })).toBe(true)
-    expect(providerRefusal({ error: '403: team is blocked: credit_exhausted' })).toBe(true)
-    expect(providerRefusal({ error: 'usage limit exceeded' })).toBe(true)
-    expect(providerRefusal({ error: "404: template 'aifactory-sandbox' not found" })).toBe(true)
+    expect(sandboxProviderRefused({ error: 'the sandbox did not start: Status code 402' })).toBe(
+      true,
+    )
+    expect(sandboxProviderRefused({ error: '403: team is blocked: spend_limit' })).toBe(true)
+    expect(sandboxProviderRefused({ error: '403: team is blocked: credit_exhausted' })).toBe(true)
+    expect(sandboxProviderRefused({ error: 'usage limit exceeded' })).toBe(true)
+    expect(sandboxProviderRefused({ error: "404: template 'aifactory-sandbox' not found" })).toBe(
+      true,
+    )
   })
 
   it('is a key the provider does not accept', () => {
-    expect(providerRefusal({ error: 'the sandbox did not start: Status code 401' })).toBe(true)
-    expect(providerRefusal({ error: '401: Invalid API key' })).toBe(true)
+    expect(sandboxProviderRefused({ error: 'the sandbox did not start: Status code 401' })).toBe(
+      true,
+    )
+    expect(sandboxProviderRefused({ error: '401: Invalid API key' })).toBe(true)
   })
 
   it('is not another failure of the environment, of the work, or of the agent quota', () => {
-    expect(providerRefusal({ error: 'GitHub answered 502 reading the issue' })).toBe(false)
-    expect(providerRefusal({ error: 'the checks did not pass' })).toBe(false)
-    expect(providerRefusal({ error: 'usage limit exceeded', quota: true })).toBe(false)
-    expect(providerRefusal({ quota: true })).toBe(false)
-    expect(providerRefusal({ error: "404: template 'invoice' not found" })).toBe(false)
-    expect(providerRefusal(null)).toBe(false)
+    expect(sandboxProviderRefused({ error: 'GitHub answered 502 reading the issue' })).toBe(false)
+    expect(sandboxProviderRefused({ error: 'the checks did not pass' })).toBe(false)
+    expect(sandboxProviderRefused({ error: 'usage limit exceeded', quota: true })).toBe(false)
+    expect(sandboxProviderRefused({ quota: true })).toBe(false)
+    expect(sandboxProviderRefused({ error: "404: template 'invoice' not found" })).toBe(false)
+    expect(sandboxProviderRefused(null)).toBe(false)
   })
 })
 
