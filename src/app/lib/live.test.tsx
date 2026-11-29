@@ -50,6 +50,75 @@ describe('useResource', () => {
   })
 })
 
+describe('answers that arrive out of order', () => {
+  function deferred() {
+    const replies: ((body: unknown, status?: number) => void)[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            replies.push((body, status = 200) =>
+              resolve(new Response(JSON.stringify(body), { status })),
+            )
+          }),
+      ),
+    )
+    return replies
+  }
+
+  it('keeps the newer answer when an older read answers last', async () => {
+    const replies = deferred()
+    const { result } = renderHook(() =>
+      useResource<{ n: number }>('/o', { stream: false, everyMs: 600_000 }),
+    )
+    await waitFor(() => expect(replies).toHaveLength(1))
+    let fresh: Promise<boolean> | undefined
+    act(() => {
+      fresh = result.current.refresh()
+    })
+    await waitFor(() => expect(replies).toHaveLength(2))
+
+    await act(async () => replies[1]!({ n: 2 }))
+    expect(await fresh).toBe(true)
+    expect(result.current.data).toEqual({ n: 2 })
+
+    await act(async () => replies[0]!({ n: 1 }))
+    expect(result.current.data).toEqual({ n: 2 })
+  })
+
+  it('shows no error from an older read once a newer one answered', async () => {
+    const replies = deferred()
+    const { result } = renderHook(() =>
+      useResource<{ n: number }>('/p', { stream: false, everyMs: 600_000 }),
+    )
+    await waitFor(() => expect(replies).toHaveLength(1))
+    act(() => result.current.reload())
+    await waitFor(() => expect(replies).toHaveLength(2))
+    await act(async () => replies[1]!({ n: 2 }))
+    await act(async () => replies[0]!({ error: 'boom', message: 'boom' }, 500))
+    expect(result.current.error).toBeUndefined()
+    expect(result.current.data).toEqual({ n: 2 })
+  })
+
+  it('says a refresh that failed did not bring fresh data', async () => {
+    const replies = deferred()
+    const { result } = renderHook(() =>
+      useResource<{ n: number }>('/q', { stream: false, everyMs: 600_000 }),
+    )
+    await waitFor(() => expect(replies).toHaveLength(1))
+    await act(async () => replies[0]!({ n: 1 }))
+    let fresh: Promise<boolean> | undefined
+    act(() => {
+      fresh = result.current.refresh()
+    })
+    await waitFor(() => expect(replies).toHaveLength(2))
+    await act(async () => replies[1]!({ error: 'boom', message: 'boom' }, 500))
+    expect(await fresh).toBe(false)
+    expect(result.current.data).toEqual({ n: 1 })
+  })
+})
+
 describe('onStreamOpen', () => {
   it('fires each time the shared stream connects, and stops after its cleanup', () => {
     const sources: { onopen?: () => void; onmessage?: unknown; close: () => void }[] = []

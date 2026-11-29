@@ -84,6 +84,11 @@ export type Resource<T> = {
   /** True when the API said nobody is signed in. */
   signedOut: boolean
   reload: () => void
+  /**
+   * Reads again and resolves once what the page holds is at least as new as this read: `true` then,
+   * `false` when the read failed or the resource left the page.
+   */
+  refresh: () => Promise<boolean>
 }
 
 /**
@@ -103,21 +108,31 @@ export function useResource<T>(
   const [error, setError] = useState<string>()
   const [signedOut, setSignedOut] = useState(false)
   const alive = useRef(true)
+  // Every read is numbered, and an answer older than the one already shown is dropped: a slow poll that
+  // started before a save must not put back what the save replaced.
+  const asked = useRef(0)
+  const shown = useRef(0)
 
-  const reload = useCallback(() => {
-    get<T>(path)
-      .then((value) => {
-        if (!alive.current) return
-        setData(value)
-        setError(undefined)
-        setSignedOut(false)
-      })
-      .catch((e: unknown) => {
-        if (!alive.current) return
-        if (e instanceof ApiError && (e.status === 403 || e.status === 401)) setSignedOut(true)
-        else setError(e instanceof Error ? e.message : String(e))
-      })
+  const refresh = useCallback(async (): Promise<boolean> => {
+    const mine = ++asked.current
+    try {
+      const value = await get<T>(path)
+      if (!alive.current) return false
+      if (mine < shown.current) return true
+      shown.current = mine
+      setData(value)
+      setError(undefined)
+      setSignedOut(false)
+      return true
+    } catch (e: unknown) {
+      if (!alive.current || mine < shown.current) return false
+      if (e instanceof ApiError && (e.status === 403 || e.status === 401)) setSignedOut(true)
+      else setError(e instanceof Error ? e.message : String(e))
+      return false
+    }
   }, [path])
+
+  const reload = useCallback(() => void refresh(), [refresh])
 
   useEffect(() => {
     alive.current = true
@@ -144,5 +159,5 @@ export function useResource<T>(
     }
   }, [reload, only, everyMs, stream])
 
-  return { data, error, signedOut, reload }
+  return { data, error, signedOut, reload, refresh }
 }
