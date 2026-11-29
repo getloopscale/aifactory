@@ -9,8 +9,8 @@ import { outcome, type Facts } from './transitions'
 
 /**
  * Why a job of one attempt that was delivered again ends without doing its work. LoopZero's `dequeue` takes a
- * job whose lease lapsed again whatever its `max_attempts` (only `nack` compares them; to be filed on
- * getloopscale/loopzero), so a job that declares `maxAttempts: 1` reads `attempt` itself.
+ * job whose lease lapsed again whatever its `max_attempts` (only `nack` compares them:
+ * getloopscale/loopzero#11), so a job that declares `maxAttempts: 1` reads `attempt` itself.
  */
 export const WORKER_STOPPED = 'the worker that ran this job stopped'
 
@@ -62,10 +62,10 @@ export async function failStoppedTask(
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(task).where(eq(task.id, taskId)).for('update')
     if (!row) return { status: 'skipped', reason: `task ${taskId} does not exist` }
-    const waiting = job.sha ? (await mergeDetailOf(tx as never, taskId))?.sha : undefined
+    const waiting = job.sha ? (await mergeDetailOf(tx, taskId))?.sha : undefined
     const decided = decideStopped(row, job, waiting)
     if (decided.status === 'failed') {
-      await enterStage(tx as never, taskId, 'failed', {
+      await enterStage(tx, taskId, 'failed', {
         failedAt: row.stage,
         error: WORKER_STOPPED,
         job: job.job,
