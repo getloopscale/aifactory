@@ -1,6 +1,7 @@
 import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
 
 import type { CodePullRequestResponse, CodeSession } from '../../shared/code'
+import type { GithubStep } from '../factory/credential-renewal'
 import { errorMessage } from '../factory/error-message'
 import { isForbiddenPath } from '../factory/harness'
 import { validBranch } from '../factory/repo-config'
@@ -27,10 +28,14 @@ export type PullRequestDeps = {
   installationToken(repository: string): Promise<{ token: string }>
   /** The branch the pull request goes into: the repository's integration branch. */
   integrationBranchOf(repository: string): Promise<string>
-  /** The checkout of the session: the running one, or one restored for the call. `release` puts it away. */
-  workspace(
-    session: CodeSession,
-  ): Promise<{ workspace: Pick<Workspace, 'backend' | 'repoDir'>; release(): Promise<void> }>
+  /**
+   * The checkout of the session: the running one, or one restored for the call. `release` puts it away. `online`
+   * attaches the GitHub credential to its firewall for one git step, the fetch or the push, and takes it off after.
+   */
+  workspace(session: CodeSession): Promise<{
+    workspace: Pick<Workspace, 'backend' | 'repoDir'> & { online: GithubStep }
+    release(): Promise<void>
+  }>
   /** The session as it is now, read while the lock is held. */
   session(id: string): Promise<CodeSession | undefined>
   /** Runs `work` while no turn of the session is claimed and no other pull request is opened for it. */
@@ -118,8 +123,8 @@ async function open(
   }
   const { workspace, release } = await deps.workspace(session)
   try {
-    const { backend, repoDir } = workspace
-    const paths = await changedPaths(backend, repoDir, base)
+    const { backend, repoDir, online } = workspace
+    const paths = await online(() => changedPaths(backend, repoDir, base))
     const forbidden = paths.find(isForbiddenPath)
     if (forbidden) {
       throw new PullRequestRefused(
@@ -137,7 +142,7 @@ async function open(
       await git(backend, repoDir, `commit -q -F ${COMMIT_MESSAGE}`)
     }
     const send = `${GIT} -C ${shellEscapePosix(repoDir)} push origin HEAD:refs/heads/${shellEscapePosix(session.workBranch)}`
-    await pushWithRetry(backend, send, deps.pushRetryDelayMs ?? 5_000)
+    await online(() => pushWithRetry(backend, send, deps.pushRetryDelayMs ?? 5_000))
     const { token } = await deps.installationToken(session.repository)
     const pull = await deps.github.openPullRequest(session.repository, token, {
       head: session.workBranch,

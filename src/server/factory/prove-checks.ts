@@ -6,7 +6,7 @@ import { DEFAULT_CHECK_MS, fitToSession } from './agent-time'
 import { ensureBranches, integrationBranch } from './branches'
 import { cloneRepository } from './clone'
 import { prepareDeclaredPackageManager } from './package-manager'
-import { githubEgress, renewGithubCredential } from './credential-renewal'
+import { dropGithubCredential, githubEgress } from './credential-renewal'
 import { DEFAULT_CHECKS, runChecks, type CheckResult, type CheckSpec } from './evidence'
 import { withRecipe, type Recipe } from './recipe'
 import type { RepoConfig } from './repo-config'
@@ -164,7 +164,7 @@ export async function proveChecks(
     { domain: 'registry.npmjs.org' },
     ...config.egress.map((domain) => ({ domain })),
   ]
-  const started = await createIsolatedSandbox(deps.sandbox, {
+  const sandbox = await createIsolatedSandbox(deps.sandbox, {
     owner: { owner: 'prove-checks', repository: fullName },
     timeoutMs: fitToSession(
       { sandboxMs: deps.sandboxMs ?? PROOF_SANDBOX_MS },
@@ -174,18 +174,16 @@ export async function proveChecks(
     ...(config.sandboxImage ? { image: config.sandboxImage } : {}),
     egress,
   })
-  let sandbox = started
   try {
-    // The checks may outlast the hour a token does, and one of them may fetch from GitHub: renew it as a run does.
-    sandbox = renewGithubCredential(started, egress, {
-      mint: async () => (await deps.github.installationToken(fullName)).token,
-      onToken: () => {},
-    })
+    // Refused before the clone, so no check ever runs in a sandbox that keeps the credential.
+    if (!sandbox.updateEgress) await dropGithubCredential(sandbox, egress)
     const { repoDir } = await cloneRepository(sandbox.backend, {
       repoUrl: `https://github.com/${fullName}.git`,
       ref: integration,
       instanceId: PROOF_INSTANCE,
     })
+    // The clone was the one step that needed GitHub: the owner's commands run with no credential on the firewall.
+    await dropGithubCredential(sandbox, egress)
     await prepareDeclaredPackageManager(sandbox.backend, repoDir)
     const sha = (await must(sandbox.backend, `git -C ${repoDir} rev-parse HEAD`)).stdout.trim()
     const run = async (list: CheckSpec[]) =>
