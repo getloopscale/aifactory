@@ -1,3 +1,4 @@
+import { fromMarkdown } from 'mdast-util-from-markdown'
 import { describe, expect, it } from 'vitest'
 
 import type { externalReview } from '../db/schema'
@@ -84,6 +85,56 @@ describe('plain: a public comment carries no live markdown', () => {
   it('still keeps mentions from notifying', () => {
     expect(plain('@owner')).toBe('@\u200bowner')
   })
+  it('breaks a www address after an underscore', () => {
+    inert('_www.evil.example and x_WWW.evil.example')
+  })
+  it('breaks GitHub references and commit hashes', () => {
+    const out = inert(`#123, owner/repo#45, GH-678, gh-9 and ${'abcdef0'.repeat(5)} and 1a2b3c4`)
+    expect(out).not.toMatch(/#\d/)
+    expect(out).not.toMatch(/gh-\d/i)
+    expect(out).not.toMatch(/[0-9a-f]{7}/i)
+  })
+  it('escapes character entities, so none is read', () => {
+    const out = plain('&lt;img&gt; &#64;owner &#x40;x &amp;')
+    expect(out).toContain('&amp;lt;img&amp;gt;')
+    expect(out).not.toMatch(/&(?!amp;)/)
+  })
+  it('opens no code fence', () => {
+    const out = plain('```js\n~~~\n````\n')
+    expect(out).not.toMatch(/```|~~~/)
+  })
+})
+
+describe('reviewBody: text cannot take the sections into a code block', () => {
+  type Node = { type: string; value?: string; children?: Node[] }
+  const text = (n: Node): string => n.value ?? (n.children ?? []).map(text).join('')
+  const codeText = (n: Node): string[] =>
+    n.type === 'code' || n.type === 'inlineCode'
+      ? [n.value ?? '']
+      : (n.children ?? []).flatMap(codeText)
+
+  for (const fence of ['```', '~~~', '    ```', '````md']) {
+    it(`keeps Checks, Findings and the no-approval sentence outside a block opened by ${fence.trim()}`, () => {
+      const body = reviewBody({
+        sha: 'd'.repeat(40),
+        verdict: {
+          verdict: 'changes',
+          summary: `Looks fine.\n\n${fence}\n`,
+          findings: [{ severity: 'minor', file: 'a.ts', issue: `${fence} again` }],
+        },
+        checks: [{ name: `${fence}test`, passed: true, timedOut: false }],
+      })
+      const tree = fromMarkdown(body) as Node
+      const code = codeText(tree).join('\n')
+      for (const words of ['Checks', 'Findings', 'not an approval']) {
+        expect(code).not.toContain(words)
+      }
+      const top = (tree.children ?? []).map(text)
+      expect(top).toContain('Checks')
+      expect(top).toContain('Findings')
+      expect(top.at(-1)).toContain('not an approval')
+    })
+  }
 })
 
 describe('pullRequestReviewPrompt', () => {
