@@ -1,5 +1,5 @@
 import { Inbox, Maximize2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
 import type { InboxItem } from '../../shared/panel'
@@ -45,9 +45,23 @@ export default function InboxPage() {
   const filtered = (all?.length ?? 0) > FILTER_FROM && kinds.length > 1
   const items = only && filtered ? all?.filter((item) => item.kind === only) : all
   const beside = useWidth() === 'expanded'
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   // Beside the list, the task the owner picked, or the first one: there is always something to decide on.
-  const open = beside ? Number(params.get('task')) || items?.[0]?.task.id : undefined
+  const first = items?.[0]?.task.id
+  const picked = Number(params.get('task')) || undefined
+  const open = beside ? (picked ?? first) : undefined
+  // The first one goes into the address once, so it stays open when it leaves the list (#892).
+  useEffect(() => {
+    if (!beside || picked !== undefined || first === undefined) return
+    setParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.set('task', String(first))
+        return next
+      },
+      { replace: true },
+    )
+  }, [beside, picked, first, setParams])
   const count = filtered && only ? items?.length : all?.length
   return (
     <div
