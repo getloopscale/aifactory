@@ -1,0 +1,78 @@
+import { eq } from 'drizzle-orm'
+import { migrate } from 'drizzle-orm/node-postgres/migrator'
+import { getStorageManager } from '@getloopscale/loopzero/server/storage'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+import { getDb, getPool, readDatabaseUrl } from '../db'
+import { storageFromUrl } from '../db/config'
+import { ingress, question, task } from '../db/schema'
+
+import { freeSnapshot } from './waiting'
+
+beforeAll(async () => {
+  getStorageManager().configure(storageFromUrl(readDatabaseUrl()))
+  await migrate(getDb(), { migrationsFolder: 'drizzle' })
+})
+beforeEach(async () => {
+  await getPool().query('truncate table question, task, ingress restart identity cascade')
+})
+afterAll(() => getStorageManager().dispose())
+
+const TTL = 86_400_000
+const ASKED = new Date('2026-11-01T00:00:00Z')
+
+/** A cancelled task's question that holds `snapshotId`. */
+async function seed(snapshotId: string) {
+  const db = getDb()
+  const [i] = await db
+    .insert(ingress)
+    .values({
+      deliveryId: 'd-1',
+      event: 'issues',
+      payload: {},
+      outcome: 'task_created',
+      code: 'issue_labeled',
+      reason: 'r',
+    })
+    .returning({ id: ingress.id })
+  const [t] = await db
+    .insert(task)
+    .values({
+      ingressId: i.id,
+      repository: 'paulo/app',
+      issueNumber: 1,
+      issueTitle: 'Issue 1',
+      stage: 'cancelled',
+    })
+    .returning({ id: task.id })
+  const [q] = await db
+    .insert(question)
+    .values({
+      taskId: t.id,
+      body: 'Which?',
+      commentId: 'c1',
+      askedAt: ASKED,
+      snapshotId,
+      costUsd: 0,
+    })
+    .returning()
+  return q
+}
+
+const snapshotOf = async (id: number) =>
+  (await getDb().select().from(question).where(eq(question.id, id)))[0]?.snapshotId
+
+describe('freeSnapshot', () => {
+  it('clears the snapshot it deleted', async () => {
+    const q = await seed('snap-old')
+    await freeSnapshot({ db: getDb(), deleteSnapshot: async () => {}, ttlMs: TTL }, q, new Date())
+    expect(await snapshotOf(q.id)).toBeNull()
+  })
+
+  it('leaves a snapshot stored since the question was read', async () => {
+    const q = await seed('snap-old')
+    await getDb().update(question).set({ snapshotId: 'snap-new' }).where(eq(question.id, q.id))
+    await freeSnapshot({ db: getDb(), deleteSnapshot: async () => {}, ttlMs: TTL }, q, new Date())
+    expect(await snapshotOf(q.id)).toBe('snap-new')
+  })
+})

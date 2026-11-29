@@ -164,6 +164,9 @@ describe('the inbox', () => {
 
   it('opens another task the owner picks', async () => {
     const { at } = wide()
+    // The first task goes into the address in an effect after the list renders. A click before that effect ran
+    // was undone by it, which failed this test on a slow runner.
+    await waitFor(() => expect(at.search).toBe('?task=1'))
     fireEvent.click(await screen.findByText('Task 2'))
     expect(at.search).toBe('?task=2')
     expect(await pane()).toBe('pane of 2')

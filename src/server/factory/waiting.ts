@@ -171,7 +171,7 @@ export async function pollAnswers(deps: PollDeps): Promise<PollResult> {
   for (const { q, stage, repository, issueNumber } of open) {
     const expired = now.getTime() - q.askedAt.getTime() > deps.ttlMs
     if (stage === 'cancelled') {
-      if (expired) await freeSnapshot(deps, q)
+      if (expired) await freeSnapshot(deps, q, now)
       continue
     }
     if (expired) {
@@ -186,7 +186,7 @@ export async function pollAnswers(deps: PollDeps): Promise<PollResult> {
         if (q.snapshotId) await deps.deleteSnapshot?.(q.snapshotId).catch(() => {})
         result.expired.push(q.id)
       } else if ((await stageOf(deps.db, q.taskId)) === 'cancelled') {
-        await freeSnapshot(deps, q)
+        await freeSnapshot(deps, q, now)
       }
       continue
     }
@@ -216,21 +216,49 @@ async function stageOf(db: Database, taskId: number): Promise<string | undefined
   return row?.stage
 }
 
+/** How long after its question expired a cancelled task's snapshot is still tried, once per pass, before it is forgotten. */
+export const SNAPSHOT_DELETE_GRACE_MS = 60 * 60_000
+
 /**
- * Frees the snapshot of an expired question whose task was cancelled: nothing resumes it. The question forgets
- * it only once the snapshot is deleted, so a delete that fails is tried again on the next pass.
+ * Frees the snapshot of an expired question whose task was cancelled: nothing resumes it. A provider answers a
+ * delete of a snapshot that no longer exists as done. A delete that fails is tried again on the next pass of
+ * `poll-answers`, so a passing failure of the provider is cured, until the question expired
+ * `SNAPSHOT_DELETE_GRACE_MS` ago: then its last error is logged with the task and the snapshot, and the question
+ * forgets the snapshot all the same, so it is not called again every minute with no end (#1043).
  */
-async function freeSnapshot(deps: PollDeps, q: typeof question.$inferSelect): Promise<void> {
-  if (!q.snapshotId || !deps.deleteSnapshot) return
-  const deleted = await deps.deleteSnapshot(q.snapshotId).then(
-    () => true,
-    () => false,
-  )
-  if (!deleted) return
+export async function freeSnapshot(
+  deps: Pick<PollDeps, 'db' | 'deleteSnapshot' | 'ttlMs'>,
+  q: Pick<typeof question.$inferSelect, 'id' | 'taskId' | 'snapshotId' | 'askedAt'>,
+  now: Date,
+  log: (line: string) => void = (line) => console.warn(line),
+): Promise<void> {
+  const { snapshotId } = q
+  if (!snapshotId || !deps.deleteSnapshot) return
+  let failed = false
+  let lastError: unknown
+  try {
+    await deps.deleteSnapshot(snapshotId)
+  } catch (error) {
+    failed = true
+    lastError = error
+  }
+  if (failed) {
+    const expiredFor = now.getTime() - q.askedAt.getTime() - deps.ttlMs
+    if (expiredFor < SNAPSHOT_DELETE_GRACE_MS) return
+    log(
+      JSON.stringify({
+        event: 'snapshot_delete_failed',
+        taskId: q.taskId,
+        questionId: q.id,
+        snapshotId,
+        error: String(lastError),
+      }),
+    )
+  }
   await deps.db
     .update(question)
     .set({ snapshotId: null })
-    .where(and(eq(question.id, q.id), eq(question.snapshotId, q.snapshotId)))
+    .where(and(eq(question.id, q.id), eq(question.snapshotId, snapshotId)))
 }
 
 /** The ids of the comments the coordinator answered this question with, from what it recorded. */
