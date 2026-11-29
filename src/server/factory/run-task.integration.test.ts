@@ -41,7 +41,12 @@ import {
   readsHistory,
   WEAKENED_TEST,
 } from '../../test/diverged-repository'
-import { FakeGithub, type FakeCheckRun, type FakePullRequest } from '../../test/fake-github'
+import {
+  FakeGithub,
+  githubAnswered,
+  type FakeCheckRun,
+  type FakePullRequest,
+} from '../../test/fake-github'
 import { knowledgeRules } from '../knowledge/prompt'
 import type { KnowledgeSource } from '../knowledge/source'
 import type { NewGap, NewNote } from '../knowledge/store'
@@ -6316,6 +6321,37 @@ describe('release', () => {
     ])
   })
 
+  it('decides between changesets and its own tag at the head it pins, when develop moves before the pull request is read (#812)', async () => {
+    const id = await delivered()
+    onDevelop({ changesets: ['config.json', 'README.md'] })
+    const moved = 'd'.repeat(40)
+    githubApi.before(
+      'findPullRequest',
+      (_call, on) => {
+        on.heads.set('develop', moved)
+        on.files(moved, {
+          '.changeset/config.json': '{}',
+          '.changeset/README.md': NAMED_CHANGESET,
+          '.changeset/brave-fox.md': NAMED_CHANGESET,
+        })
+        on.compare('main', moved, [added('.changeset/brave-fox.md')])
+      },
+      { once: true },
+    )
+    repo().tags.add('v1.2.3')
+
+    const result = await release(dependencies(), id, { bump: 'minor', actor: 'human' })
+
+    expect(result).toMatchObject({ tag: undefined, publishing: 'changesets' })
+    expect(githubApi.callsTo('mergePullRequest').at(-1)?.[1]).toBe(moved)
+    expect(githubApi.callsTo('listDirectory')).toContainEqual(['.changeset', moved])
+    expect(githubApi.callsTo('changedFiles')).toContainEqual(['main', moved])
+    expect(seen.releases.filter((r) => !r.prerelease)).toEqual([])
+    expect(await getDb().select().from(publication)).toMatchObject([
+      { taskId: id, status: 'waiting' },
+    ])
+  })
+
   it('counts a changeset a failed publication left on the release branch: a publication waits and no tag is made', async () => {
     const id = await delivered()
     onDevelop({ changesets: ['config.json', 'README.md', 'brave-fox.md'] })
@@ -6671,6 +6707,37 @@ describe('release', () => {
       await getDb().select().from(stageEvent).where(eq(stageEvent.stage, 'released'))
     )[0]
     expect(released.detail).toMatchObject({ mergeSha: 'merge0002' })
+    // Nothing was published, so the next release that contains its merge carries it (#810).
+    expect(await getDb().select().from(publication)).toMatchObject([
+      { taskId: id, kind: 'own_tag', status: 'failed', promotedSha: 'merge0002' },
+    ])
+  })
+
+  it('releases, with the next release of the repository, the task whose tag could not be created after the merge (#810)', async () => {
+    const id = await delivered()
+    repo().tags.add('v1.2.3')
+    githubApi.fail('createRelease', githubAnswered(502, 'creating the release v1.2.4'), {
+      when: (input) => !input.prerelease,
+      times: 1,
+    })
+
+    const first = await release(dependencies(), id, { bump: 'patch', actor: 'human' })
+
+    expect(first).toMatchObject({ tag: undefined, mergeSha: 'merge0002' })
+    expect(first.releaseError).toContain('502')
+    expect((await deliveries(id)).filter((d) => d.kind === 'release')).toEqual([])
+    expect(seen.closed).toEqual([])
+
+    const next = await resolvedWork(10, 'res0001')
+    const withIssues = { ...dependencies(), fetchIssue: openIssue }
+    const second = await release(withIssues, next, { bump: 'patch', actor: 'human' })
+
+    expect(second).toMatchObject({ tag: 'v1.2.4', mergeSha: 'merge0003' })
+    expect((await deliveries(id)).filter((d) => d.kind === 'release')).toMatchObject([
+      { tag: 'v1.2.4', sha: 'merge0003', actor: 'human' },
+    ])
+    expect(seen.closed).toContain(7)
+    expect(await stageOf(id)).toBe('released')
   })
 
   describe('into a release branch that requires status checks', () => {
