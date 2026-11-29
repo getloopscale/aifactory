@@ -52,7 +52,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await getPool().query(JOBS)
   await getPool().query(
-    'truncate table setting, line_incident, sandbox_lease, finding, agent_run, watch, delivery, decision, question, review, evidence, stage_event, task, ingress, loopzero_jobs restart identity cascade',
+    'truncate table code_session, setting, line_incident, sandbox_lease, finding, agent_run, watch, delivery, decision, question, review, evidence, stage_event, task, ingress, loopzero_jobs restart identity cascade',
   )
 })
 afterAll(() => getStorageManager().dispose())
@@ -488,7 +488,8 @@ describe('snapshots nothing needs', () => {
         }),
       ).toEqual(['orphaned:snapshot:snap-freed'])
     } finally {
-      await getDb().delete(codeSession)
+      // Other suites leave events that reference a session, so a plain delete of the sessions is refused.
+      await getPool().query('truncate table code_session cascade')
     }
   })
 })
