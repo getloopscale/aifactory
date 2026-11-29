@@ -31,7 +31,14 @@ export class FakeBackend extends SandboxBackend {
   async execute(command: string) {
     this.commands.push(command)
     const reply = this.answer(command) ?? {}
-    return { stdout: '', stderr: '', exitCode: 0, timedOut: false, ...reply }
+    return { stdout: this.measured(command), stderr: '', exitCode: 0, timedOut: false, ...reply }
+  }
+
+  /** What `wc -c < <path>` prints for a file `downloads` holds, so a measure before a download agrees with it. */
+  private measured(command: string): string {
+    const path = /wc -c < (\S+)$/.exec(command)?.[1]
+    const bytes = path === undefined ? undefined : this.downloads.get(path)
+    return bytes ? `${bytes.length}\n` : ''
   }
 
   async uploadFile(path: string, content: string | Buffer) {

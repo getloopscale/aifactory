@@ -24,7 +24,7 @@ export default defineJob('resume-task', {
     const deps = await jobDeps(input.taskId)
 
     await withLeaseHeartbeat(extendLease, async () => {
-      const result = await resumeTask(deps, input.taskId, signal)
+      const result = await resumeTask(deps, input.taskId, input.questionId, signal)
       if (result.status === 'held') {
         await holdJobForTerminal({ name: 'resume-task', input, taskId: input.taskId })
         return

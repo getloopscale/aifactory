@@ -44,7 +44,7 @@ function setup(changed: string[], dirty = true) {
         url: `https://github.com/acme/app/pull/${pulls.size + 1}`,
       }
       pulls.set(pull.head, known)
-      return { ...known, draft: true }
+      return { ...known, draft: true, baseRef: 'workspace', headRepo: 'acme/app' }
     },
   )
   const between = vi.fn(async (_repo: string, _token: string, head: string, _base: string) =>

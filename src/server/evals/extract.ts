@@ -80,6 +80,7 @@ export type CaseSources = {
     egress: string[]
     fixes?: string[]
     integrationChecks?: CheckSpec[]
+    riskPatterns?: string[]
   }>
 }
 
@@ -100,6 +101,7 @@ export async function toCase(candidate: Candidate, sources: CaseSources): Promis
     checks: candidate.checks,
     ...(config.fixes?.length ? { fixes: config.fixes } : {}),
     ...(config.integrationChecks?.length ? { integrationChecks: config.integrationChecks } : {}),
+    ...(config.riskPatterns?.length ? { riskPatterns: config.riskPatterns } : {}),
     egress: config.egress,
     original: {
       taskId: candidate.taskId,

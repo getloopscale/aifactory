@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { attachesGithubCredential } from '../factory/credential-renewal'
 import { FakeSandbox } from '../factory/fake-sandbox'
 import type { CodingHarness } from '../factory/harness'
-import type { EgressRule } from '../factory/sandbox'
+import type { EgressRule, StopOptions } from '../factory/sandbox'
 
 import {
   closeWorkspace,
@@ -53,6 +53,32 @@ function setup(store: Partial<WorkspaceStore> = {}) {
     },
   }
   return { sandbox, deps, installationToken, saveSnapshot, saveDiff }
+}
+
+/**
+ * A provider that frees the snapshot a sandbox was restored from once it stops, as E2B does, unless the stop
+ * says to keep it; `existing` is what is left of `snap-9`, the session's snapshot.
+ */
+function freesOrigin(provider: FakeSandbox, failSnapshot = false) {
+  const state = { existing: true }
+  const restore = provider.restore.bind(provider)
+  provider.restore = async (snapshotId, spec) => {
+    const sandbox = await restore(snapshotId, spec)
+    const free = (options?: StopOptions) => {
+      if (!options?.keepOrigin) state.existing = false
+    }
+    return {
+      ...sandbox,
+      stop: async (options) => (await sandbox.stop(options), free(options)),
+      snapshot: async () => {
+        if (failSnapshot) throw new Error('snapshot refused')
+        const id = await sandbox.snapshot!()
+        free()
+        return id
+      },
+    }
+  }
+  return state
 }
 
 describe('openWorkspace', () => {
@@ -149,6 +175,17 @@ describe('openWorkspace', () => {
     await expect(openWorkspace({ ...deps, sandbox: failing }, session)).rejects.toThrow()
     expect(failing.stopped).toBe(1)
   })
+
+  it('keeps the snapshot it restored from when the opening fails', async () => {
+    const { deps } = setup()
+    const failing = new FakeSandbox((c) => (c.includes('rev-parse') ? { exitCode: 1 } : undefined))
+    const origin = freesOrigin(failing)
+    await expect(
+      openWorkspace({ ...deps, sandbox: failing }, { ...session, snapshotId: 'snap-9' }),
+    ).rejects.toThrow()
+    expect(failing.stopped).toBe(1)
+    expect(origin.existing).toBe(true)
+  })
 })
 
 describe('closeWorkspace', () => {
@@ -198,6 +235,26 @@ describe('closeWorkspace', () => {
     const workspace = await openWorkspace(deps, session)
     await expect(closeWorkspace(deps, session, workspace)).rejects.toThrow('db down')
     expect(sandbox.stopped).toBe(1)
+  })
+
+  it('keeps the snapshot it restored from when the new snapshot fails', async () => {
+    const { sandbox, deps, saveSnapshot } = setup()
+    const origin = freesOrigin(sandbox, true)
+    const restored = { ...session, snapshotId: 'snap-9' }
+    const workspace = await openWorkspace(deps, restored)
+    await expect(closeWorkspace(deps, restored, workspace)).rejects.toThrow('snapshot refused')
+    expect(sandbox.stopped).toBe(1)
+    expect(saveSnapshot).not.toHaveBeenCalled()
+    expect(origin.existing).toBe(true)
+  })
+
+  it('frees the snapshot it restored from once the new one is saved', async () => {
+    const { sandbox, deps } = setup()
+    const origin = freesOrigin(sandbox)
+    const restored = { ...session, snapshotId: 'snap-9' }
+    const workspace = await openWorkspace(deps, restored)
+    await expect(closeWorkspace(deps, restored, workspace)).resolves.toBe('snap-1')
+    expect(origin.existing).toBe(false)
   })
 })
 

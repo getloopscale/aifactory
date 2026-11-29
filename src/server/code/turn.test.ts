@@ -10,8 +10,11 @@ import {
 import { ClaudeStreamBackend, FakeSandbox, type ClaudeScript } from '../factory/fake-sandbox'
 import { claudeCodeHarness, RESULT_QUIET_MS } from '../factory/harness-claude'
 import type { CodingHarness, HarnessInput, HarnessResult } from '../factory/harness'
+import type { StopOptions } from '../factory/sandbox'
 
-import { transition, type CodeTransitionEvent } from './transitions'
+import { acceptedPlanMessage } from '../agents/prompts/code-plan'
+
+import { planAnswerOutcome, transition, type CodeTransitionEvent } from './transitions'
 import { runTurn, type TurnDeps, type TurnStore } from './turn'
 
 function memory(mode: CodeMode = 'code', extra: Partial<CodeSession> = {}) {
@@ -41,13 +44,39 @@ function memory(mode: CodeMode = 'code', extra: Partial<CodeSession> = {}) {
     return event
   }
   add('user_message', 'do it')
+  /** The keys of the `code-turn` jobs in the queue: like LoopZero, a key that is there already inserts nothing. */
+  const jobs: string[] = []
+  const enqueue = (key: string) => {
+    if (!jobs.includes(key)) jobs.push(key)
+  }
+  let settled = 0
+  /** Like `unansweredMessage`: the answer to a plan first, then the oldest message no `turn:` marker names. */
+  const unanswered = () => {
+    const taken = new Set(events.filter((e) => e.kind === 'state').map((e) => e.content))
+    const open = events.filter((e) => e.kind === 'user_message' && !taken.has(`turn:${e.seq}`))
+    const answersPlan = (e: CodeEvent) => {
+      const before = events[e.seq - 2]
+      return before?.kind === 'state' && /^plan:.*:(accept|revise)$/.test(before.content)
+    }
+    return open.find(answersPlan) ?? open[0]
+  }
+  /** Like `queuePending`: queued with a job of its own key for a message no turn took, else `state`. */
+  const settle = (state: CodeSession['state']) => {
+    session.state = state
+    const next = transition(state, 'message')
+    if (unanswered() && next.action === 'move') {
+      session.state = next.state
+      enqueue(`after-${++settled}`)
+    }
+  }
   const store: TurnStore = {
     async claim() {
       if (session.state === 'starting' || session.state === 'running') return { kind: 'busy' }
+      const message = unanswered()
       const out = transition(session.state, 'turn_started')
-      if (out.action !== 'move') return { kind: 'nothing' }
+      if (!message || out.action !== 'move') return { kind: 'nothing' }
       session.state = out.state
-      return { kind: 'claimed', session: { ...session }, message: events[0]! }
+      return { kind: 'claimed', session: { ...session }, message }
     },
     async append(_id, e) {
       return add(e.kind, e.content, e.tool ?? null)
@@ -56,29 +85,44 @@ function memory(mode: CodeMode = 'code', extra: Partial<CodeSession> = {}) {
       const out = transition(session.state, event)
       if (out.action === 'move') session.state = out.state
     },
-    async end() {
-      const out = transition(session.state, 'turn_ended')
-      if (out.action !== 'move') return
-      session.state = out.state
+    async end(_id, ending = 'turn_ended') {
       // Like `endTurn`: a message no pass took is queued for the next turn.
-      const taken = new Set(events.filter((e) => e.kind === 'state').map((e) => e.content))
-      const waiting = events.some((e) => e.kind === 'user_message' && !taken.has(`turn:${e.seq}`))
-      const next = transition(session.state, 'message')
-      if (waiting && next.action === 'move') session.state = next.state
+      const out = transition(session.state, ending)
+      if (out.action === 'move') settle(out.state)
     },
     async stopRequested() {
       return control.stop
     },
     async pending() {
-      const taken = new Set(events.filter((e) => e.kind === 'state').map((e) => e.content))
-      return events.find((e) => e.kind === 'user_message' && !taken.has(`turn:${e.seq}`))
+      return unanswered()
     },
     async saveAgentSession(_id, agentSessionId, harness) {
       session.agentSessionId = agentSessionId
       session.agentSessionHarness = harness
     },
   }
-  return { session, events, store, control }
+  /** Like `sendMessage`: stored unanswered, and queued under its own seq unless a turn runs. */
+  const send = (text: string) => {
+    const out = transition(session.state, 'message')
+    if (out.action !== 'move') throw new Error(out.reason)
+    const event = add('user_message', text)
+    if (session.state !== 'running') enqueue(String(event.seq))
+    session.state = out.state
+    return event
+  }
+  /** Like `answerPlan` for the last plan. */
+  const answer = (kind: 'accept' | 'reject') => {
+    const plan = [...events].reverse().find((e) => e.kind === 'plan')!
+    const out = planAnswerOutcome(session.state, kind)
+    if (out.action !== 'move') throw new Error(out.reason)
+    add('state', `plan:${plan.seq}:${kind}`)
+    if (kind === 'reject') return settle(out.state)
+    const event = add('user_message', acceptedPlanMessage(plan.content))
+    session.mode = 'code'
+    session.state = out.state
+    enqueue(String(event.seq))
+  }
+  return { session, events, store, control, jobs, send, answer }
 }
 
 /** What the workspace answers: one changed file, and the checkout's path. */
@@ -323,6 +367,130 @@ describe('runTurn controls', () => {
   })
 })
 
+/** Runs the queue like a worker: a job keeps its key while its turn runs and is deleted once it is acknowledged. */
+async function drain(t: ReturnType<typeof setup>, limit = 10) {
+  const ran: string[] = []
+  while (t.jobs.length > 0 && ran.length < limit) {
+    const key = t.jobs[0]!
+    ran.push(key)
+    await runTurn(t.deps, 's1')
+    t.jobs.splice(t.jobs.indexOf(key), 1)
+  }
+  return ran
+}
+
+const prompts = (t: ReturnType<typeof setup>) =>
+  [...t.run.mock.calls.map((c) => c[1]), ...t.resume.mock.calls.map((c) => c[2])].map(
+    (input) => input.prompt,
+  )
+
+const answered = (t: ReturnType<typeof setup>, content: string) => {
+  const event = t.events.find((e) => e.kind === 'user_message' && e.content === content)!
+  return t.events.some((e) => e.kind === 'state' && e.content === `turn:${event.seq}`)
+}
+
+describe('runTurn queue (#861)', () => {
+  it('answers B and C and ends idle when C queues the job that claims B', async () => {
+    // 1-2. B arrived during a turn that failed, and was left with no job: the state a failure left before #861.
+    const t = setup('code', (input) => ({ ok: true, summary: `answered ${input.prompt}` }))
+    t.deps.controlPollMs = 60_000
+    t.events.push({
+      sessionId: 's1',
+      seq: 2,
+      kind: 'state',
+      tool: null,
+      content: 'turn:1',
+      at: new Date(),
+    })
+    t.events.push({
+      sessionId: 's1',
+      seq: 3,
+      kind: 'user_message',
+      tool: null,
+      content: 'B',
+      at: new Date(),
+    })
+    t.session.state = 'failed'
+    // 3. The owner sends C: its job is keyed on C, and claims B, the oldest unanswered message.
+    const c = t.send('C')
+    expect(t.jobs).toEqual([String(c.seq)])
+    // 4-5. The turn of B ends with C pending: C gets a job of its own key, not the key of the job still running.
+    const ran = await drain(t)
+    expect(ran).toHaveLength(2)
+    expect(ran[1]).not.toBe(ran[0])
+    expect(prompts(t)).toEqual(['B', 'C'])
+    expect(answered(t, 'B') && answered(t, 'C')).toBe(true)
+    expect(t.session.state).toBe('idle')
+    expect(t.jobs).toEqual([])
+  })
+
+  it('queues a message that arrived during a turn that failed, and answers it', async () => {
+    let calls = 0
+    const t: ReturnType<typeof setup> = setup('code', () => {
+      calls += 1
+      if (calls > 1) return { ok: true, summary: 'done' }
+      t.send('B')
+      throw new Error('boom')
+    })
+    t.deps.controlPollMs = 60_000
+    t.jobs.push('1')
+    const ran = await drain(t)
+    expect(t.events.some((e) => e.kind === 'error' && e.content === 'boom')).toBe(true)
+    expect(ran).toHaveLength(2)
+    expect(prompts(t)).toEqual(['do it', 'B'])
+    expect(t.session.state).toBe('idle')
+  })
+
+  it('leaves a failed turn failed when no message waits', async () => {
+    const t = setup('code', () => {
+      throw new Error('boom')
+    })
+    t.jobs.push('1')
+    expect(await drain(t)).toEqual(['1'])
+    expect(t.session.state).toBe('failed')
+    expect(t.jobs).toEqual([])
+  })
+
+  it('carries the accepted plan in the next turn, and answers the message that waited behind it after', async () => {
+    let calls = 0
+    const t: ReturnType<typeof setup> = setup('plan', () => {
+      calls += 1
+      if (calls === 1) t.send('B')
+      return { ok: true, summary: calls === 1 ? '## The plan' : 'done' }
+    })
+    t.deps.controlPollMs = 60_000
+    t.jobs.push('1')
+    await drain(t)
+    // The plan waits for the owner with B unanswered behind it.
+    expect(t.session.state).toBe('waiting_input')
+    expect((await t.store.pending('s1'))?.content).toBe('B')
+    t.answer('accept')
+    await drain(t)
+    const [, plan, b] = prompts(t)
+    expect(plan).toBe(acceptedPlanMessage('## The plan'))
+    expect(b).toBe('B')
+    expect(t.session.state).toBe('idle')
+  })
+
+  it('queues the message that waited behind a rejected plan', async () => {
+    let calls = 0
+    const t: ReturnType<typeof setup> = setup('plan', () => {
+      calls += 1
+      if (calls === 1) t.send('B')
+      return { ok: true, summary: '## The plan' }
+    })
+    t.deps.controlPollMs = 60_000
+    t.jobs.push('1')
+    await drain(t)
+    t.answer('reject')
+    expect(t.session.state).toBe('queued')
+    expect(t.jobs).toHaveLength(1)
+    await drain(t)
+    expect(prompts(t)[1]).toContain('B')
+    expect(t.session.state).toBe('waiting_input')
+  })
+})
+
 describe('runTurn', () => {
   it('streams a turn in order and leaves the session idle', async () => {
     const t = setup()
@@ -497,6 +665,21 @@ describe('runTurn', () => {
     t.scripted.fn = (c) => (c.includes('status --porcelain') ? { exitCode: 128 } : undefined)
     expect((await runTurn(t.deps, 's1')).status).toBe('failed')
     expect(t.events.at(-1)?.content).toContain('not saved')
+  })
+
+  it('keeps the snapshot the workspace was restored from when the revert fails', async () => {
+    const t = setup('ask', undefined, { snapshotId: 'snap-9' })
+    const stops: (StopOptions | undefined)[] = []
+    const create = t.sandbox.create.bind(t.sandbox)
+    t.sandbox.create = async (spec) => {
+      const sandbox = await create(spec)
+      return { ...sandbox, stop: async (options) => (stops.push(options), sandbox.stop(options)) }
+    }
+    t.scripted.fn = (c) => (c.includes('status --porcelain') ? { exitCode: 128 } : undefined)
+    expect((await runTurn(t.deps, 's1')).status).toBe('failed')
+    expect(t.sandbox.restored).toEqual(['snap-9'])
+    expect(t.events.at(-1)?.content).toContain('could not be reverted')
+    expect(stops).toEqual([{ keepOrigin: true }])
   })
 
   it('fails the session with the error of a harness that throws', async () => {

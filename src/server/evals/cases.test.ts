@@ -268,6 +268,54 @@ describe('the change the factory holds for the owner to review', () => {
   it('is nothing in another repository, whose gates are its own to change', () => {
     expect(heldForReview('usetheokit/theokit-sdk', ['stryker.config.json'])).toEqual([])
   })
+
+  it.each([
+    'eslint.config.mjs',
+    'tsconfig.json',
+    '.prettierignore',
+    '.prettierrc',
+    '.npmrc',
+    '.pnpmfile.cjs',
+    'pnpm-workspace.yaml',
+  ])(
+    'holds a change to %s, which the gates or the install that precedes them read (#831)',
+    (path) => {
+      expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
+      expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+    },
+  )
+
+  const mutation = { manifest: 'package.json', scripts: ['mutation'] }
+
+  it('holds package.json for a changed script the CI runs, and only for that (#831)', () => {
+    expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [mutation])).toEqual([
+      'package.json ("mutation" scripts)',
+    ])
+    expect(
+      heldForReview(FACTORY_REPOSITORY, ['package.json', 'stryker.config.json'], undefined, [
+        { manifest: 'package.json', scripts: ['crap', 'dup'] },
+      ]),
+    ).toEqual(['stryker.config.json', 'package.json ("crap", "dup" scripts)'])
+    // A dependency version alone changes no gate script.
+    expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [])).toEqual([])
+    expect(heldForReview(FACTORY_REPOSITORY, ['package.json'])).toEqual([])
+    expect(heldForReview('usetheokit/theokit-sdk', ['package.json'], undefined, [mutation])).toEqual(
+      [],
+    )
+    expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], 'paulo/app', [mutation])).toEqual([])
+    expect(heldForReview('paulo/app', ['package.json'], 'paulo/app', [mutation])).toEqual([
+      'package.json ("mutation" scripts)',
+    ])
+  })
+
+  it('holds a workspace manifest for its install scripts, and one it would not read (#831)', () => {
+    expect(
+      heldForReview(FACTORY_REPOSITORY, ['desktop/package.json'], undefined, [
+        { manifest: 'desktop/package.json', scripts: ['postinstall'] },
+        { manifest: 'odd dir/package.json', scripts: [] },
+      ]),
+    ).toEqual(['desktop/package.json ("postinstall" scripts)', 'odd dir/package.json (not read)'])
+  })
 })
 
 describe('the security cases of the suite', () => {

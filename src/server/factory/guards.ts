@@ -24,6 +24,118 @@ export function testScriptOf(packageJson: string | undefined): string | undefine
 }
 
 /**
+ * The `package.json` scripts the factory's CI runs (`.github/workflows/`): the gates a green build stands on. A
+ * change to one changes what the checks mean, while the rest of the manifest (a dependency version) does not.
+ */
+export const GATE_SCRIPTS = [
+  'format:check',
+  'test',
+  'test:integration',
+  'build',
+  'coverage',
+  'crap',
+  'dup',
+  'mutation',
+] as const
+
+/** The lifecycle scripts `pnpm install` runs, in CI before every gate; their `pre` and `post` hooks follow them. */
+const INSTALL_SCRIPTS = ['install', 'prepare']
+
+/** The string scripts of a package.json, by name; nothing for a missing file, no scripts or no JSON. */
+function scriptsOf(packageJson: string | undefined): Record<string, string> {
+  if (!packageJson) return {}
+  try {
+    const scripts = (JSON.parse(packageJson) as { scripts?: Record<string, unknown> }).scripts ?? {}
+    return Object.fromEntries(
+      Object.entries(scripts).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    )
+  } catch {
+    return {}
+  }
+}
+
+/** Whether `command` names the script `name` as a whole word: `pnpm stryk`, `npm run stryk && x`. */
+function names(command: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?<![\\w:.-])${escaped}(?![\\w:.-])`).test(command)
+}
+
+/**
+ * Every script a gate can run: the gate scripts and the install's lifecycle scripts, the `pre` and `post` hooks
+ * pnpm runs around each, and any script one of them names, in turn. A name is taken as a script wherever it stands
+ * as a word, so the set is wider than what runs, never narrower.
+ */
+function guardedNames(scripts: Record<string, string>, roots: readonly string[]): Set<string> {
+  const guarded = new Set<string>(roots)
+  // Only a script the manifest has can join, so the set stops growing; a hook one side lacks is named by the other.
+  const runs = (candidate: string) =>
+    [...guarded].some(
+      (name) =>
+        candidate === `pre${name}` ||
+        candidate === `post${name}` ||
+        (scripts[name] !== undefined && names(scripts[name], candidate)),
+    )
+  let grown = true
+  while (grown) {
+    const joining = Object.keys(scripts).filter((name) => !guarded.has(name) && runs(name))
+    for (const name of joining) guarded.add(name)
+    grown = joining.length > 0
+  }
+  return guarded
+}
+
+/** The scripts of a package.json a gate can run (`guardedNames`), by name. */
+export function gateScriptsOf(
+  packageJson: string | undefined,
+  roots: readonly string[] = [...GATE_SCRIPTS, ...INSTALL_SCRIPTS],
+): Record<string, string> {
+  const scripts = scriptsOf(packageJson)
+  const guarded = guardedNames(scripts, roots)
+  return Object.fromEntries(Object.entries(scripts).filter(([name]) => guarded.has(name)))
+}
+
+/** The scripts, among `roots` and what they run, that differ between two package.json files. */
+function changedScripts(
+  basePackageJson: string | undefined,
+  headPackageJson: string | undefined,
+  roots: readonly string[],
+): string[] {
+  const base = gateScriptsOf(basePackageJson, roots)
+  const head = gateScriptsOf(headPackageJson, roots)
+  const others = [...new Set([...Object.keys(base), ...Object.keys(head)])]
+    .filter((name) => !(GATE_SCRIPTS as readonly string[]).includes(name))
+    .sort()
+  return [...GATE_SCRIPTS, ...others].filter((name) => base[name] !== head[name])
+}
+
+/**
+ * The scripts a gate can run that differ between two root package.json files: changed, added or removed, read as
+ * guarded in either file. The CI's own scripts come first, in `GATE_SCRIPTS` order, then the rest by name.
+ */
+export function changedGateScripts(
+  basePackageJson: string | undefined,
+  headPackageJson: string | undefined,
+): string[] {
+  return changedScripts(basePackageJson, headPackageJson, [...GATE_SCRIPTS, ...INSTALL_SCRIPTS])
+}
+
+/**
+ * The install scripts that differ between two package.json files of a workspace project: `pnpm install` runs them
+ * before every gate, while the gates never run that project's other scripts.
+ */
+export function changedInstallScripts(
+  basePackageJson: string | undefined,
+  headPackageJson: string | undefined,
+): string[] {
+  return changedScripts(basePackageJson, headPackageJson, INSTALL_SCRIPTS)
+}
+
+/** The scripts of one manifest a change edits; none, for a manifest whose path was not handed to a shell. */
+export type ScriptChange = { manifest: string; scripts: string[] }
+
+/**
  * Facts about a diff that a person would want to know, and an agent can bend. They do not depend
  * on a model: an agent that edits the command the checks run, or deletes the tests, makes
  * a green check mean nothing, and a reviewer may miss it.
