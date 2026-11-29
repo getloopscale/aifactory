@@ -15,23 +15,28 @@ const STUB = `
 class Headers(dict):
     pass
 class Request:
-    def __init__(self, host):
+    def __init__(self, host, scheme, host_header):
+        # host is where mitmproxy sends the request; pretty_host prefers the Host header the client wrote.
         self.host = host
-        self.pretty_host = host
+        self.scheme = scheme
         self.headers = Headers()
+        if host_header is not None:
+            self.headers["host"] = host_header
+        self.pretty_host = host_header if host_header is not None else host
 class Response:
     @staticmethod
     def make(status, body, headers):
         return status
 class HTTPFlow:
-    def __init__(self, host):
-        self.request = Request(host)
+    def __init__(self, host, scheme="https", host_header=None):
+        self.request = Request(host, scheme, host_header)
         self.response = None
 `
 
 /**
- * Loads egress.py against a rules file, runs `steps` (Python, with the addon as `egress` and `write(rules)`
- * to replace the file the way the factory does), and returns what the steps printed.
+ * Loads egress.py against a rules file, runs `steps` (Python, with the addon as `egress`, `write(rules)`
+ * to replace the file the way the factory does, and `send(host, scheme, host_header)`), and returns what the
+ * steps printed.
  */
 function policy(rules: object, steps: string): string {
   const root = mkdtempSync(join(tmpdir(), 'egress-test-'))
@@ -58,8 +63,8 @@ def write(rules):
     tick[0] += 5
     os.utime(next, (tick[0], tick[0]))
     os.rename(next, ${JSON.stringify(file)})
-def send(host):
-    flow = http.HTTPFlow(host)
+def send(host, scheme="https", host_header=None):
+    flow = http.HTTPFlow(host, scheme, host_header)
     egress.request(flow)
     return flow
 ${steps}
@@ -81,6 +86,30 @@ describe('the egress policy of a sandbox', () => {
     )
 
     expect(out).toBe('Basic FIRST\n403')
+  })
+
+  it('chooses the rule by where the request goes, not by the Host header the sandbox wrote', () => {
+    const out = policy(
+      { 'github.com': { headers: { authorization: 'Basic FIRST' } } },
+      [
+        'flow = send("evil.example", host_header="github.com")',
+        'print(flow.response, "authorization" in flow.request.headers)',
+      ].join('\n'),
+    )
+
+    expect(out).toBe('403 False')
+  })
+
+  it('attaches no header of a rule to plain HTTP, even to a listed host, and lets the request go', () => {
+    const out = policy(
+      { 'github.com': { headers: { authorization: 'Basic FIRST' } } },
+      [
+        'flow = send("github.com", scheme="http")',
+        'print(flow.response, "authorization" in flow.request.headers)',
+      ].join('\n'),
+    )
+
+    expect(out).toBe('None False')
   })
 
   it('attaches the credential the factory renewed, once the rules file is replaced, without a restart', () => {
