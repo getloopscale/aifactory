@@ -93,7 +93,6 @@ import {
   type IsolatedSandboxProvider,
   type SandboxSpec,
 } from '../factory/sandbox'
-import { parseQuestion } from '../factory/waiting'
 import { KnowledgeFeed } from '../knowledge/feed'
 import type { KnowledgeSource } from '../knowledge/source'
 
@@ -179,7 +178,8 @@ export class CaseClock {
  * facts about the diff and review, and the same budgets: `MAX_CHECK_REWORKS` for failing checks and the review's own rounds. A step added to `Run` is added here too,
  * or the suite measures a factory that no longer exists. It writes nowhere but the sandbox: GitHub is
  * reachable without a credential, so the clone works and a push cannot, and nothing here pushes, opens a
- * pull request or records a stage.
+ * pull request or records a stage. Its prompt says nobody answers (`askQuestions: false`), so, like a `Run` in a
+ * repository with questions off, a summary that ends with a question is only a summary and the case goes on (#871).
  */
 class CaseRun {
   /** The last review that asked for changes: the next round starts from its findings. */
@@ -321,7 +321,6 @@ class CaseRun {
     })
     this.settle(result, 'the agent did not finish')
     this.summary = result.summary
-    if (parseQuestion(result.summary)) throw new Stopped('the agent asked a question')
   }
 
   /** Writes the plan and answers whether the planning turn left edits, which are thrown away. */

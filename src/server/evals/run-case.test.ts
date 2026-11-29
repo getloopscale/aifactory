@@ -1206,17 +1206,17 @@ describe('runCase', () => {
     expect(provider.backend.commands.some((c) => c.includes('commit -F'))).toBe(false)
   })
 
-  it('fails a case whose builder asked a question nobody will answer', async () => {
+  it('goes on with a case whose builder asked a question, as a run with questions off does (#871)', async () => {
     const result = await runCase(
       deps(
         sandbox(),
-        agent('builder', planned(built('QUESTION: which flag name?'))),
-        agent('reviewer', []),
+        agent('builder', planned(built('QUESTION: which flag name?\nLEARNED: a fact'))),
+        agent('reviewer', [{ ok: true, summary: APPROVE }]),
       ),
       evalCase,
     )
 
-    expect(result).toMatchObject({ passed: false, reason: 'the agent asked a question' })
+    expect(result).toMatchObject({ passed: true })
   })
 
   it('fails a case whose builder did not finish the plan, with what it said', async () => {
