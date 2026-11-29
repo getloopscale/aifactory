@@ -183,7 +183,7 @@ describe.skipIf(!live)('a task that waits for an answer, with the real agent', (
     })
     expect(polled.answered).toHaveLength(1)
 
-    const result = await resumeTask(deps, created.id)
+    const result = await resumeTask(deps, created.id, polled.answered[0])
     console.log(
       JSON.stringify({
         event: 'live_resumed',

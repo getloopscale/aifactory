@@ -1,4 +1,5 @@
-import { and, eq, isNull, sql } from 'drizzle-orm'
+import { and, eq, gt, isNull, notExists, sql } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import type { Database } from '../db'
 import { coordinatorAction, question, task } from '../db/schema'
@@ -111,6 +112,21 @@ export type PollDeps = {
   ttlMs: number
 }
 
+/**
+ * A waiting task waits on its newest question only. An older one was left behind when the task stopped waiting
+ * on it (it expired, or the task was cancelled or retried), and is never read again: otherwise an expired
+ * question would fail the task the next time it waits on another one (#802).
+ */
+const newest = (db: Database) => {
+  const newer = alias(question, 'newer_question')
+  return notExists(
+    db
+      .select({ id: newer.id })
+      .from(newer)
+      .where(and(eq(newer.taskId, question.taskId), gt(newer.id, question.id))),
+  )
+}
+
 export type PollResult = { answered: number[]; expired: number[]; waiting: number }
 
 /**
@@ -125,7 +141,7 @@ export async function pollAnswers(deps: PollDeps): Promise<PollResult> {
     .select({ q: question, repository: task.repository, issueNumber: task.issueNumber })
     .from(question)
     .innerJoin(task, eq(task.id, question.taskId))
-    .where(and(isNull(question.answer), eq(task.stage, 'waiting')))
+    .where(and(isNull(question.answer), eq(task.stage, 'waiting'), newest(deps.db)))
   const result: PollResult = { answered: [], expired: [], waiting: 0 }
 
   for (const { q, repository, issueNumber } of open) {
