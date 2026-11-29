@@ -990,7 +990,9 @@ Aprovar não faz merge. Quem mergeia é o Release.
 
 **Quem entra.** O painel tem um dono, que entra com o token de `FACTORY_PANEL_TOKEN`. A sessão é um
 cookie criptografado com `FACTORY_PANEL_SECRET` (os dois com pelo menos 32 caracteres, por exemplo
-`openssl rand -base64 36`). Cinco tokens errados do mesmo cliente bloqueiam esse cliente por uma hora.
+`openssl rand -base64 36`). Depois de cinco tokens errados, os seguintes são recusados por uma hora; o
+contador é um só para todos os clientes, já que um `X-Forwarded-For` é o que quem chama escrever, e
+é de cada processo. O token certo entra sempre, então ninguém tranca o dono do lado de fora.
 Sem token e segredo configurados, o painel recusa todo mundo. As rotas `/api/panel/*` só respondem ao
 dono, e as que mudam algo exigem o cabeçalho `X-LoopZero-Action: 1` (a proteção contra CSRF do LoopZero).
 
