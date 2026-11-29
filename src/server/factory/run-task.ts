@@ -70,11 +70,13 @@ export function runTask(
  * Continues a task that was waiting for an answer: a new sandbox from the snapshot taken when the
  * question was asked, the agent's own session resumed with the answer, and then the same checks,
  * review and attempts as any run. It takes the answer exactly once, so two workers cannot both
- * resume one question.
+ * resume one question. It claims the question its job names, never another one of the task.
  */
 export async function resumeTask(
   deps: RunTaskDeps,
   taskId: number,
+  /** The question the job names: only its answer is claimed, never another answered question of the task. */
+  questionId: number,
   signal?: AbortSignal,
 ): Promise<RunResult> {
   const [claimed] = await deps.db
@@ -82,6 +84,7 @@ export async function resumeTask(
     .set({ resumedAt: new Date() })
     .where(
       and(
+        eq(questionTable.id, questionId),
         eq(questionTable.taskId, taskId),
         eq(questionTable.origin, 'agent'),
         isNotNull(questionTable.answer),
@@ -89,7 +92,7 @@ export async function resumeTask(
       ),
     )
     .returning()
-  if (!claimed) throw new Error(`task ${taskId} has no answered question to resume`)
+  if (!claimed) throw new Error(`task ${taskId} has no answered question ${questionId} to resume`)
   return execute(deps, taskId, signal, parkedOf(claimed))
 }
 

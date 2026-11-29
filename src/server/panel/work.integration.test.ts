@@ -941,6 +941,37 @@ describe('plans', () => {
     await expect(startPlanItem(deps(), id, first.id)).rejects.toThrow('already started')
   })
 
+  it('creates one issue when two calls for a plan arrive at once (#884)', async () => {
+    const id = await ready(1)
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    let entered!: () => void
+    const inside = new Promise<void>((resolve) => (entered = resolve))
+    const held: WorkDeps = {
+      ...deps(),
+      issues: {
+        ...issues,
+        async createIssue(repo, token, issue) {
+          entered()
+          await gate
+          return issues.createIssue(repo, token, issue)
+        },
+      },
+    }
+
+    const first = createPlanIssues(held, id, { start: true })
+    await inside
+    const second = createPlanIssues(deps(), id, { start: true })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    open()
+
+    expect(await first).toEqual({ created: [101], failure: null })
+    await expect(second).rejects.toThrow('no selected item is waiting')
+    expect(world.created).toHaveLength(1)
+    expect(world.milestones).toHaveLength(1)
+    expect((await getPlan(getDb(), id))!.items.map((i) => i.issueNumber)).toEqual([101])
+  })
+
   it('stops at an item GitHub refuses, keeps the issues already made, and carries on next time', async () => {
     const id = await ready(3)
     world.failOn = 1

@@ -67,7 +67,7 @@ import { FIX_COMMIT_MESSAGE, fixDetail, runFixes, type FixedRound } from './fixe
 import { openAmong } from './blocker-check'
 import { errorMessage } from './error-message'
 import { BlockedByOpenIssues, blockersNamed, unavailableNamed } from './blockers'
-import { BLOCKED_NO_CHANGE, NO_CHANGE, NO_PULL_REQUEST } from './failure-reasons'
+import { BLOCKED_NO_CHANGE, HELD_FOR_A_PERSON, NO_CHANGE, NO_PULL_REQUEST } from './failure-reasons'
 import {
   diffFacts,
   reviewBase,
@@ -103,6 +103,7 @@ import {
   type ChangePlan,
 } from './change-plan'
 import { restoreSession, saveSession, SESSION_ROLES, type SessionRole } from './agent-session'
+import type { ScriptChange } from './guards'
 import { buildPrompt, type Clarification, type CodingHarness, type HarnessResult } from './harness'
 import {
   blockingCount,
@@ -244,7 +245,7 @@ export function heldFor(evaluated: string[], reviewed: string[]): Held | undefin
   if (steps.length === 0) return undefined
   return {
     headline: 'The reviewer approved this, and it waits for a person',
-    reason: `it changes what the factory never integrates on its own: ${steps.join(', and ')}; then merge the pull request yourself, and the factory takes it to the release`,
+    reason: `${HELD_FOR_A_PERSON}: ${steps.join(', and ')}; then merge the pull request yourself, and the factory takes it to the release`,
     cause: 'agent_configuration',
   }
 }
@@ -292,6 +293,8 @@ export class Run {
   private planned: { discarded: boolean } | undefined
   /** Every path the change under review touches, as the last review read it. */
   private touched: string[] = []
+  /** The scripts a gate or the install can run that the reviewed change edits, by manifest (#831). */
+  private gateScripts: ScriptChange[] = []
   /** The size of the change at the commit last reviewed (#474), kept for the pull request and the delivery. */
   private changeFacts: ChangeFacts | undefined
   /** The risk of the change on the reviewed commit (#470): recorded and shown, and nothing acts on it. */
@@ -320,6 +323,8 @@ export class Run {
   private securityEarlier: Finding[] = []
   /** The lenses' send-backs so far, what they found before, and the blocking findings left for the pull request (#548). */
   private lensReworks = 0
+  /** Reworks for failing checks so far: their own budget, never the review's rounds (#347). */
+  private checkReworks = 0
   private lensEarlier: Finding[] = []
   private lensNotes: Finding[] = []
 
@@ -699,6 +704,8 @@ export class Run {
   /**
    * A send-back for a conflict with the integration branch is told which files git finds in conflict. When
    * git cannot say, the agent keeps the note as it was: a guessed list would send it to the wrong files.
+   * The context is changed in place, never copied: the GitHub renewal writes its tokens on this object, and a
+   * copy would keep the first token for the whole run (getloopscale/aifactory#869).
    */
   private static async withConflictFiles(
     c: RunContext,
@@ -710,13 +717,11 @@ export class Run {
     if (!c.continuation || !feedback?.startsWith(CONFLICT_NOTE_OPENING)) return c
     try {
       const files = await conflictingFiles(backend, `git -C ${repoDir}`, baseSha)
-      return {
-        ...c,
-        continuation: { ...c.continuation, feedback: withConflictFiles(feedback, files) },
-      }
+      c.continuation = { ...c.continuation, feedback: withConflictFiles(feedback, files) }
     } catch {
-      return c
+      // The note stays as it was.
     }
+    return c
   }
 
   private static async checkout(c: RunContext, backend: SandboxBackend) {
@@ -934,8 +939,39 @@ export class Run {
       commentId,
       attempt,
       costUsd: this.cost,
+      budgets: this.budgets(),
     })
     throw new Asked({ status: 'waiting', question: text })
+  }
+
+  /** The rework budgets spent so far, kept with a question so the resumed run does not get them again (#874). */
+  private budgets(): ReworkBudgets {
+    return {
+      checkReworks: this.checkReworks,
+      securityReworks: this.securityReworks,
+      securitySeen: [...this.securitySeen],
+      lensReworks: this.lensReworks,
+    }
+  }
+
+  /**
+   * Puts back the budgets the run spent before it asked the question it resumes from, read from the `waiting`
+   * event of that question. A question asked before the budgets were kept leaves them at zero.
+   */
+  private async restoreBudgets(resuming: Parked): Promise<void> {
+    const rows = await this.c.deps.db
+      .select()
+      .from(stageEvent)
+      .where(and(eq(stageEvent.taskId, this.c.taskId), eq(stageEvent.stage, 'waiting')))
+      .orderBy(desc(stageEvent.id))
+    const asked = rows.find(
+      (r) => (r.detail as { commentId?: unknown } | null)?.commentId === resuming.commentId,
+    )
+    const kept = budgetsOf(asked?.detail)
+    this.checkReworks = kept.checkReworks
+    this.securityReworks = kept.securityReworks
+    for (const key of kept.securitySeen) this.securitySeen.add(key)
+    this.lensReworks = kept.lensReworks
   }
 
   /** The facts the builder left with `LEARNED:`, kept for the knowledge base of this project. */
@@ -1142,6 +1178,7 @@ export class Run {
     if (guided !== undefined) return this.guidedPass(guided, timeoutMs)
     if (resuming) {
       if (!builder.resume) throw new StageFailure(`${builder.name} cannot resume a session`)
+      await this.restoreBudgets(resuming)
       await enterRunStage(deps.db, taskId, 'build', {
         ...agentFacts(builder),
         attempt: resuming.attempt,
@@ -1990,7 +2027,7 @@ export class Run {
     const [last] = await deps.db
       .select()
       .from(reviewTable)
-      .where(eq(reviewTable.taskId, taskId))
+      .where(and(eq(reviewTable.taskId, taskId), notLike(reviewTable.reviewer, `${LENS_PREFIX}%`)))
       .orderBy(desc(reviewTable.id))
       .limit(1)
     if (!last) return
@@ -2211,7 +2248,7 @@ export class Run {
       integration: integrationBranch(this.c.repo),
     })
     this.reviewedFrom = base
-    const { guards, unplanned, required, touched, size } = await diffFacts(
+    const { guards, unplanned, required, touched, size, gateScripts } = await diffFacts(
       this.backend,
       this.repoDir,
       {
@@ -2264,6 +2301,7 @@ export class Run {
     )
     const proved = addsProofFinding(this.testProofMode(), await proving)
     this.touched = touched
+    this.gateScripts = gateScripts
     this.changeFacts = { ...size, sha }
     // The reviewer reads and does not write. If it wrote anyway, none of it counts.
     await must(this.backend, `git -C ${this.repoDir} reset --hard ${sha}`)
@@ -2419,14 +2457,19 @@ export class Run {
       integration,
     })
     // The checks of this task too, as `review` passes them, so the kept commit is rated as a reviewed one is.
-    const { guards, touched, size, unplanned } = await diffFacts(this.backend, this.repoDir, {
-      baseSha: base,
-      plan: this.plan,
-      issue: this.c.issue,
-      checkRuns: await this.checkRuns(),
-    })
+    const { guards, touched, size, unplanned, gateScripts } = await diffFacts(
+      this.backend,
+      this.repoDir,
+      {
+        baseSha: base,
+        plan: this.plan,
+        issue: this.c.issue,
+        checkRuns: await this.checkRuns(),
+      },
+    )
     if (guards.some((g) => g.severity !== 'minor')) return undefined
     this.touched = touched
+    this.gateScripts = gateScripts
     this.changeFacts = { ...size, sha }
     this.risk = this.assess(sha, { touched, size, unplanned })
     this.c.state.current = 'review'
@@ -2487,7 +2530,7 @@ export class Run {
     if (lensed) return lensed
     const held = heldFor(
       heldForEvaluation(row.repository, this.touched, deps.ownRepository),
-      heldForReview(row.repository, this.touched, deps.ownRepository),
+      heldForReview(row.repository, this.touched, deps.ownRepository, this.gateScripts),
     )
     if (held) return this.handOver(sha, attempt, here, outcome, [], held)
     const empty = await this.reopenedOrEmpty(sha)
@@ -2951,11 +2994,11 @@ export class Run {
     let reviewed: Reviewed | undefined
     // The checks that failed on the commit before, while they keep failing.
     let failedBefore: CheckResult[] | undefined
-    // Reworks for failing checks have their own budget: they never use up the review's rounds (#347).
-    let checkReworks = 0
     for (let attempt = this.c.resuming?.attempt ?? 1; ; attempt++) {
       const canRework =
-        checkReworks < MAX_CHECK_REWORKS && this.builder.resume !== undefined && !!this.sessionId
+        this.checkReworks < MAX_CHECK_REWORKS &&
+        this.builder.resume !== undefined &&
+        !!this.sessionId
       const fixed = await this.applyFixes(sha, { attempt })
       sha = fixed.sha
       const checked = await this.verify(sha, attempt, { publish: true, fixed })
@@ -2973,7 +3016,7 @@ export class Run {
         // A builder that changed nothing said the failure is not its change's: a timeout, often, and then the
         // checks run again on the same commit, within the same attempts. When the failing checks fail on the
         // integration branch too, the failure is the base's, and no rework fixes it (#219).
-        checkReworks += 1
+        this.checkReworks += 1
         const reworked = await this.rework(attempt + 1, [], failed)
         if (reworked === undefined) await this.refuseRedBase(failed)
         sha = reworked ?? sha
@@ -3014,6 +3057,29 @@ export class Run {
       }
       return this.handOver(sha, attempt, checked.here, outcome, counts)
     }
+  }
+}
+
+/** The rework budgets a run has spent, as a `waiting` event keeps them. */
+export interface ReworkBudgets {
+  checkReworks: number
+  securityReworks: number
+  securitySeen: string[]
+  lensReworks: number
+}
+
+const count = (value: unknown): number =>
+  typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : 0
+
+/** The budgets a `waiting` event kept, or none spent when it kept none (a question asked before #874). */
+export function budgetsOf(detail: unknown): ReworkBudgets {
+  const kept = (detail as { budgets?: Record<string, unknown> } | null | undefined)?.budgets ?? {}
+  const seen = Array.isArray(kept.securitySeen) ? kept.securitySeen : []
+  return {
+    checkReworks: count(kept.checkReworks),
+    securityReworks: count(kept.securityReworks),
+    securitySeen: seen.filter((key): key is string => typeof key === 'string'),
+    lensReworks: count(kept.lensReworks),
   }
 }
 

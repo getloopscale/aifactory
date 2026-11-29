@@ -154,24 +154,28 @@ export const stageEvent = pgTable(
  * What the factory itself observed about a commit: a check it ran, on that SHA, with its real exit
  * code. An agent's account of its own work is never stored here.
  */
-export const evidence = pgTable('evidence', {
-  id: serial('id').primaryKey(),
-  taskId: integer('task_id')
-    .notNull()
-    .references(() => task.id),
-  name: text('name').notNull(),
-  command: text('command').notNull(),
-  sha: text('sha').notNull(),
-  exitCode: integer('exit_code').notNull(),
-  timedOut: boolean('timed_out').notNull(),
-  passed: boolean('passed').notNull(),
-  /** The tail of stdout and stderr. */
-  output: text('output').notNull(),
-  durationMs: integer('duration_ms').notNull(),
-  /** Declared files of the check that were not stored, and why. */
-  omitted: jsonb('omitted').$type<string[]>().notNull().default([]),
-  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
-})
+export const evidence = pgTable(
+  'evidence',
+  {
+    id: serial('id').primaryKey(),
+    taskId: integer('task_id')
+      .notNull()
+      .references(() => task.id),
+    name: text('name').notNull(),
+    command: text('command').notNull(),
+    sha: text('sha').notNull(),
+    exitCode: integer('exit_code').notNull(),
+    timedOut: boolean('timed_out').notNull(),
+    passed: boolean('passed').notNull(),
+    /** The tail of stdout and stderr. */
+    output: text('output').notNull(),
+    durationMs: integer('duration_ms').notNull(),
+    /** Declared files of the check that were not stored, and why. */
+    omitted: jsonb('omitted').$type<string[]>().notNull().default([]),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('evidence_task_id_id').on(t.taskId, t.id)],
+)
 
 /**
  * Whether the tests a head adds depend on the change (#550): one row per task and head, kept apart from `evidence`
@@ -278,19 +282,23 @@ export const terminalSession = pgTable(
  * What an independent reviewer decided about one commit. `invalid` is an answer the factory could
  * not read as a verdict, which counts as no approval.
  */
-export const review = pgTable('review', {
-  id: serial('id').primaryKey(),
-  taskId: integer('task_id')
-    .notNull()
-    .references(() => task.id),
-  round: integer('round').notNull(),
-  sha: text('sha').notNull(),
-  reviewer: text('reviewer').notNull(),
-  verdict: text('verdict', { enum: ['approve', 'changes', 'invalid'] }).notNull(),
-  summary: text('summary').notNull(),
-  findings: jsonb('findings').notNull(),
-  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
-})
+export const review = pgTable(
+  'review',
+  {
+    id: serial('id').primaryKey(),
+    taskId: integer('task_id')
+      .notNull()
+      .references(() => task.id),
+    round: integer('round').notNull(),
+    sha: text('sha').notNull(),
+    reviewer: text('reviewer').notNull(),
+    verdict: text('verdict', { enum: ['approve', 'changes', 'invalid'] }).notNull(),
+    summary: text('summary').notNull(),
+    findings: jsonb('findings').notNull(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('review_task_id_id').on(t.taskId, t.id)],
+)
 
 /**
  * The plan the builder wrote before it changed anything (`ChangePlan`): the files, the order, the risks,
@@ -320,57 +328,65 @@ export const QUESTION_ORIGINS = ['agent', 'readiness'] as const
  * to do that lives here, because by then the process that asked may be gone. A readiness question has no
  * sandbox: its sandbox columns are empty, and an answer queues the task's first run again.
  */
-export const question = pgTable('question', {
-  id: serial('id').primaryKey(),
-  taskId: integer('task_id')
-    .notNull()
-    .references(() => task.id),
-  origin: text('origin', { enum: QUESTION_ORIGINS }).notNull().default('agent'),
-  body: text('body').notNull(),
-  /** The comment the factory posted on the issue. */
-  commentId: text('comment_id').notNull(),
-  askedAt: timestamp('asked_at', { withTimezone: true }).notNull().defaultNow(),
-  snapshotId: text('snapshot_id'),
-  sessionId: text('session_id'),
-  harness: text('harness'),
-  repoDir: text('repo_dir'),
-  baseSha: text('base_sha'),
-  /** The attempt the question interrupted, so the budget of three carries over. */
-  attempt: integer('attempt'),
-  /** What the run had spent when it stopped. */
-  costUsd: real('cost_usd').notNull(),
-  answer: text('answer'),
-  answeredBy: text('answered_by'),
-  answeredAt: timestamp('answered_at', { withTimezone: true }),
-  /** Set once, atomically, by the run that takes the answer, so two cannot resume one question. */
-  resumedAt: timestamp('resumed_at', { withTimezone: true }),
-})
+export const question = pgTable(
+  'question',
+  {
+    id: serial('id').primaryKey(),
+    taskId: integer('task_id')
+      .notNull()
+      .references(() => task.id),
+    origin: text('origin', { enum: QUESTION_ORIGINS }).notNull().default('agent'),
+    body: text('body').notNull(),
+    /** The comment the factory posted on the issue. */
+    commentId: text('comment_id').notNull(),
+    askedAt: timestamp('asked_at', { withTimezone: true }).notNull().defaultNow(),
+    snapshotId: text('snapshot_id'),
+    sessionId: text('session_id'),
+    harness: text('harness'),
+    repoDir: text('repo_dir'),
+    baseSha: text('base_sha'),
+    /** The attempt the question interrupted, so the budget of three carries over. */
+    attempt: integer('attempt'),
+    /** What the run had spent when it stopped. */
+    costUsd: real('cost_usd').notNull(),
+    answer: text('answer'),
+    answeredBy: text('answered_by'),
+    answeredAt: timestamp('answered_at', { withTimezone: true }),
+    /** Set once, atomically, by the run that takes the answer, so two cannot resume one question. */
+    resumedAt: timestamp('resumed_at', { withTimezone: true }),
+  },
+  (t) => [index('question_task_id_id').on(t.taskId, t.id)],
+)
 
 /**
  * What a person decided about a task from the panel. `approve` is pinned to the commit the person
  * looked at, so a later commit is not covered by it. `request_changes` carries what to change.
  */
-export const decision = pgTable('decision', {
-  id: serial('id').primaryKey(),
-  taskId: integer('task_id')
-    .notNull()
-    .references(() => task.id),
-  kind: text('kind', {
-    enum: [
-      'approve',
-      'request_changes',
-      'withdrawn',
-      'retry',
-      'release',
-      'would_release',
-      'resolve',
-    ],
-  }).notNull(),
-  /** The head commit when the person decided. */
-  sha: text('sha'),
-  note: text('note').notNull().default(''),
-  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
-})
+export const decision = pgTable(
+  'decision',
+  {
+    id: serial('id').primaryKey(),
+    taskId: integer('task_id')
+      .notNull()
+      .references(() => task.id),
+    kind: text('kind', {
+      enum: [
+        'approve',
+        'request_changes',
+        'withdrawn',
+        'retry',
+        'release',
+        'would_release',
+        'resolve',
+      ],
+    }).notNull(),
+    /** The head commit when the person decided. */
+    sha: text('sha'),
+    note: text('note').notNull().default(''),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('decision_task_id_id').on(t.taskId, t.id)],
+)
 
 /**
  * What the factory delivered. A pre-release is the factory's own delivery and it makes one whenever
@@ -555,39 +571,43 @@ export const watch = pgTable('watch', {
  * review. It is what a task's cost is made of, so a cost can be said per execution, per agent and per
  * role. `costUsd` is empty for an agent that does not report one.
  */
-export const agentRun = pgTable('agent_run', {
-  id: serial('id').primaryKey(),
-  /** The task the pass belongs to; null for the review of a pull request the factory did not open. */
-  taskId: integer('task_id').references(() => task.id),
-  /** The review of a pull request the pass was for, when it was not for a task. */
-  externalReviewId: integer('external_review_id'),
-  role: text('role', {
-    enum: ['builder', 'planner', 'reviewer', 'merger', 'security', 'lens', 'code'],
-  }).notNull(),
-  /** The code session a `code` pass ran for, and the `code_event.seq` of the user message it answered. */
-  codeSessionId: text('code_session_id'),
-  codeMessageSeq: integer('code_message_seq'),
-  harness: text('harness').notNull(),
-  /** The model and effort the pass ran with, `default` when the owner chose none; null for a pass before this was recorded. */
-  model: text('model'),
-  effort: text('effort'),
-  /** Tokens the agent reported; null for an agent that reports none. */
-  tokensIn: integer('tokens_in'),
-  tokensOut: integer('tokens_out'),
-  attempt: integer('attempt').notNull(),
-  costUsd: real('cost_usd'),
-  durationMs: integer('duration_ms').notNull(),
-  ok: boolean('ok').notNull(),
-  /** The agent stopped because its account's quota ran out. */
-  quota: boolean('quota').notNull().default(false),
-  sessionId: text('session_id'),
-  /** The `agent_event.seq` range of the task the pass wrote (inclusive); null for a pass recorded before this. */
-  eventFrom: integer('event_from'),
-  eventTo: integer('event_to'),
-  /** The pass answered a message of the owner (`agent_message`), it did not work on the task's issue. */
-  conversation: boolean('conversation').notNull().default(false),
-  at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
-})
+export const agentRun = pgTable(
+  'agent_run',
+  {
+    id: serial('id').primaryKey(),
+    /** The task the pass belongs to; null for the review of a pull request the factory did not open. */
+    taskId: integer('task_id').references(() => task.id),
+    /** The review of a pull request the pass was for, when it was not for a task. */
+    externalReviewId: integer('external_review_id'),
+    role: text('role', {
+      enum: ['builder', 'planner', 'reviewer', 'merger', 'security', 'lens', 'code'],
+    }).notNull(),
+    /** The code session a `code` pass ran for, and the `code_event.seq` of the user message it answered. */
+    codeSessionId: text('code_session_id'),
+    codeMessageSeq: integer('code_message_seq'),
+    harness: text('harness').notNull(),
+    /** The model and effort the pass ran with, `default` when the owner chose none; null for a pass before this was recorded. */
+    model: text('model'),
+    effort: text('effort'),
+    /** Tokens the agent reported; null for an agent that reports none. */
+    tokensIn: integer('tokens_in'),
+    tokensOut: integer('tokens_out'),
+    attempt: integer('attempt').notNull(),
+    costUsd: real('cost_usd'),
+    durationMs: integer('duration_ms').notNull(),
+    ok: boolean('ok').notNull(),
+    /** The agent stopped because its account's quota ran out. */
+    quota: boolean('quota').notNull().default(false),
+    sessionId: text('session_id'),
+    /** The `agent_event.seq` range of the task the pass wrote (inclusive); null for a pass recorded before this. */
+    eventFrom: integer('event_from'),
+    eventTo: integer('event_to'),
+    /** The pass answered a message of the owner (`agent_message`), it did not work on the task's issue. */
+    conversation: boolean('conversation').notNull().default(false),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('agent_run_task_id_id').on(t.taskId, t.id)],
+)
 
 /**
  * What the owner wrote to a task's agent from the panel, and what it answered. Messages of one task are

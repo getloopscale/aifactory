@@ -1,5 +1,5 @@
 {
-  "id": "af3112f3-684e-4ad3-901d-0f0bdaae729c",
+  "id": "e81edea6-7543-4004-b13d-a714f1b1d0f2",
   "prevId": "f8315347-0f60-4a4c-93b4-ab313fc38e8b",
   "version": "7",
   "dialect": "postgresql",
@@ -365,7 +365,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "agent_run_task_id_id": {
+          "name": "agent_run_task_id_id",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "agent_run_task_id_task_id_fk": {
           "name": "agent_run_task_id_task_id_fk",
@@ -1080,7 +1102,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "decision_task_id_id": {
+          "name": "decision_task_id_id",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "decision_task_id_task_id_fk": {
           "name": "decision_task_id_task_id_fk",
@@ -1257,7 +1301,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "evidence_task_id_id": {
+          "name": "evidence_task_id_id",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "evidence_task_id_task_id_fk": {
           "name": "evidence_task_id_task_id_fk",
@@ -3450,7 +3516,29 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "question_task_id_id": {
+          "name": "question_task_id_id",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "question_task_id_task_id_fk": {
           "name": "question_task_id_task_id_fk",
@@ -3908,7 +3996,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "review_task_id_id": {
+          "name": "review_task_id_id",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "review_task_id_task_id_fk": {
           "name": "review_task_id_task_id_fk",
@@ -4423,12 +4533,6 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "issue_text_hash": {
-          "name": "issue_text_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "stage": {
           "name": "stage",

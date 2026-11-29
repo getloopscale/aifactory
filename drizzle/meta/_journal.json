@@ -489,7 +489,14 @@
       "idx": 69,
       "version": "7",
       "when": 1796557583100,
-      "tag": "0072_issue_text_hash",
+      "tag": "0072_task_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1796643983100,
+      "tag": "0073_issue_text_hash",
       "breakpoints": true
     }
   ]

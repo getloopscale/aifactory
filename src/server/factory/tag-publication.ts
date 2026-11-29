@@ -6,7 +6,10 @@ import type { TagWorkflowRun } from '../github/pulls'
  */
 export const NO_RUN_MS = 30 * 60 * 1000
 
-/** Conclusions of a finished run that are not a failure: the workflow did what it was asked to. */
+/**
+ * Conclusions of a finished run that are not a failure. Only `success` publishes: runs that were all
+ * skipped or neutral (an `if:` that was false) published nothing, and fail the publication.
+ */
 const PASSED = new Set(['success', 'neutral', 'skipped'])
 
 export type TagStep =
@@ -16,8 +19,9 @@ export type TagStep =
 
 /**
  * Reads the workflow runs the tag started: only the ones on the commit the tag points at count. Every run
- * must have finished and passed for the version to be published; one that failed fails the publication
- * with its name and link; one still running, or none yet, waits (none for `NO_RUN_MS` fails).
+ * must have finished and passed, and one succeeded, for the version to be published; one that failed fails
+ * the publication with its name and link; one still running, or none yet, waits (none for `NO_RUN_MS`
+ * fails). Runs that all finished with none succeeding fail it too.
  */
 export function decideTagPublication(input: {
   tag: string
@@ -47,6 +51,12 @@ export function decideTagPublication(input: {
     return {
       kind: 'wait',
       detail: `waiting for the workflow run of ${tag} to finish: ${running.map((r) => r.name).join(', ')}`,
+    }
+  }
+  if (!runs.some((r) => r.conclusion === 'success')) {
+    return {
+      kind: 'failed',
+      detail: `no workflow run of ${tag} succeeded, so nothing published it: ${runs.map((r) => `${r.name} (${r.conclusion ?? 'no conclusion'})`).join(', ')}`,
     }
   }
   return {

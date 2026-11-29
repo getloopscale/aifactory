@@ -3,21 +3,27 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PgDialect } from 'drizzle-orm/pg-core'
+import type { SQL } from 'drizzle-orm'
 
 import { retryableFailure } from '../../shared/panel'
+import { FACTORY_REPOSITORY, heldForReview } from '../evals/cases'
 import { GET } from '../routes/panel/codex/login'
 
 import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
 import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
-import { heldFor, Run } from './run'
-import { StageFailure } from './run-support'
+import { CONFLICT_NOTE_OPENING } from './merge-base'
+import { budgetsOf, heldFor, Run } from './run'
+import { MAX_CHECK_REWORKS, StageFailure } from './run-support'
 import { Preparation } from './sandbox-prepared'
 import type { EgressRule } from './sandbox'
 
+const stages = vi.hoisted(() => ({ entered: [] as { stage: string; detail?: object }[] }))
 vi.mock('./stages', async (original) => ({
   ...(await original<typeof import('./stages')>()),
-  enterRunStage: async () => {},
+  enterRunStage: async (_db: unknown, _task: number, stage: string, detail?: object) =>
+    void stages.entered.push({ stage, detail }),
 }))
 
 const NOW = 1_800_000_000_000
@@ -228,6 +234,20 @@ describe('approved work the factory holds for its owner', () => {
     expect(held?.reason).toContain('stryker.config.json')
   })
 
+  it('hands over a change to a script the CI runs for a reading (#831)', () => {
+    const held = heldFor(
+      [],
+      heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [
+        { manifest: 'package.json', scripts: ['mutation'] },
+      ]),
+    )
+    expect(held?.cause).toBe('agent_configuration')
+    expect(held?.reason).toContain(
+      'read the change to the quality gates (package.json ("mutation" scripts))',
+    )
+    expect(heldFor([], heldForReview(FACTORY_REPOSITORY, ['package.json']))).toBeUndefined()
+  })
+
   it('holds nothing when neither changed', () => {
     expect(heldFor([], [])).toBeUndefined()
   })
@@ -286,6 +306,7 @@ describe('the install before the builder', () => {
     const db = {
       insert: () => chain,
       update: () => chain,
+      select: () => ({ from: () => ({ where: () => ({ orderBy: async () => [] }) }) }),
       transaction: async () => {},
     }
     const run = Object.create(Run.prototype) as Record<string, unknown>
@@ -592,5 +613,275 @@ describe('a run whose issue a stranger wrote on a public repository gets no know
     expect(run.feed).toBeUndefined()
     expect(kb.pin).not.toHaveBeenCalled()
     expect((run.sandbox as { backend: unknown }).backend).toBe(backend)
+  })
+})
+
+describe('the approval kept for a clean merge (#870)', () => {
+  const APPROVAL = {
+    id: 1,
+    round: 2,
+    reviewer: 'fake-reviewer',
+    verdict: 'approve',
+    summary: 'Looks right.',
+    findings: [{ severity: 'minor', file: 'a.ts', issue: 'naming' }],
+  }
+  const LENS = {
+    id: 2,
+    round: 2,
+    reviewer: 'lens:docs (fake-reviewer)',
+    verdict: 'changes',
+    summary: 'AGENTS.md is stale.',
+    findings: [{ severity: 'major', file: 'AGENTS.md', issue: 'stale table' }],
+  }
+
+  it('copies the last review a lens did not write, rendered from the query itself', async () => {
+    const inserted: Record<string, unknown>[] = []
+    const dialect = new PgDialect()
+    const query = {
+      from: () => query,
+      where: (cond: SQL) => {
+        const { sql } = dialect.sqlToQuery(cond)
+        // The rows the condition keeps, newest first, as Postgres would read them.
+        const kept = [LENS, APPROVAL].filter(
+          (r) => !sql.includes('not like') || !r.reviewer.startsWith('lens:'),
+        )
+        return { orderBy: () => ({ limit: async () => kept.slice(0, 1) }) }
+      },
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      taskId: 7,
+      repo: { baseBranch: 'workspace' },
+      deps: {
+        db: {
+          select: () => query,
+          insert: () => ({
+            values: async (row: Record<string, unknown>) => void inserted.push(row),
+          }),
+        },
+      },
+    }
+
+    await (
+      run as unknown as { keepApprovalForMerge: (a: string, m: string, h: string) => Promise<void> }
+    ).keepApprovalForMerge('a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40))
+
+    expect(inserted).toHaveLength(1)
+    expect(inserted[0]).toMatchObject({
+      taskId: 7,
+      round: 2,
+      sha: 'b'.repeat(40),
+      reviewer: 'fake-reviewer',
+      verdict: 'approve',
+      findings: APPROVAL.findings,
+    })
+    expect(inserted[0].summary).toContain('Looks right.')
+    expect(inserted[0].summary).not.toContain('AGENTS.md is stale.')
+  })
+})
+
+describe('a conflict send-back whose GitHub token is renewed (#869)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('calls the GitHub API with the renewed token and keeps the files in conflict in its feedback', async () => {
+    vi.useFakeTimers()
+    const backend = new FakeBackend((command) =>
+      command.includes('merge-tree')
+        ? { exitCode: 1, stdout: 'tree\0src/a.ts\0docs/b.md\0' }
+        : undefined,
+    )
+    const tokens: string[] = []
+    const c = {
+      deps: { github: { installationToken: async () => ({ token: 'github-2' }) } },
+      row: { repository: 'o/r' },
+      repo: {},
+      branch: 'factory/7',
+      taskId: 1,
+      token: 'github-1',
+      continuation: { feedback: `${CONFLICT_NOTE_OPENING}workspace.` },
+      api: {
+        branchAhead: async (_repo: string, token: string) => {
+          tokens.push(token)
+          return { aheadBy: 1 }
+        },
+        reopenPullRequest: async (_repo: string, token: string) => void tokens.push(token),
+      },
+    }
+    const statics = Run as unknown as {
+      withCredentials: (c: unknown, s: unknown, e: EgressRule[]) => unknown
+      withConflictFiles: (
+        c: unknown,
+        b: unknown,
+        dir: string,
+        sha: string,
+      ) => Promise<{ continuation: { feedback: string } }>
+    }
+    // The renewal starts on the context before the conflict files are read, as `prepare` does.
+    statics.withCredentials(c, { backend, stop: async () => {}, updateEgress: async () => {} }, [
+      githubEgress('github-1'),
+    ])
+    const told = await statics.withConflictFiles(c, backend, '/work/repo', 'b'.repeat(40))
+    expect(told.continuation.feedback).toContain('src/a.ts')
+    expect(told.continuation.feedback).toContain('docs/b.md')
+
+    await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
+
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = told
+    run.recordedPullRequest = async () => ({ state: 'closed', merged: false, number: 3, url: 'u' })
+    await (
+      run as unknown as { reopenedOrEmpty: (sha: string) => Promise<unknown> }
+    ).reopenedOrEmpty('a'.repeat(40))
+    expect(tokens).toEqual(['github-2', 'github-2'])
+  })
+})
+
+describe('the rework budgets of a run resumed after a question (#874)', () => {
+  const FAILING = [{ name: 'test', command: 'pnpm test', passed: false, output: 'red' }]
+
+  /**
+   * A Run whose checks always fail and whose rework is scripted; `ask`, `firstPass` and `loop` are the real
+   * ones. The waiting events the run records are what the database gives back to the resumed run.
+   */
+  function failingRun(opts: { resuming?: object; askOnRework?: number } = {}) {
+    const reworks: number[] = []
+    const waiting = () =>
+      stages.entered
+        .filter((e) => e.stage === 'waiting')
+        .map((e, i) => ({ id: i + 1, stage: 'waiting', detail: e.detail }))
+        .reverse()
+    const chain = {
+      values: () => Object.assign(Promise.resolve(), { returning: async () => [{ id: 1 }] }),
+    }
+    const db = {
+      insert: () => chain,
+      select: () => ({ from: () => ({ where: () => ({ orderBy: async () => waiting() }) }) }),
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      taskId: 1,
+      deps: { db, sandbox: { name: 'fake', restore: async () => {} } },
+      row: { repository: 'o/r', issueNumber: 7 },
+      api: { commentOnIssue: async () => 'comment-2' },
+      token: 't',
+      state: { current: 'start' },
+      resuming: opts.resuming,
+    }
+    run.securitySeen = new Set<string>()
+    run.securityReworks = 0
+    run.lensReworks = 0
+    run.checkReworks = 0
+    run.builder = { name: 'fake-builder', resume: async () => ({ ok: true, summary: '' }) }
+    run.sandbox = { snapshot: async () => 'snap-1' }
+    run.sessionId = 's1'
+    run.repoDir = '/work/repo'
+    run.baseSha = 'a'.repeat(40)
+    run.cost = 0
+    run.priorCounts = async () => []
+    run.agentTimeout = async () => 60_000
+    run.settle = async () => ({ ok: true, summary: 'done', sessionId: 's1' })
+    run.applyFixes = async (sha: string) => ({ sha })
+    run.verify = async () => ({
+      verdict: { open: false, reasons: ['test failed'] },
+      results: FAILING,
+    })
+    run.refuseRedBase = async () => {}
+    run.rework = async function (
+      this: { ask: (t: string, a: number) => Promise<never> },
+      attempt: number,
+    ) {
+      reworks.push(attempt)
+      if (reworks.length === opts.askOnRework) await this.ask('which fixture?', attempt)
+      return `sha-${attempt}`
+    }
+    const api = run as unknown as {
+      loop: (sha: string) => Promise<unknown>
+      firstPass: () => Promise<unknown>
+      securitySeen: Set<string>
+      securityReworks: number
+      lensReworks: number
+      checkReworks: number
+    }
+    return { api, reworks }
+  }
+
+  beforeEach(() => {
+    stages.entered.length = 0
+  })
+
+  it('gives no further check rework to a run resumed from a question asked on the last one', async () => {
+    const first = failingRun({ askOnRework: MAX_CHECK_REWORKS })
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    expect(first.reworks).toHaveLength(MAX_CHECK_REWORKS)
+    const parked = stages.entered.find((e) => e.stage === 'waiting')!.detail
+    expect(parked).toMatchObject({
+      commentId: 'comment-2',
+      budgets: { checkReworks: MAX_CHECK_REWORKS },
+    })
+
+    const resuming = {
+      commentId: 'comment-2',
+      sessionId: 's1',
+      attempt: MAX_CHECK_REWORKS + 1,
+      body: 'q',
+      answer: 'a',
+    }
+    const resumed = failingRun({ resuming })
+    await resumed.api.firstPass()
+    await expect(resumed.api.loop('sha-r')).rejects.toBeInstanceOf(StageFailure)
+    expect(resumed.reworks).toEqual([])
+  })
+
+  it('keeps the security and lens budgets, and the findings already seen, across two questions', async () => {
+    const first = failingRun({ askOnRework: 1 })
+    first.api.securitySeen.add('a.ts:sql')
+    first.api.securityReworks = 1
+    first.api.lensReworks = 1
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+
+    // The resumed builder asks again before any rework: the second question keeps what the first one kept.
+    const resuming = { commentId: 'comment-2', sessionId: 's1', attempt: 2, body: 'q', answer: 'a' }
+    const second = failingRun({ resuming, askOnRework: 1 })
+    await second.api.firstPass()
+    expect(second.api.securitySeen).toEqual(new Set(['a.ts:sql']))
+    expect([second.api.securityReworks, second.api.lensReworks, second.api.checkReworks]).toEqual([
+      1, 1, 1,
+    ])
+    await expect(second.api.loop('sha-1')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    expect(stages.entered.filter((e) => e.stage === 'waiting').at(-1)!.detail).toMatchObject({
+      budgets: { checkReworks: 2, securityReworks: 1, securitySeen: ['a.ts:sql'], lensReworks: 1 },
+    })
+  })
+
+  it('takes nothing from the waiting event of another question', async () => {
+    const first = failingRun({ askOnRework: 1 })
+    await expect(first.api.loop('sha-0')).rejects.toMatchObject({ result: { status: 'waiting' } })
+    const resuming = { commentId: 'comment-1', sessionId: 's1', attempt: 2, body: 'q', answer: 'a' }
+    const other = failingRun({ resuming })
+    await other.api.firstPass()
+    expect(other.api.checkReworks).toBe(0)
+  })
+
+  it('starts a fresh run with every budget unspent', async () => {
+    const fresh = failingRun()
+    await expect(fresh.api.loop('sha-0')).rejects.toBeInstanceOf(StageFailure)
+    expect(fresh.reworks).toHaveLength(MAX_CHECK_REWORKS)
+  })
+
+  it('reads a waiting event that kept no budgets, or kept nonsense, as none spent', () => {
+    const none = { checkReworks: 0, securityReworks: 0, securitySeen: [], lensReworks: 0 }
+    expect(budgetsOf(undefined)).toEqual(none)
+    expect(budgetsOf(null)).toEqual(none)
+    expect(budgetsOf({ question: 'q' })).toEqual(none)
+    expect(
+      budgetsOf({
+        budgets: { checkReworks: -1, securityReworks: 1.5, securitySeen: 'x', lensReworks: '2' },
+      }),
+    ).toEqual(none)
+    expect(
+      budgetsOf({
+        budgets: { checkReworks: 2, securityReworks: 1, securitySeen: ['k', 3], lensReworks: 1 },
+      }),
+    ).toEqual({ checkReworks: 2, securityReworks: 1, securitySeen: ['k'], lensReworks: 1 })
   })
 })
