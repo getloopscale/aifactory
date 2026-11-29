@@ -51,7 +51,7 @@ import { knowledgeRules } from '../knowledge/prompt'
 import type { KnowledgeSource } from '../knowledge/source'
 import type { NewGap, NewNote } from '../knowledge/store'
 
-import { githubEgress } from './credential-renewal'
+import { attachesGithubCredential, githubEgress } from './credential-renewal'
 import { CHANGESET_CHECK_SCRIPT } from './changeset-check'
 import { CHANGESET_CHECK_PATH } from './changesets'
 import { FakeBackend, FakeSandbox, type Reply } from './fake-sandbox'
@@ -1263,14 +1263,58 @@ describe('runTask', () => {
       'registry.npmjs.org',
     ])
     expect(byDomain['api.anthropic.com']['x-api-key']).toBe(ANTHROPIC)
-    expect(byDomain['github.com'].authorization).toBe(
-      `Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`,
-    )
+    // The sandbox starts with no GitHub credential: the factory's own git steps attach it.
+    expect(byDomain['github.com']).toEqual({})
+    expect(
+      sandbox.egressUpdates.some((rules) =>
+        rules.some(
+          (r) =>
+            r.domain === 'github.com' &&
+            r.headers?.authorization ===
+              `Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString('base64')}`,
+        ),
+      ),
+    ).toBe(true)
 
     const everything = [...sandbox.backend.commands, ...sandbox.backend.files.values()].join('\n')
     expect(everything).not.toContain(TOKEN)
     expect(everything).not.toContain(Buffer.from(`x-access-token:${TOKEN}`).toString('base64'))
     expect(everything).not.toContain(ANTHROPIC)
+  })
+
+  it("attaches the GitHub credential only to the factory's own clone, fetch and push, never to an agent pass or a check", async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    const atAgent: { role: string; github: boolean }[] = []
+    const watching = (harness: CodingHarness): CodingHarness => ({
+      ...harness,
+      run: async (backend, input) => {
+        atAgent.push({
+          role: input.role ?? 'builder',
+          github: attachesGithubCredential(sandbox.inForce),
+        })
+        return harness.run(backend, input)
+      },
+    })
+    const result = await runTask(
+      deps(sandbox, { harness: watching(okHarness), reviewer: watching(approving()) }),
+      id,
+    )
+
+    expect(result).toMatchObject({ status: 'done' })
+    expect(atAgent.length).toBeGreaterThanOrEqual(2)
+    expect(atAgent.filter((pass) => pass.github)).toEqual([])
+    const remote = / (clone|fetch|push|ls-remote) /
+    const gitSteps = sandbox.ran.filter(
+      ({ command }) => command.includes('git') && remote.test(command),
+    )
+    expect(gitSteps.some(({ command }) => command.includes('push origin'))).toBe(true)
+    for (const step of gitSteps) expect(attachesGithubCredential(step.egress)).toBe(true)
+    // Every command that is not git (the checks, the install, the harness) runs with no credential to GitHub.
+    const others = sandbox.ran.filter(({ command }) => !/\bgit\b/.test(command))
+    expect(others.length).toBeGreaterThan(0)
+    for (const step of others) expect(attachesGithubCredential(step.egress)).toBe(false)
+    expect(attachesGithubCredential(sandbox.inForce)).toBe(false)
   })
 
   it('keeps text from the issue out of every shell command', async () => {
@@ -4435,6 +4479,8 @@ describe('runTask merging an integration branch that passes the checks again', (
 
   it('fails for a person, naming the file, when the merge agent leaves the conflict unresolved', async () => {
     const { id, queued } = await sentToMergeTheBase()
+    // A merge-only run starts on a fresh clone, which holds nothing uncommitted (#868).
+    dirty = false
     const sandbox = new FakeSandbox(
       changed((command) => {
         if (command.includes('ls-remote')) return { stdout: `${verified}\trefs/heads/factory/7\n` }
@@ -8186,9 +8232,11 @@ describe('runTask agent time', () => {
     expect(sandbox.snapshots).toEqual(['snap-1'])
     expect(sandbox.restored).toEqual(['snap-1'])
     expect(sandbox.deleted).toEqual(['snap-1'])
-    // The new session has the same egress policy as the first one, with the token the run holds now.
+    // The new session has the same egress policy as the first one, and starts with no GitHub credential either:
+    // the builder's pass in it runs with none.
     expect(sandbox.specs[1]!.egress).toEqual(sandbox.specs[0]!.egress)
-    expect(sandbox.specs[1]!.egress).toContainEqual(githubEgress(TOKEN))
+    expect(sandbox.specs[1]!.egress).toContainEqual({ domain: 'github.com' })
+    expect(sandbox.specs[1]!.egress).not.toContainEqual(githubEgress(TOKEN))
     // The run's own budget still bounds the rework: 90 - 36 - (15 + 10) = 29 minutes. The run's clock
     // started a few milliseconds after `start`.
     expect(given[0]).toBeLessThanOrEqual(29 * MIN + 1_000)

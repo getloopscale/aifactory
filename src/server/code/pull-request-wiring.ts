@@ -1,9 +1,15 @@
 import type { CodeSession } from '../../shared/code'
 import { getDb } from '../db'
 import { integrationBranch } from '../factory/branches'
+import {
+  withGithubCredential,
+  withoutGithubCredential,
+  type GithubStep,
+} from '../factory/credential-renewal'
 import { factoryDeps } from '../factory/deps'
 import { harnessRegistry } from '../factory/harness-registry'
 import { loadRepoConfig } from '../factory/repo-config'
+import type { EgressRule, IsolatedSandbox, IsolatedSandboxProvider } from '../factory/sandbox'
 import { effectiveEnv } from '../factory/settings'
 import { createGithubApi } from '../github/pulls'
 
@@ -12,8 +18,11 @@ import { codeCapReached, codeMaxSandboxes, underCapLock } from './slots'
 import { getSession, savePullRequest, withPullRequestLock } from './store'
 import {
   closeWorkspace,
+  liveWorkspace,
   openWorkspace,
   refuseUnlessAllowed,
+  WORKSPACE_TIMEOUT_MS,
+  workspaceEgress,
   workspaceStore,
   WorkspaceCapped,
   WorkspaceRefused,
@@ -35,6 +44,45 @@ export type WorkspaceAccess = {
    * `WorkspaceCapped` when the code workspaces up fill the cap.
    */
   restore(session: CodeSession): Promise<{ workspace: Workspace; release(): Promise<void> }>
+  /**
+   * Attaches the GitHub credential to the session's sandbox (`sandbox`, or the one that is up for it) for one git
+   * step of the factory's own, and takes it off after: the agent of the session never runs with it.
+   */
+  credential(
+    session: CodeSession,
+    sandbox?: Pick<IsolatedSandbox, 'updateEgress'>,
+  ): Promise<GithubStep>
+}
+
+/**
+ * The credential step of a session's sandbox: a token minted now, on the session's whole firewall. The sandbox is
+ * the one given, the live workspace of this process, or the one the provider reconnects to; none is refused.
+ */
+export async function sessionCredential(
+  input: {
+    provider: Pick<IsolatedSandboxProvider, 'reconnect'>
+    egress: (token: string) => Promise<EgressRule[]>
+    mint: (repository: string) => Promise<{ token: string }>
+  },
+  session: Pick<CodeSession, 'id' | 'repository' | 'sandboxId'>,
+  sandbox?: Pick<IsolatedSandbox, 'updateEgress'>,
+): Promise<GithubStep> {
+  const { token } = await input.mint(session.repository)
+  const egress = await input.egress(token)
+  const reconnect = input.provider.reconnect?.bind(input.provider)
+  const target =
+    sandbox ??
+    liveWorkspace(session.id)?.workspace.sandbox ??
+    (session.sandboxId && reconnect
+      ? await reconnect(session.sandboxId, {
+          egress: withoutGithubCredential(egress),
+          timeoutMs: WORKSPACE_TIMEOUT_MS,
+        })
+      : undefined)
+  if (!target) {
+    throw new PullRequestRefused(409, 'The workspace of the session cannot be reached to push.')
+  }
+  return (step) => withGithubCredential(target, egress, step)
 }
 
 /**
@@ -50,7 +98,16 @@ export async function sessionWorkspace(
   try {
     // Asked before any sandbox is reached: a repository disabled since the session started gets no push.
     await access.allowed(session)
-    if (session.state !== 'idle') return await access.restore(session)
+    if (session.state !== 'idle') {
+      const { workspace, release } = await access.restore(session)
+      try {
+        const online = await access.credential(session, workspace.sandbox)
+        return { workspace: { ...workspace, online }, release }
+      } catch (error) {
+        await release()
+        throw error
+      }
+    }
   } catch (error) {
     throw refusal(error)
   }
@@ -62,7 +119,11 @@ export async function sessionWorkspace(
     )
   }
   return {
-    workspace: { backend: reached.backend, repoDir: reached.repoDir },
+    workspace: {
+      backend: reached.backend,
+      repoDir: reached.repoDir,
+      online: await access.credential(session),
+    },
     release: async () => undefined,
   }
 }
@@ -105,6 +166,11 @@ export async function pullRequestDeps(): Promise<PullRequestDeps> {
   const registry = harnessRegistry(env)
   const store = workspaceStore(getDb())
   const github = createGithubApi()
+  const harnessOf = (session: CodeSession) => {
+    const build = registry[session.harness]
+    if (!build) throw new Error(`unknown agent "${session.harness}"`)
+    return build(session.model ? { model: session.model } : undefined)
+  }
   const cap = {
     limit: codeMaxSandboxes(env),
     lock: <T>(work: () => Promise<T>) => underCapLock(getDb(), work),
@@ -112,10 +178,18 @@ export async function pullRequestDeps(): Promise<PullRequestDeps> {
   const access: WorkspaceAccess = {
     allowed: (session) => refuseUnlessAllowed({ store }, session),
     reach: (session) => readableWorkspace(session, async () => run.sandbox),
+    credential: (session, sandbox) =>
+      sessionCredential(
+        {
+          provider: run.sandbox,
+          egress: (token) => workspaceEgress(harnessOf(session), token),
+          mint: (repository) => run.github.installationToken(repository),
+        },
+        session,
+        sandbox,
+      ),
     async restore(session) {
-      const build = registry[session.harness]
-      if (!build) throw new Error(`unknown agent "${session.harness}"`)
-      const harness = build(session.model ? { model: session.model } : undefined)
+      const harness = harnessOf(session)
       const deps: WorkspaceDeps = {
         sandbox: run.sandbox,
         harness,

@@ -86,4 +86,75 @@ describe('the history page', () => {
     search()
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(en.history.unavailable))
   })
+
+  describe('answers that arrive out of order', () => {
+    const item = (title: string) => ({
+      taskId: 4,
+      issueNumber: 12,
+      displayIdentifier: null,
+      title,
+      repository: 'o/r',
+      runId: 9,
+      role: 'builder',
+      attempt: null,
+      at: null,
+      costUsd: null,
+      inputPreview: 'in',
+      outputPreview: 'out',
+      traceUrl: null,
+    })
+    function deferred() {
+      const pages = new Map<string, (r: Response) => void>()
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((url: string) => {
+          if (url.includes('/status')) return Promise.resolve(answer(on))
+          const page = new URL(url, 'http://x').searchParams.get('page')!
+          return new Promise<Response>((resolve) => pages.set(page, resolve))
+        }),
+      )
+      return pages
+    }
+    const results = (title: string) => ({
+      enabled: true,
+      results: [item(title)],
+      page: 1,
+      hasMore: true,
+    })
+
+    async function twoClicksOnNext(pages: Map<string, (r: Response) => void>) {
+      render(<Page />)
+      await screen.findByLabelText(en.history.search)
+      search()
+      await waitFor(() => expect(pages.has('1')).toBe(true))
+      pages.get('1')!(answer(results('Page one')))
+      await screen.findByText(/Page one/)
+      fireEvent.click(screen.getByRole('button', { name: en.history.next }))
+      fireEvent.click(screen.getByRole('button', { name: en.history.next }))
+      await waitFor(() => expect(pages.has('3')).toBe(true))
+      expect(screen.getByText(en.history.page(3))).toBeTruthy()
+    }
+
+    it('shows the list of the last request made', async () => {
+      const pages = deferred()
+      await twoClicksOnNext(pages)
+      pages.get('3')!(answer(results('Page three')))
+      await screen.findByText(/Page three/)
+      pages.get('2')!(answer(results('Page two')))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(screen.queryByText(/Page two/)).toBeNull()
+      expect(screen.getByText(/Page three/)).toBeTruthy()
+    })
+
+    it('lets no older failure clear the latest list or show its error', async () => {
+      const pages = deferred()
+      await twoClicksOnNext(pages)
+      pages.get('3')!(answer(results('Page three')))
+      await screen.findByText(/Page three/)
+      pages.get('2')!(answer({ error: 'trace_unavailable', message: 'down' }, 502))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(screen.queryByRole('alert')).toBeNull()
+      expect(screen.getByText(/Page three/)).toBeTruthy()
+    })
+  })
 })

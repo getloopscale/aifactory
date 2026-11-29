@@ -126,7 +126,6 @@ describe('GitHub App installation tokens', () => {
         pull_requests: 'write',
         issues: 'write',
         checks: 'write',
-        workflows: 'write',
       },
     })
   })
@@ -150,12 +149,38 @@ describe('GitHub App installation tokens', () => {
 
   it('asks for the workflows permission, without which GitHub refuses a push that touches .github/workflows', async () => {
     const github = fakeGithub()
-    await app(github.fetch).installationToken('paulohenriquevn/aifactory-playground')
+    await app(github.fetch).installationToken('paulohenriquevn/aifactory-playground', {
+      workflows: true,
+    })
 
     const mint = github.calls.find((c) => c.url.endsWith('/access_tokens'))
     expect((mint?.body as { permissions: Record<string, string> }).permissions.workflows).toBe(
       'write',
     )
+  })
+
+  it('leaves the workflows permission out of a token not asked for it', async () => {
+    const github = fakeGithub()
+    await app(github.fetch).installationToken('o/r')
+    await app(github.fetch).installationToken('o/r', { workflows: false })
+
+    const asked = github.calls
+      .filter((c) => c.url.endsWith('/access_tokens'))
+      .map((c) => (c.body as { permissions: Record<string, string> }).permissions)
+    expect(asked).toHaveLength(2)
+    for (const permissions of asked) expect(permissions).not.toHaveProperty('workflows')
+  })
+
+  it('keeps a token with workflows apart from one without, so neither is handed out for the other', async () => {
+    const github = fakeGithub()
+    const auth = app(github.fetch)
+    const plain = await auth.installationToken('o/r')
+    const workflow = await auth.installationToken('o/r', { workflows: true })
+    expect(workflow.token).not.toBe(plain.token)
+    expect((await auth.installationToken('o/r')).token).toBe(plain.token)
+    expect((await auth.installationToken('o/r', { workflows: true })).token).toBe(workflow.token)
+    expect((await auth.installationToken('o/r', { workflows: false })).token).toBe(plain.token)
+    expect(github.minted()).toBe(2)
   })
 
   it('never sends an access_tokens request without a repository filter', async () => {
