@@ -1,7 +1,7 @@
-import { and, desc, eq, gt, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, ne, or, sql } from 'drizzle-orm'
 
 import type { Database } from '../db'
-import { agentEvent, codeEvent, stageEvent } from '../db/schema'
+import { agentEvent, codeEvent, codeSession, stageEvent } from '../db/schema'
 import { toTranscriptEvent } from '../factory/transcript-store'
 import { toEventWire } from '../../shared/code'
 import type { Stage, StreamEvent } from '../../shared/panel'
@@ -12,30 +12,50 @@ const frame = (event: StreamEvent) => encoder.encode(`data: ${JSON.stringify(eve
 /** Where the stream is in each table it follows: the id of the last row it sent. */
 type Cursor = { stage: number; agent: number; code: Map<string, number> }
 
-/** The newest `seq` of every code session. `seq` is per session, so each one has a cursor of its own. */
-async function codeHeads(db: Database): Promise<Map<string, number>> {
+type Head = { seq: number; ended: boolean }
+
+/**
+ * The newest `seq` of every code session that has not ended, and of the ones this stream already follows
+ * (`tracked`), so the event a session ends with still reaches a stream that followed it. `seq` is per
+ * session, so each one has a cursor of its own. Ended sessions nobody follows are left out: they write no
+ * more events, and reading them would make every poll grow with the whole history (#882).
+ */
+async function codeHeads(db: Database, tracked: Iterable<string> = []): Promise<Map<string, Head>> {
+  const followed = [...tracked]
+  const live = ne(codeSession.state, 'ended')
   const rows = await db
-    .select({ sessionId: codeEvent.sessionId, seq: sql<number>`max(${codeEvent.seq})::int` })
+    .select({
+      sessionId: codeEvent.sessionId,
+      seq: sql<number>`max(${codeEvent.seq})::int`,
+      state: codeSession.state,
+    })
     .from(codeEvent)
-    .groupBy(codeEvent.sessionId)
-  return new Map(rows.map((r) => [r.sessionId, r.seq]))
+    .innerJoin(codeSession, eq(codeSession.id, codeEvent.sessionId))
+    .where(followed.length > 0 ? or(live, inArray(codeEvent.sessionId, followed)) : live)
+    .groupBy(codeEvent.sessionId, codeSession.state)
+  return new Map(rows.map((r) => [r.sessionId, { seq: r.seq, ended: r.state === 'ended' }]))
 }
 
-/** The committed code events past each session's cursor, which moves past them. */
+/**
+ * The committed code events past each session's cursor, which moves past them. A session that ended is
+ * dropped from the cursor once everything it wrote was sent, so the cursor does not grow either.
+ */
 export async function codeSince(db: Database, cursor: Map<string, number>): Promise<StreamEvent[]> {
-  const heads = await codeHeads(db)
+  const heads = await codeHeads(db, cursor.keys())
   const out: StreamEvent[] = []
-  for (const [sessionId, head] of heads) {
+  for (const [sessionId, { seq: head, ended }] of heads) {
     const from = cursor.get(sessionId) ?? 0
-    if (head <= from) continue
-    const rows = await db
-      .select()
-      .from(codeEvent)
-      .where(and(eq(codeEvent.sessionId, sessionId), gt(codeEvent.seq, from)))
-      .orderBy(codeEvent.seq)
-      .limit(500)
-    cursor.set(sessionId, rows.at(-1)?.seq ?? from)
-    for (const r of rows) out.push({ type: 'code', sessionId, event: toEventWire(r) })
+    if (head > from) {
+      const rows = await db
+        .select()
+        .from(codeEvent)
+        .where(and(eq(codeEvent.sessionId, sessionId), gt(codeEvent.seq, from)))
+        .orderBy(codeEvent.seq)
+        .limit(500)
+      cursor.set(sessionId, rows.at(-1)?.seq ?? from)
+      for (const r of rows) out.push({ type: 'code', sessionId, event: toEventWire(r) })
+    }
+    if (ended && (cursor.get(sessionId) ?? 0) >= head) cursor.delete(sessionId)
   }
   return out
 }
@@ -51,7 +71,11 @@ async function newest(db: Database): Promise<Cursor> {
     .from(agentEvent)
     .orderBy(desc(agentEvent.id))
     .limit(1)
-  return { stage: stage?.id ?? 0, agent: agent?.id ?? 0, code: await codeHeads(db) }
+  return {
+    stage: stage?.id ?? 0,
+    agent: agent?.id ?? 0,
+    code: new Map([...(await codeHeads(db))].map(([id, h]) => [id, h.seq])),
+  }
 }
 
 /** What happened after the cursor, stages first, and the cursor moved past it. */

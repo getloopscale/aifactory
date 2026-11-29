@@ -536,6 +536,32 @@ export async function listTasks(db: Database): Promise<TaskCard[]> {
   return (await cards(db, rows)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 }
 
+/**
+ * The failed tasks, newest activity first, as `listTasks` shows them. The retry passes read only these, so a
+ * pass does not aggregate every task that ended long ago (#882).
+ */
+export async function listFailedTasks(db: Database): Promise<TaskCard[]> {
+  const rows = await db.select().from(task).where(eq(task.stage, 'failed')).orderBy(desc(task.id))
+  return (await cards(db, rows)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+}
+
+/**
+ * The last stage event of each task, in one query whatever the number of tasks (#882). A task with no event
+ * has no entry.
+ */
+export async function lastStageEvents(
+  db: Database,
+  taskIds: number[],
+): Promise<Map<number, typeof stageEvent.$inferSelect>> {
+  if (taskIds.length === 0) return new Map()
+  const rows = await db
+    .selectDistinctOn([stageEvent.taskId])
+    .from(stageEvent)
+    .where(inArray(stageEvent.taskId, taskIds))
+    .orderBy(stageEvent.taskId, desc(stageEvent.id))
+  return new Map(rows.map((r) => [r.taskId, r]))
+}
+
 /** The cancelled tasks, newest activity first, for the board's last lane: `listTasks` leaves them off. */
 export async function listCancelled(db: Database): Promise<TaskCard[]> {
   const rows = await db.select().from(task).where(eq(task.stage, 'cancelled'))
@@ -827,13 +853,12 @@ export async function inbox(db: Database): Promise<InboxItem[]> {
   // The latest escalation of each task: it is the current one only when it came after the stage event the
   // item is about, because a task a person resumed and that later failed is another incident.
   const latest = new Map(escalated.map((a) => [a.taskId, a]))
+  const lastEvents = await lastStageEvents(
+    db,
+    all.map((c) => c.id),
+  )
   for (const card of all) {
-    const [last] = await db
-      .select()
-      .from(stageEvent)
-      .where(eq(stageEvent.taskId, card.id))
-      .orderBy(desc(stageEvent.id))
-      .limit(1)
+    const last = lastEvents.get(card.id)
     const detail = (last?.detail ?? {}) as Record<string, unknown>
     const at = last ? iso(last.at) : card.updatedAt
     const escalation = latest.get(card.id)
