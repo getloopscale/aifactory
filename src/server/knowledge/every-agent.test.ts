@@ -81,7 +81,7 @@ const ONE_ROUND_FILES = [
 
 /**
  * Every tool the factory defines (`tool('<name>')` under `agents/tools/`) whose name cannot be a plain word: a prompt
- * may say "propose", never "task_checks".
+ * may say "propose", never "history_read".
  */
 function toolNames(): string[] {
   return sources('src/server/agents/tools').flatMap((f) =>
@@ -129,15 +129,13 @@ describe('every agent of the factory reads the knowledge base', () => {
 
   it('in the panel: an assistant that answers in one round declares no tool and its prompt names none (#1047)', () => {
     const names = toolNames()
-    expect(names).toEqual(
-      expect.arrayContaining(['task_checks', 'knowledge_search', 'history_read']),
-    )
+    expect(names).toEqual(expect.arrayContaining(['knowledge_search', 'history_read']))
     for (const spec of ONE_ROUND_SPECS) {
       expect(spec.tools).toEqual({})
       expect(namedTools(spec.system, names)).toEqual([])
       expect(spec.system).not.toMatch(/\byour tools\b|\bwith (the|your) tools?\b/i)
     }
-    expect(namedTools('Read more with task_checks first.', names)).toEqual(['task_checks'])
+    expect(namedTools('Read more with history_read first.', names)).toEqual(['history_read'])
     expect(namedTools('You have no tools.', names)).toEqual([])
   })
 
