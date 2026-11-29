@@ -8,6 +8,7 @@ import { knowledgeRules } from '../knowledge/prompt'
 import { fetchIssue as defaultFetchIssue } from '../github/issues'
 import { createGithubApi } from '../github/pulls'
 import { integrationBranch } from './branches'
+import { knowledgeAllowed } from './knowledge-allowed'
 import { cloneRepository } from './clone'
 import { dropGithubCredential, githubEgress } from './credential-renewal'
 import { errorMessage } from './error-message'
@@ -250,6 +251,8 @@ export type Ready = {
   /** Whether the task kept a session of this harness to continue; without one the question starts a session. */
   kept: boolean
   issueBody: string
+  /** Whether the session gets the knowledge base: not on a stranger's issue of a public repository (#933). */
+  knowledge: boolean
 }
 
 /** The task, whether it kept a session, and the harness that answers, or why the message cannot be delivered. */
@@ -278,7 +281,15 @@ export async function readyToDeliver(deps: RunTaskDeps, message: Message): Promi
       reason: `the session of this task is ${stored.harness}'s, not ${harness.name}'s`,
     }
   }
-  return { row, harness, token, repo, kept: stored !== undefined, issueBody: issue.body ?? '' }
+  return {
+    row,
+    harness,
+    token,
+    repo,
+    kept: stored !== undefined,
+    issueBody: issue.body ?? '',
+    knowledge: await knowledgeAllowed(deps, row.repository, issue, token),
+  }
 }
 
 /** What a finished turn comes to; the session is kept first so the next message continues from this answer. */
@@ -354,11 +365,13 @@ async function attempt(
     // The clone was the one step that needed GitHub: the agent starts with no credential on the firewall.
     await dropGithubCredential(sandbox, spec.egress)
     await harness.prepare?.(backend)
-    const feed = await KnowledgeFeed.open(deps.knowledge, backend, row.repository, {
-      taskId: row.id,
-    })
+    // The session read the issue: a stranger's, on a public repository, gets no base (#933).
+    const feed =
+      ready.knowledge === false
+        ? undefined
+        : await KnowledgeFeed.open(deps.knowledge, backend, row.repository, { taskId: row.id })
     // Stopping the sandbox stops the feed first, so no copy goes into a sandbox that is gone.
-    running = feed.attachTo(sandbox)
+    if (feed) running = feed.attachTo(sandbox)
     const ref = onBranch ? branch : integrationBranch(repo)
     // A task that kept no session (one of before sessions were kept, or one too big to keep) is asked in a new
     // one, told what the task was; the answer's session is kept, so the next question continues from it.
@@ -366,7 +379,7 @@ async function attempt(
       ? await restoreSession(db, backend, harness, { taskId: row.id, role: 'builder' })
       : undefined
     const prompt = ready.kept
-      ? askPrompt(message.text, feed.dir)
+      ? askPrompt(message.text, feed?.dir)
       : freshAskPrompt(
           {
             repository: row.repository,
@@ -380,7 +393,7 @@ async function attempt(
             mergedSha: row.mergedSha,
           },
           message.text,
-          feed.dir,
+          feed?.dir,
         )
     const turn = await askTurn(backend, harness, {
       repoDir,

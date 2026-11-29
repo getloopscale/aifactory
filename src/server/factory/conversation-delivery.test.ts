@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   } as never,
   saved: [] as unknown[],
   paused: [] as string[],
+  feeds: 0,
 }))
 
 vi.mock('./agent-session', () => ({
@@ -35,7 +36,10 @@ vi.mock('./provider-pause-store', () => ({
 }))
 vi.mock('../knowledge/feed', () => ({
   KnowledgeFeed: {
-    open: async () => ({ dir: '/tmp/knowledge', attachTo: (sandbox: unknown) => sandbox }),
+    open: async () => {
+      mocks.feeds += 1
+      return { dir: '/tmp/knowledge', attachTo: (sandbox: unknown) => sandbox }
+    },
   },
 }))
 
@@ -161,6 +165,7 @@ describe('delivering a message', () => {
     mocks.stored = { harness: harness.name }
     mocks.saved.length = 0
     mocks.paused.length = 0
+    mocks.feeds = 0
   })
 
   const message = { id: 9, taskId: 1, text: 'what did you do?', mode: 'ask' } as never
@@ -287,5 +292,64 @@ describe('delivering a message', () => {
     controller.abort()
     const ended = await deliverMessage(deps, message, controller.signal)
     expect(ended.reason).toContain('lease expired')
+  })
+
+  describe("on a stranger's issue (#933)", () => {
+    const fresh = () =>
+      new FakeSandbox((command) => {
+        if (command.includes('--permission-mode plan')) {
+          return {
+            stdout: JSON.stringify({ result: 'the answer', total_cost_usd: 0.5, session_id: 's2' }),
+          }
+        }
+        if (command.includes('rev-parse HEAD')) return { stdout: 'abc\n' }
+        return {}
+      })
+    const deliver = async (
+      sandbox: FakeSandbox,
+      authorAssociation: string,
+      isPrivate: () => Promise<boolean | undefined>,
+    ) => {
+      const { deps } = setup([[taskRow()], undefined, undefined, [taskRow()]], sandbox, {
+        fetchIssue: async () => ({ labels: [], authorAssociation }) as never,
+        fetchRepositoryPrivate: isPrivate,
+      })
+      const ended = await deliverMessage(deps, message)
+      return { ended, prompt: sandbox.backend.files.get('/tmp/factory-prompt.md') ?? '' }
+    }
+
+    it('opens no feed and says nothing of the base to a kept session, on a public repository', async () => {
+      const sandbox = repo(false)
+      const { ended, prompt } = await deliver(sandbox, 'NONE', async () => false)
+      expect(ended.delivery).toBe('delivered')
+      expect(mocks.feeds).toBe(0)
+      expect(prompt).toContain('what did you do?')
+      expect(prompt).not.toContain('/tmp/knowledge')
+      expect(sandbox.stopped).toBe(1)
+    })
+
+    it('opens no feed for a fresh session, and takes a visibility it could not read as public', async () => {
+      mocks.stored = undefined
+      const { ended, prompt } = await deliver(fresh(), 'CONTRIBUTOR', async () => {
+        throw new Error('down')
+      })
+      expect(ended.delivery).toBe('delivered')
+      expect(mocks.feeds).toBe(0)
+      expect(prompt).toContain('You have no memory of that work')
+      expect(prompt).not.toContain('/tmp/knowledge')
+    })
+
+    it('opens the feed on a private repository, and for an author who can write', async () => {
+      const privately = await deliver(repo(false), 'NONE', async () => true)
+      expect(mocks.feeds).toBe(1)
+      expect(privately.prompt).toContain('/tmp/knowledge')
+      const asked: string[] = []
+      await deliver(repo(false), 'MEMBER', async () => {
+        asked.push('visibility')
+        return false
+      })
+      expect(mocks.feeds).toBe(2)
+      expect(asked).toEqual([])
+    })
   })
 })
