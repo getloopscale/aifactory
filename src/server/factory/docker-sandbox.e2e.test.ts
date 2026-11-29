@@ -1,6 +1,3 @@
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
-
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { dockerSandboxProvider, removeStaleSandboxes } from './docker-sandbox'
@@ -9,26 +6,19 @@ import { SANDBOX_TOOLCHAIN } from './sandbox-toolchain'
 import { createIsolatedSandbox, terminals, type IsolatedSandbox } from './sandbox'
 
 // Runs real containers: Docker must be up. It needs the internet for the allowed domains it reaches.
-let echo: Server
-let port: number
-const seen: Record<string, string | string[] | undefined>[] = []
-
+// The rule of an HTTPS echo service carries a header: the proxy attaches it over HTTPS only, from rules only the
+// proxy may read, and it never exists inside the sandbox. The value is no credential.
+const ECHO = 'postman-echo.com'
 const ORIGINAL_EGRESS = [
   { domain: 'registry.npmjs.org' },
   { domain: 'github.com' },
-  { domain: 'host.docker.internal', headers: { authorization: 'Bearer the-real-secret' } },
+  { domain: ECHO, headers: { authorization: 'Bearer the-real-secret' } },
 ]
 const NO_REGISTRY = [{ domain: 'github.com' }]
 let sandbox: IsolatedSandbox
 const sh = (command: string, timeoutMs = 60_000) => sandbox.backend.execute(command, { timeoutMs })
 
 beforeAll(async () => {
-  echo = createServer((req, res) => {
-    seen.push(req.headers)
-    res.end('echo')
-  })
-  await new Promise<void>((done) => echo.listen(0, '0.0.0.0', done))
-  port = (echo.address() as AddressInfo).port
   sandbox = await createIsolatedSandbox(dockerSandboxProvider(), {
     timeoutMs: 10 * 60_000,
     egress: ORIGINAL_EGRESS,
@@ -37,7 +27,6 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await sandbox?.stop()
-  await new Promise((done) => echo?.close(done))
 })
 
 describe('a terminal in the docker sandbox', () => {
@@ -160,12 +149,11 @@ describe('the docker sandbox', () => {
   }, 120_000)
 
   it('attaches the headers of a rule outside the sandbox, so the secret is never inside it', async () => {
-    seen.length = 0
-    const reply = await sh(
-      `curl -s http://host.docker.internal:${port}/ -H 'authorization: forged'`,
-    )
-    expect(reply.stdout).toBe('echo')
-    expect(seen.at(-1)?.authorization).toBe('Bearer the-real-secret')
+    const reply = await sh(`curl -s https://${ECHO}/headers -H 'authorization: forged'`)
+    expect(JSON.parse(reply.stdout).headers.authorization).toBe('Bearer the-real-secret')
+    // Over plain HTTP anyone on the way would read it, so the proxy attaches nothing there.
+    const plain = await sh(`curl -s http://${ECHO}/headers`)
+    expect(plain.stdout).not.toContain('the-real-secret')
     const inside = await sh(
       'env; cat /home/node/factory-ca-bundle.pem | head -c 0; grep -rl the-real-secret /home /tmp /work 2>/dev/null; true',
     )

@@ -4,6 +4,10 @@ Reads /rules/rules.json, `{"allow": {"github.com": {"headers": {"authorization":
 A request to a host that is not listed is refused, and a listed host gets its headers attached outside the
 sandbox, so a credential never exists inside it. There is no catch-all entry.
 
+The rule is chosen by the host the request is really sent to (`request.host`: the target of the CONNECT, or of
+an absolute URL), never by the Host header the client wrote, which it may set to anything. A rule's headers go
+only on an HTTPS request: over plain HTTP anyone between the proxy and the server would read them.
+
 The factory replaces the file while the sandbox runs, to renew a credential before it expires, so the file is
 read again whenever it changes. The factory renames a complete file over the old one, so a read never sees
 half of it. A file that cannot be read keeps the rules already loaded: the policy never opens up.
@@ -60,9 +64,11 @@ def http_connect(flow: http.HTTPFlow):
 
 
 def request(flow: http.HTTPFlow):
-    rule = rule_for(flow.request.pretty_host)
+    rule = rule_for(flow.request.host)
     if rule is None:
         refuse(flow)
+        return
+    if flow.request.scheme != "https":
         return
     for name, value in (rule.get("headers") or {}).items():
         flow.request.headers[name] = value
