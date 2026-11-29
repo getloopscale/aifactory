@@ -124,7 +124,7 @@ export default function InboxPage() {
               <Rows>
                 {items.map(({ task, kind, summary, coordinatorReason, at }) => (
                   <Row
-                    key={task.id}
+                    key={`${task.id}:${kind}:${at}`}
                     to={beside ? `/inbox?task=${task.id}` : `/tasks/${task.id}`}
                     current={task.id === open}
                     lead={<RowIcon icon={INBOX_ICON[kind]} tone={TONE[kind]} />}
