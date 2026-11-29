@@ -4,7 +4,7 @@ import type { Database } from '../db'
 import { task } from '../db/schema'
 
 import { applyDecision, type ApplyDeps } from './apply'
-import { decide, seen, type CoordinatorOutcome } from './decide'
+import { decide, seen, type CoordinatorOutcome, type Decision, type RecordedAction } from './decide'
 import { unblock, type UnblockDeps } from './unblocker'
 import { draftScope, type DraftDeps, type ScopeDrafter } from './draft'
 import { judgeSecurity } from './security-judgement'
@@ -18,6 +18,26 @@ import { recognise, type TaskException } from './exceptions'
 import type { CoordinatorMode } from './mode'
 import { readReleaseFacts, type ReleaseFactsDeps } from './release-facts'
 import { recognisePublicationStall, recogniseRelease } from './release-train'
+
+/**
+ * What a decision of this pass adds to its task's history, as `readRecordedActions` reads it back: with `by`, so the
+ * unblocker's limit counts an action it applied earlier in the same pass.
+ */
+export function recordedNow(
+  exception: TaskException,
+  decision: Decision,
+  outcome: CoordinatorOutcome,
+  at: Date,
+): RecordedAction {
+  return {
+    exceptionKind: exception.kind,
+    headSha: exception.head,
+    action: decision.action,
+    outcome,
+    at,
+    ...(decision.by === 'unblocker' ? { by: decision.by } : {}),
+  }
+}
 
 export type PassResult = Record<CoordinatorOutcome, number>
 
@@ -113,13 +133,7 @@ export async function coordinate(
     const decided = await unblock(deps, judged, decide(judged, forTask, now), forTask)
     const decision = await draftScope(deps, judged, decided)
     const outcome = await applyDecision(deps, exception, decision, applying)
-    forTask.push({
-      exceptionKind: exception.kind,
-      headSha: exception.head,
-      action: decision.action,
-      outcome,
-      at: now,
-    })
+    forTask.push(recordedNow(exception, decision, outcome, now))
     result[outcome] += 1
     if (decision.action === 'prioritise' && outcome === 'applied') {
       held.push({ repository: repositories.get(exception.taskId)!, test: testOf(exception.head) })

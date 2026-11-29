@@ -239,6 +239,7 @@ describe('deciding one action for an exception', () => {
       action: 'escalate',
       reason:
         'the coordinator already applied retry_from_finding for stalled on old0000, review_again for review_unusable on mid1111 on this task: a person decides what comes next',
+      limit: 'family',
     })
   })
 
