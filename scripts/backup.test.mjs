@@ -9,10 +9,23 @@ import { dumpName, latest, prune, verifyDump } from './backup.mjs'
 const at = (iso) => new Date(iso)
 
 describe('dump names', () => {
-  it('carry the UTC date and minute, and sort by time', () => {
-    expect(dumpName(at('2026-11-04T09:05:00Z'))).toBe('factory-20261104-0905.dump')
+  it('carry the UTC date and second, and sort by time', () => {
+    expect(dumpName(at('2026-11-04T09:05:07Z'))).toBe('factory-20261104-090507.dump')
     const names = [dumpName(at('2026-11-04T09:05:00Z')), dumpName(at('2026-10-30T23:59:00Z'))]
-    expect(latest(names)).toBe('factory-20261104-0905.dump')
+    expect(latest(names)).toBe('factory-20261104-090500.dump')
+  })
+
+  it('differ for the dump of a deploy taken in the same minute as the daily one', () => {
+    expect(dumpName(at('2026-11-04T03:30:02Z'))).not.toBe(dumpName(at('2026-11-04T03:30:41Z')))
+  })
+
+  it('sort a dump named to the minute among those named to the second', () => {
+    expect(latest(['factory-20261104-0905.dump', 'factory-20261104-090459.dump'])).toBe(
+      'factory-20261104-0905.dump',
+    )
+    expect(latest(['factory-20261104-0905.dump', 'factory-20261104-090501.dump'])).toBe(
+      'factory-20261104-090501.dump',
+    )
   })
 
   it('leave out files that are not dumps when asked for the newest', () => {
@@ -35,6 +48,13 @@ describe('prune', () => {
   it('keeps a dump exactly at the limit, and removes one a minute past it', () => {
     expect(prune(['factory-20261106-1200.dump'], now, 14)).toEqual([])
     expect(prune(['factory-20261106-1159.dump'], now, 14)).toEqual(['factory-20261106-1159.dump'])
+  })
+
+  it('reads the second of a dump named with one', () => {
+    expect(prune(['factory-20261106-120000.dump'], now, 14)).toEqual([])
+    expect(prune(['factory-20261106-115959.dump'], now, 14)).toEqual([
+      'factory-20261106-115959.dump',
+    ])
   })
 
   it('leaves alone anything that is not a dump', () => {

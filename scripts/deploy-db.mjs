@@ -1,10 +1,11 @@
 // Helpers of scripts/deploy.sh for the database it evaluates against and the migrations it applies.
 //
-//   node scripts/deploy-db.mjs names <database url>         user, database, temporary database, temporary url
+//   DATABASE_URL=<url> node scripts/deploy-db.mjs names      user, database, temporary database, temporary url
 //   node scripts/deploy-db.mjs pending <applied created_at>  the journal's migrations Drizzle has not applied
 //
 // Drizzle applies a migration when its journal `when` is later than the newest `created_at` in
-// drizzle.__drizzle_migrations, so that is the rule used here, not the file number.
+// drizzle.__drizzle_migrations, so that is the rule used here, not the file number. The URL comes from the
+// environment, never an argument, since `ps` shows the arguments of every process and the URL holds the password.
 import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -33,7 +34,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [command, arg] = process.argv.slice(2)
   try {
     if (command === 'names') {
-      const n = evaluationDatabase(arg)
+      if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set')
+      const n = evaluationDatabase(process.env.DATABASE_URL)
       console.log([n.user, n.database, n.temporary, n.url].join('\n'))
     } else if (command === 'pending') {
       const applied = Number(arg)
