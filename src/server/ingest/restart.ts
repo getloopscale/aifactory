@@ -19,11 +19,11 @@ export async function startOverOnLabel(
   by: string | null,
 ): Promise<boolean> {
   const [row] = await tx
-    .select({ stage: task.stage })
+    .select({ stage: task.stage, mergedSha: task.mergedSha })
     .from(task)
     .where(eq(task.id, taskId))
     .for('update')
-  const decided = outcome({ stage: row.stage }, 'issue_labeled')
+  const decided = outcome({ stage: row.stage, mergedSha: row.mergedSha }, 'issue_labeled')
   if (decided.kind !== 'action') return false
   await tx
     .insert(stageEvent)

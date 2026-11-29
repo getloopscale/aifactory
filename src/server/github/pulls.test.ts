@@ -382,6 +382,19 @@ describe('reopenPullRequest', () => {
   })
 })
 
+describe('closePullRequest', () => {
+  it('sets the pull request closed and throws when GitHub refuses', async () => {
+    const ok = fakeFetch({ 'PATCH /pulls/12': { status: 200 } })
+    await createGithubApi(ok.fetch).closePullRequest('o/r', 'tok', 12)
+    expect(ok.calls[0]).toMatchObject({ method: 'PATCH', body: { state: 'closed' } })
+
+    const refused = fakeFetch({ 'PATCH /pulls/12': { status: 422 } })
+    await expect(createGithubApi(refused.fetch).closePullRequest('o/r', 'tok', 12)).rejects.toThrow(
+      /closing o\/r#12/,
+    )
+  })
+})
+
 describe('commentOnIssue', () => {
   it('posts the comment on the issue and throws when GitHub refuses', async () => {
     const ok = fakeFetch({ 'POST /issues/7/comments': { status: 201 } })

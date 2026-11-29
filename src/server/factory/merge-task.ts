@@ -241,13 +241,34 @@ async function openAndIntegrate(
     body: detail.pullRequestBody,
   })
   state.pullRequestUrl = pull.url
-  // Opening the pull request took a call to GitHub; a cancel that came in meanwhile keeps it from being merged.
-  if ((await stageNow(deps.db, row.id)) !== 'pr') return leftWhileMerging(row.id, 'pr')
+  // Opening the pull request took a call to GitHub; a cancel that came in meanwhile keeps it from being merged,
+  // and the pull request it just opened is closed, so none is left open that no task owns.
+  if ((await stageNow(deps.db, row.id)) !== 'pr') return abandoned(work, pull.number)
   const integrated = await integrate(work, detail.sha, pull)
   if (integrated.awaitingChecks || integrated.heldUntil) {
-    return awaitChecks(work, detail, pull.url, integrated)
+    const waiting = await awaitChecks(work, detail, pull.url, integrated)
+    // A task cancelled while auto-merge was turned on would be merged by GitHub with nobody to integrate it.
+    return waiting.status === 'skipped' ? abandoned(work, pull.number) : waiting
   }
   return delivered(deps, { work, row, detail, pullRequestUrl: pull.url, integrated }, repo)
+}
+
+/**
+ * The task left `pr` (it was cancelled) while its pull request was open and not merged: the pull request is
+ * closed, which turns off a pending auto-merge too. A close that fails is logged; the task is not this job's.
+ */
+async function abandoned(work: ApprovedWork, number: number): Promise<MergeResult> {
+  await work.api.closePullRequest(work.repository, work.token, number).catch((error: unknown) => {
+    console.log(
+      JSON.stringify({
+        event: 'abandoned_pull_request_not_closed',
+        taskId: work.taskId,
+        number,
+        error: errorMessage(error),
+      }),
+    )
+  })
+  return leftWhileMerging(work.taskId, 'pr')
 }
 
 /**
