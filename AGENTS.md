@@ -141,6 +141,10 @@ reads that file, not a convention.
   the unblocker, the scope drafter) states `knowledge: false` in its spec, so it gets neither the tools nor the note.
   A task records the hash of the title and body it was labelled with (`task.issue_text_hash`); a run that finds them
   changed on an issue whose author cannot write hands it to the owner (`cause: issue_changed`) before any sandbox.
+  An issue the factory's own App opened (GitHub calls it a `CONTRIBUTOR`) is trusted like a member's, told by the
+  author's user id against `GITHUB_APP_BOT_USER_ID` (`byFactory` in `issue-trust.ts`), never by the login. A writer
+  of a task's issue body (`applyAcceptance`, the coordinator's `scope` and `Blocked by` edits) records the text it
+  left with `recordFactoryEdit`, only over the hash of the text it started from, so its edit is not the author's.
 - **The curator groups notes and never writes.** `knowledge-curator` (`FACTORY_KNOWLEDGE_CURATOR_MODE`: `off`,
   `trial` by default, `auto`) asks an assistant built by `buildAssistant` (`knowledge/curator-agent.ts`) to group a
   project's notes; `curator-answer.ts` parses a closed set (`merge`, `promote`, `keep`) and an answer that does not

@@ -4,6 +4,7 @@ import { HOLD_LOCK } from '../coordinator/queue-apply'
 import type { Database } from '../db'
 import { question, schedulerDecision, task } from '../db/schema'
 import { BlockedByOpenIssues, refOf } from '../factory/blockers'
+import { recordFactoryEdit, textWritten } from '../factory/issue-trust'
 import { enterStage } from '../factory/stages'
 import { outcome } from '../factory/transitions'
 import { questionComment } from '../factory/waiting'
@@ -366,6 +367,8 @@ export async function applyAcceptance(
       .join('\n\n')
     await deps.issues.updateIssueBody(run.repository, token, run.issueNumber, body)
     after = await deps.readIssue(run.repository, run.issueNumber, token)
+    // The factory's edit, not the author's: the next run must not hand the task over for it (#932).
+    await recordFactoryEdit(deps.db, run.taskId, current, textWritten(current, body, after))
   }
   await recordDecision(deps.db, {
     taskId: run.taskId,

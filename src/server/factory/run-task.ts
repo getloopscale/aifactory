@@ -6,7 +6,13 @@ import {
   fetchRepositoryPrivate as defaultFetchRepositoryPrivate,
   type Issue,
 } from '../github/issues'
-import { changedIssueText, publicUntrusted, trustedAuthor } from './issue-trust'
+import {
+  appBotUserId,
+  byFactory,
+  changedIssueText,
+  publicUntrusted,
+  trustedAuthor,
+} from './issue-trust'
 import { openBlockersOf } from './blocker-check'
 import { BlockedByOpenIssues } from './blockers'
 import { trackerFor } from '../work-source/tracker'
@@ -122,7 +128,12 @@ async function execute(
       const { token } = await deps.github.installationToken(row.repository)
       const readIssue = deps.fetchIssue ?? defaultFetchIssue
       const issue = await readIssue(row.repository, row.issueNumber, token)
-      const changed = changedIssueText({ recorded: row.issueTextHash, ...issue })
+      const factory = byFactory(issue.authorId, appBotUserId())
+      const changed = changedIssueText({
+        recorded: row.issueTextHash,
+        ...issue,
+        byFactory: factory,
+      })
       if (changed) throw new IssueChanged(changed)
       await refuseWhileBlocked(deps, row.repository, issue, readIssue)
       const saved = await loadRepoConfig(db, row.repository)
@@ -130,7 +141,7 @@ async function execute(
         token,
         issue,
         saved,
-        knowledge: await knowledgeAllowed(deps, row.repository, issue, token),
+        knowledge: await knowledgeAllowed(deps, row.repository, issue, token, factory),
         // Read from GitHub before any sandbox exists, so nothing the agent does can change it.
         recipe: await deps.fetchRecipe?.(row.repository, token),
         clarifications: await clarificationsOf(deps, taskId),
@@ -192,11 +203,12 @@ async function knowledgeAllowed(
   repository: string,
   issue: Issue,
   token: string,
+  factory: boolean,
 ): Promise<boolean> {
-  if (trustedAuthor(issue.authorAssociation)) return true
+  if (trustedAuthor(issue.authorAssociation, factory)) return true
   const readPrivate = deps.fetchRepositoryPrivate ?? defaultFetchRepositoryPrivate
   const isPrivate = await readPrivate(repository, token).catch(() => undefined)
-  const untrusted = publicUntrusted(issue.authorAssociation, isPrivate)
+  const untrusted = publicUntrusted(issue.authorAssociation, isPrivate, factory)
   if (untrusted) {
     console.log(JSON.stringify({ event: 'knowledge_withheld', repository, issue: issue.number }))
   }
