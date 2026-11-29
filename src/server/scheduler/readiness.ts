@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
 import { refOf } from '../factory/blockers'
+import { dataBlock } from '../factory/prompt-data'
 import { jsonObjects } from '../factory/review'
 
 /**
@@ -94,7 +95,7 @@ const CRITERIA_MIN = 2
 const CRITERIA_MAX = 6
 const CRITERION_MAX = 500
 /** Text GitHub turns into a notification or a link: a mention, an email, a URL, an issue reference. */
-const NOTIFIES = /@|:\/\/|www\.|mailto:|#\s*\d|\bGH-\d/i
+export const NOTIFIES = /@|:\/\/|www\.|mailto:|#\s*\d|\bGH-\d/i
 
 /** The criteria in the drafter's answer: its last JSON object that holds them, or none with the error. */
 export function parseCriteria(answer: string): { criteria: string[]; error?: string } {
@@ -162,7 +163,7 @@ export function readinessMessage(issue: {
   body: string
 }): string {
   const body = issue.body.trim() === '' ? '(the issue has no description)' : issue.body
-  return `Issue ${issue.repository}#${issue.issueNumber}: ${issue.title}\n\n<issue-body>\n${body.slice(0, BODY_MAX)}\n</issue-body>`
+  return `Issue ${issue.repository}#${issue.issueNumber}: ${issue.title}\n\n${dataBlock('issue-body', body.slice(0, BODY_MAX))}`
 }
 
 /** The verdict recorded for an issue's current body, and the question asked on it, if one was. */

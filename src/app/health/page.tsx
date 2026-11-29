@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '@getloopscale/ui'
 import { CircleDollarSign, KeyRound, Stethoscope, TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router'
@@ -49,19 +49,27 @@ const actionable = (subject: FindingView['subject']): subject is Actionable =>
 function FindingRow({ finding, onDone }: { finding: FindingView; onDone: () => void }) {
   const { t } = useCopy()
   const [message, setMessage] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  // A second click can arrive before the render that disables the button.
+  const sending = useRef(false)
   const subject = finding.subject
   const todo: { label: string; confirm?: string } | undefined = actionable(subject)
     ? t.health.actions[subject]
     : undefined
 
   async function resolve() {
-    if (!actionable(subject)) return
+    if (sending.current || !actionable(subject)) return
     if (todo?.confirm && !window.confirm(todo.confirm)) return
+    sending.current = true
+    setBusy(true)
     try {
       await post(`/api/panel/findings/${finding.id}/resolve`, { action: ACTION[subject] })
       onDone()
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e))
+    } finally {
+      sending.current = false
+      setBusy(false)
     }
   }
 
@@ -99,7 +107,7 @@ function FindingRow({ finding, onDone }: { finding: FindingView; onDone: () => v
             {t.health.openOnGithub}
           </a>
         ) : todo ? (
-          <Button size="sm" variant="secondary" onClick={() => void resolve()}>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void resolve()}>
             {todo.label}
           </Button>
         ) : undefined

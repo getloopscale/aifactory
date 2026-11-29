@@ -12,14 +12,15 @@ import type { CheckSpec } from './evidence'
  * - 1 when a file under a published package changed and no changeset the work added names that package,
  *   naming the package and the files;
  * - 1 when the work added a changeset that names no package, naming the file and saying to delete it;
- * - 2 when it could not read the range or `.changeset/config.json`, which is never a pass;
+ * - 2 when it could not read the range or `.changeset/config.json`, or a JSON file it reads is not valid
+ *   JSON (naming the file, as `parseJson` in `changesets.ts` does), which is never a pass;
  * - 0 otherwise, so a change only to private packages, ignored ones or no package needs no changeset.
  *
  * It follows the rules the release reads on GitHub (`publishedTouched`, `isIgnored` and `changesetPackages`
  * in `changesets.ts`): a package is published when its manifest has a name, is not `"private": true` and is
  * not in `ignore` of `.changeset/config.json`, and a file belongs to every package it is under. A file under
  * several published packages (a fixture with a manifest of its own) is covered when a changeset names any
- * of them. A manifest that is not JSON is no package: nothing publishes it. This is a second writing of
+ * of them. A manifest missing from the checkout is no package; one that is not JSON stops the check. This is a second writing of
  * those rules, in the JavaScript a sandbox can run, so a change to one side goes into the other;
  * `changeset-check.test.ts` runs the script on real repositories.
  */
@@ -47,11 +48,19 @@ function git(...args) {
 
 const list = (text) => text.split('\0').filter(Boolean)
 
+/** A JSON file, or undefined when there is none. One that does not parse stops the check, naming it. */
 function json(path) {
+  let text
   try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return undefined
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined
+    return stop(path + ' could not be read: ' + error.message)
+  }
+  try {
+    return JSON.parse(text)
+  } catch (error) {
+    return stop(path + ' is not valid JSON: ' + error.message)
   }
 }
 
@@ -79,7 +88,7 @@ const changes = []
 for (let i = 0; i < diff.length; i += 2) changes.push({ status: diff[i], path: diff[i + 1] })
 
 const config = json('.changeset/config.json')
-if (config === undefined) stop('.changeset/config.json could not be read as JSON')
+if (config === undefined) stop('.changeset/config.json is missing')
 const ignore = Array.isArray(config.ignore) ? config.ignore.map(String) : []
 
 const dirs = list(git('ls-files', '-z'))

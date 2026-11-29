@@ -10,7 +10,7 @@ import { FACTORY_LABEL } from '../ingest/decide'
 
 import type { CoordinatorMode } from '../coordinator/mode'
 
-import { INTEGRATION_BRANCH } from './branches'
+import { integrationBranch } from './branches'
 import { readEvidence } from './check-evidence'
 import { openIncident } from '../line/incident'
 import { watchLine } from './promotion-line'
@@ -139,6 +139,8 @@ type Pass = {
   canRerun: boolean
   result: PromotionWatchResult
   opened: number
+  /** The repository's integration branch, whose promotion into the pre-release can stop the line. */
+  integration: string
 }
 
 /**
@@ -158,7 +160,11 @@ export async function pollPromotions(deps: PromotionWatchDeps): Promise<Promotio
     errors: [],
   }
   const repositories = await deps.db
-    .select({ fullName: repository.fullName, releaseBranch: repository.releaseBranch })
+    .select({
+      fullName: repository.fullName,
+      baseBranch: repository.baseBranch,
+      releaseBranch: repository.releaseBranch,
+    })
     .from(repository)
     .where(eq(repository.enabled, true))
   for (const row of repositories) {
@@ -175,7 +181,7 @@ export async function pollPromotions(deps: PromotionWatchDeps): Promise<Promotio
 
 async function watchRepository(
   deps: PromotionWatchDeps,
-  row: { fullName: string; releaseBranch: string | null },
+  row: { fullName: string; baseBranch: string | null; releaseBranch: string | null },
   result: PromotionWatchResult,
 ) {
   const { token, actionsWrite } = await deps.app.installationToken(row.fullName)
@@ -187,8 +193,9 @@ async function watchRepository(
     result,
     opened: 0,
     canRerun: actionsWrite === true,
+    integration: integrationBranch(row),
   }
-  for (const promotion of promotionPullRequests(release)) {
+  for (const promotion of promotionPullRequests(pass.integration, release)) {
     const pull = await deps.api.openPullRequest(row.fullName, token, promotion.head, promotion.base)
     if (!pull) {
       await settleMergedLine(pass, promotion)
@@ -214,7 +221,7 @@ async function watchRepository(
  * issue per check. A failure only a person can fix keeps its own issue.
  */
 async function stopsLine(pass: Pass, seen: Seen[], pull: PromotionPull, promotion: Where) {
-  if (promotion.head !== INTEGRATION_BRANCH || !pass.deps.lineMode) return false
+  if (promotion.head !== pass.integration || !pass.deps.lineMode) return false
   return watchLine(
     {
       db: pass.deps.db,
@@ -238,7 +245,7 @@ async function stopsLine(pass: Pass, seen: Seen[], pull: PromotionPull, promotio
  * over it as over an open one; one that merged red, or before the incident, changes nothing.
  */
 async function settleMergedLine(pass: Pass, promotion: Where) {
-  if (promotion.head !== INTEGRATION_BRANCH || !pass.deps.lineMode) return
+  if (promotion.head !== pass.integration || !pass.deps.lineMode) return
   const incident = await openIncident(pass.deps.db, pass.repo)
   if (!incident) return
   const merged = await pass.deps.api.lastMergedPullRequest(
