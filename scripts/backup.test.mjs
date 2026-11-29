@@ -1,9 +1,13 @@
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -12,7 +16,7 @@ import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { backup, dumpName, latest, prune, restoreCheck, verifyDump } from './backup.mjs'
+import { backup, COUNTED, dumpName, latest, prune, restoreCheck, verifyDump } from './backup.mjs'
 
 const at = (iso) => new Date(iso)
 
@@ -178,5 +182,59 @@ exit 0
     expect(readFileSync(process.env.SQL_LOG, 'utf8').trim().split('\n').at(-1)).toMatch(
       /drop database if exists factory_restore_check/,
     )
+  })
+})
+
+describe('a backup', () => {
+  // A \`docker exec\` that answers psql with a count for every counted table, pg_dump with a few bytes, and
+  // pg_restore by reading the archive and exiting with $RESTORE_EXIT.
+  const FAKE = `#!/bin/sh
+case " $* " in
+  *" psql "*) for t in ${COUNTED.join(' ')}; do echo "$t|1"; done ;;
+  *" pg_dump "*) printf 'dump' ;;
+  *" pg_restore "*) cat >/dev/null; exit "\${RESTORE_EXIT:-0}" ;;
+esac
+`
+  let root
+  const saved = process.env.PATH
+
+  beforeEach(() => {
+    // A space and an accent, where a \`file://\` URL and the path differ.
+    root = join(mkdtempSync(join(tmpdir(), 'backup-run-')), 'pasta com espaço')
+    mkdirSync(join(root, 'bin'), { recursive: true })
+    writeFileSync(join(root, 'bin', 'docker'), FAKE)
+    chmodSync(join(root, 'bin', 'docker'), 0o755)
+    process.env.PATH = `${join(root, 'bin')}:${saved}`
+  })
+
+  afterEach(() => {
+    process.env.PATH = saved
+    delete process.env.RESTORE_EXIT
+    rmSync(join(root, '..'), { recursive: true, force: true })
+  })
+
+  it('writes a dump when run as a script from a path with a space and an accent', () => {
+    const script = join(root, 'scripts', 'backup.mjs')
+    mkdirSync(join(root, 'scripts'))
+    copyFileSync(new URL('./backup.mjs', import.meta.url), script)
+    const dir = join(root, 'backups')
+    const run = spawnSync(process.execPath, [script], {
+      env: { ...process.env, BACKUP_DIR: dir },
+      encoding: 'utf8',
+    })
+
+    expect(run.status).toBe(0)
+    expect(run.stdout).toMatch(/"event":"backup"/)
+    expect(readdirSync(dir).filter((f) => f.endsWith('.dump'))).toHaveLength(1)
+  })
+
+  it('removes a dump that fails its verification, so it is never the latest', () => {
+    process.env.RESTORE_EXIT = '1'
+    const dir = join(root, 'backups')
+    const c = { container: 'pg', user: 'factory', db: 'factory', dir, keepDays: 14 }
+
+    expect(() => backup(c, new Date('2026-11-29T10:00:00Z'))).toThrow(/cannot be restored/)
+    expect(readdirSync(dir)).toEqual([])
+    expect(latest(readdirSync(dir))).toBeUndefined()
   })
 })
