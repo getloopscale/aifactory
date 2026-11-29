@@ -305,6 +305,7 @@ export type FindingView = {
     | 'revert'
     | 'back_merge'
     | 'handoff_merge'
+    | 'review_send_back'
   taskId: number | null
   taskTitle: string | null
   ref: string | null

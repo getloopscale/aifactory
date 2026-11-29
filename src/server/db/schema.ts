@@ -747,12 +747,14 @@ export const finding = pgTable('finding', {
       'revert',
       'back_merge',
       'handoff_merge',
+      'review_send_back',
     ],
   }).notNull(),
   taskId: integer('task_id').references(() => task.id),
   /**
    * What the finding points at when it is not a task: a snapshot id, a question, a watch, the link of a
-   * back-merge that conflicts with the integration branch, or of a handed-over pull request a person did not merge.
+   * back-merge that conflicts with the integration branch, of a handed-over pull request a person did not merge, or
+   * of the pull request whose review was not sent back because GitHub did not turn its auto-merge off.
    */
   ref: text('ref'),
   detail: text('detail').notNull(),

@@ -24,6 +24,7 @@ import { answerMarker } from '../factory/waiting'
 import { latestSendBackDecision, pendingSendBack } from '../factory/send-back'
 import { storedSession } from '../factory/agent-session'
 import { fileOnce } from '../coordinator/file-once'
+import { clearFinding } from '../factory/findings'
 import { acceptHandoffMerge } from '../factory/await-ci'
 import type { IssuesApi } from '../github/issues-api'
 import {
@@ -41,6 +42,23 @@ export class ActionRefused extends Error {
     this.name = 'ActionRefused'
   }
 }
+
+/**
+ * GitHub did not answer the call that turns a task's auto-merge off before it is sent back (#1083): a 5xx, a rate
+ * limit, a token it would not give. The send-back did not happen, and the caller decides who is told.
+ */
+export class AutoMergeNotStopped extends Error {
+  constructor(
+    readonly pullRequestUrl: string,
+    readonly reason: string,
+  ) {
+    super(`GitHub did not turn auto-merge off on ${pullRequestUrl}: ${reason}`)
+    this.name = 'AutoMergeNotStopped'
+  }
+}
+
+/** The key of the finding of a review whose send-back GitHub's refusal stopped: one per task, the latest review's. */
+export const reviewSendBackKey = (taskId: number) => `orphaned:review_send_back:${taskId}`
 
 export type ActionDeps = {
   db: Database
@@ -218,6 +236,8 @@ async function requeue(
       { taskId, decisionId: made.id, ...(conversation ? { conversation: true } : {}) },
       `task-${taskId}-d${made.id}`,
     )
+    // A person's send-back is what a review whose send-back GitHub stopped asked for (#1083): its finding ends.
+    if (kind === 'request_changes') await clearFinding(tx, reviewSendBackKey(taskId), new Date())
     return made.id
   })
 }
@@ -238,14 +258,17 @@ async function stopAutoMerge(
       'a task that waits for its checks is sent back only with GitHub to turn auto-merge off',
     )
   }
-  const { token } = await deps.github.installationToken(waiting.repository)
-  // A pull request that is gone (404) has no auto-merge left to stop.
-  const pull = await holdPullRequest(deps.api, waiting.repository, token, number, {
-    draft: false,
-  }).catch((error: unknown) => {
-    if (/^GitHub answered 404\b/.test(error instanceof Error ? error.message : '')) return undefined
-    throw error
-  })
+  const { github, api } = deps
+  const url = waiting.pullRequestUrl ?? ''
+  const pull = await github
+    .installationToken(waiting.repository)
+    .then(({ token }) => holdPullRequest(api, waiting.repository, token, number, { draft: false }))
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      // A pull request that is gone (404) has no auto-merge left to stop.
+      if (/^GitHub answered 404\b/.test(message)) return undefined
+      throw new AutoMergeNotStopped(url, message)
+    })
   if (pull?.merged) {
     throw new ActionRefused(
       `this work is already integrated: GitHub merged ${pull.url}, so it is not sent back`,

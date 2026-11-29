@@ -5,7 +5,13 @@ import type { Database } from '../db'
 import { repository, task } from '../db/schema'
 import { TRUSTED } from '../factory/waiting'
 import { outcome } from '../factory/transitions'
-import { ActionRefused, type FollowUpRequest } from '../panel/actions'
+import { raiseFinding } from '../factory/findings'
+import {
+  ActionRefused,
+  AutoMergeNotStopped,
+  reviewSendBackKey,
+  type FollowUpRequest,
+} from '../panel/actions'
 
 import type { RoutedIntent } from './decide'
 
@@ -26,6 +32,8 @@ export type WrittenResult =
   | { done: 'ignored'; taskId?: number; reason: string }
   | { done: 'sent_back'; taskId: number }
   | { done: 'follow_up'; taskId: number }
+  /** GitHub did not let the send-back happen; the finding it opened tells the owner, and the delivery is kept. */
+  | { done: 'reported'; taskId: number; reason: string }
 
 /** The id of what was written, which tells two writings of the same kind apart. */
 const writtenId = (intent: Written) =>
@@ -41,6 +49,9 @@ const note = (intent: Written) =>
  * text start nothing. The follow-up for integrated work is filed before the delivery commits, so a failure leaves the delivery
  * unrecorded and GitHub delivers it again; the filing is claimed once per review or comment, so that is safe.
  * A send-back the panel's own rule refuses is ignored with its reason, never thrown, so the delivery is kept.
+ * One GitHub stopped (it did not turn the task's auto-merge off, #1083) changed nothing, since `sendBack` runs in a
+ * savepoint, and opens a `review_send_back` finding for the owner instead; the delivery is kept, and any other
+ * failure still rolls it back.
  */
 export async function actOnWriting(
   tx: Database,
@@ -101,9 +112,47 @@ export async function actOnWriting(
   try {
     await reactions.sendBack(row.id, note(intent))
   } catch (error) {
+    if (error instanceof AutoMergeNotStopped) return reported(tx, row, intent, error)
     if (!(error instanceof ActionRefused)) throw error
     return ignored(error.message, row.id)
   }
   console.log(JSON.stringify({ event: 'pull_request_writing_sent_back', ...log }))
   return { done: 'sent_back', taskId: row.id }
 }
+
+/** The finding of a review whose send-back GitHub stopped: what it said is kept, and the owner sends it back. */
+async function reported(
+  tx: Database,
+  row: { id: number; stage: string },
+  intent: Written,
+  error: AutoMergeNotStopped,
+): Promise<WrittenResult> {
+  const quoted =
+    intent.text.length > QUOTE_MAX ? `${intent.text.slice(0, QUOTE_MAX)}…` : intent.text
+  await raiseFinding(
+    tx,
+    {
+      key: reviewSendBackKey(row.id),
+      kind: 'orphaned',
+      subject: 'review_send_back',
+      taskId: row.id,
+      ref: error.pullRequestUrl || null,
+      detail: `${intent.actorLogin} asked for changes on the pull request, and the task was not sent back: ${error.reason}. Auto-merge may still be on. Send the task back from its page with what the review said:\n\n${quoted}`,
+    },
+    new Date(),
+  )
+  console.warn(
+    JSON.stringify({
+      event: 'pull_request_writing_not_sent_back',
+      taskId: row.id,
+      stage: row.stage,
+      on: intent.kind,
+      by: intent.actorLogin,
+      why: error.reason,
+    }),
+  )
+  return { done: 'reported', taskId: row.id, reason: error.message }
+}
+
+/** How much of the review the finding quotes; the whole of it is on the pull request. */
+const QUOTE_MAX = 1_000
