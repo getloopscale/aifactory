@@ -8,11 +8,9 @@ import { SCOPE_DRAFTER_SPEC, draftScope, modelScopeDrafter, type DraftDeps } fro
 import type { TaskException } from './exceptions'
 
 describe('the scope drafter', () => {
-  it('has the knowledge base read tools and nothing else', () => {
-    expect(Object.keys(assistantTools(SCOPE_DRAFTER_SPEC)).sort()).toEqual([
-      'knowledge_read',
-      'knowledge_search',
-    ])
+  it('has no tool at all, not even the knowledge base: it reads an issue in one round (#843)', () => {
+    expect(SCOPE_DRAFTER_SPEC.knowledge).toBe(false)
+    expect(Object.keys(assistantTools(SCOPE_DRAFTER_SPEC))).toEqual([])
     expect(SCOPE_DRAFTER_SPEC.asks).toEqual({})
   })
 
