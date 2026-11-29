@@ -12,7 +12,13 @@ import type { IssuesApi } from '../github/issues-api'
 import type { GithubApi } from '../github/pulls'
 
 import type { Placement } from './order'
-import { ACCEPTANCE_HEADING, acceptanceSection, bodyHash, type Readiness } from './readiness'
+import {
+  ACCEPTANCE_HEADING,
+  acceptanceSection,
+  bodyHash,
+  NOTIFIES,
+  type Readiness,
+} from './readiness'
 
 /**
  * The scheduler's only side effects: its decisions recorded, the order written to `available_at`, and the
@@ -128,11 +134,26 @@ const notTaken = (run: AskedRun) => (run.jobId === null ? LEFT_INTAKE : TAKEN_FI
 
 export type Asked = { asked: true; questionId: number } | { asked: false; reason: string }
 
-/** What the owner reads on the issue: the question, and what the issue is missing. */
-export const readinessQuestion = (readiness: Pick<Readiness, 'question' | 'missing'>): string =>
-  readiness.missing
-    ? `${readiness.question}\n\nWhat the issue is missing: ${readiness.missing}`
-    : readiness.question
+/** The longest question posted on an issue, what the issue is missing included. */
+export const QUESTION_MAX = 2_000
+const SAFE_QUESTION = 'What should the issue say so that the work can start?'
+const SAFE_MISSING =
+  'details the judge named with a mention, a link or an issue reference, left out here'
+
+/** A field of the judge's answer as posted: kept unless GitHub would turn it into a notification or a link. */
+const safe = (text: string, fallback: string): string => (NOTIFIES.test(text) ? fallback : text)
+
+/**
+ * What the owner reads on the issue: the question, and what the issue is missing. A field that holds a mention,
+ * a link or an issue reference is replaced by plain text, and the whole is cut at `QUESTION_MAX`.
+ */
+export const readinessQuestion = (readiness: Pick<Readiness, 'question' | 'missing'>): string => {
+  const question = safe(readiness.question, SAFE_QUESTION)
+  const text = readiness.missing
+    ? `${question}\n\nWhat the issue is missing: ${safe(readiness.missing, SAFE_MISSING)}`
+    : question
+  return text.length > QUESTION_MAX ? `${text.slice(0, QUESTION_MAX - 1)}…` : text
+}
 
 /**
  * How long a queued run is kept from every worker and pass while its question is posted. A process that stops
