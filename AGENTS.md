@@ -43,7 +43,7 @@ src/server/         backend — never leaves the machine
   code/             Code Mode: a session's workspace, its event log and its turns (ADR 0014)
   panel/            what the panel shows and does: queries, actions, owner session, event stream
   crons/            defineCron files (`poll-answers`, `watch-main`, `watch-promotions`, `publish-changesets`, `integrate-after-ci`, `supervise`, `measure`,
-                    `catch-up`, `retry-due`, `knowledge-sync`, `knowledge-curator`, `prune-transcripts`, `prune-ingress`, `coordinate`, `schedule`, `improve`, `conversation-recover`, `push-attention`)
+                    `catch-up`, `retry-due`, `knowledge-sync`, `knowledge-curator`, `prune-transcripts`, `prune-ingress`, `coordinate`, `schedule`, `improve`, `dogfood`, `conversation-recover`, `push-attention`)
   metrics/          the factory's own indicators, their daily points and control bands (`config.ts`)
   push/             Web Push to the owner's devices: new inbox items (`notify.ts`, pure), the only network call (`send.ts`), the pass
   knowledge/        the owner's knowledge repository: mirror, sync, the slice each agent gets, notes
@@ -52,6 +52,7 @@ src/server/         backend — never leaves the machine
   coordinator/      the factory's exceptions: facts, recognition, one decision, applying it (ADR 0011)
   improver/         the daily search for small maintenance work in each enabled repository (`improve` cron)
   scheduler/        the order of the queued runs and the readiness of newly queued issues
+  dogfood/          a round of use of each release on staging: its journeys, its findings, what becomes an issue (ADR 0015)
   factory/          one task end to end: sandbox, agent, push, stage history; the repository doctor
   github/           GitHub App auth (repository-scoped tokens) and issue reads
   jobs/             defineJob files; `run-task` runs a task, `resume-task` continues one whose question was answered,
@@ -364,6 +365,17 @@ reads that file, not a convention.
   (`failure_signature` is unique per repository and signature, and Evolve never reads an `improve:` one). Every
   repository of every pass is one `improver_decision` row. No file under `improver/` merges or opens a pull request
   (`merges-nothing.test.ts`). The prompts are under `agents/prompts/`, so the work on them is handed over for `pnpm evals:check`.
+- **A release opens a dogfooding round, and a round merges nothing.** The `dogfood` cron (`FACTORY_DOGFOOD_MODE`: `off`,
+  `trial` by default, `auto`) opens one round for the newest release of the factory's own repository that has none
+  (ADR 0015), only when `FACTORY_DOGFOOD_STAGING_URL` names a staging panel. `dogfood/facts.ts` reads and decides
+  nothing, `decide.ts` is pure and `apply.ts` is the only module with side effects. A repository has one round per tag
+  and one running (two unique indexes of `dogfood_round`); the releases delivered meanwhile are named in
+  `skipped_tags`. A round starts with every entry of `JOURNEYS` (`dogfood/journeys.ts`) `planned`, its oracle copied:
+  a journey says what a user does and must see, never how the code does it. A finding (`dogfood_finding`) moves only
+  as `nextFindingState` allows, and only a `reproduced` one may become an issue: `decideFilings` files the worst
+  first, at most `MAX_ISSUES_PER_ROUND` (5) a round, names an open issue instead of filing a second, and files nothing
+  in `trial`; the `factory` label goes on only in `auto`. No file under `dogfood/` merges or opens a pull request
+  (`merges-nothing.test.ts`). Nothing runs a round's journeys yet: that needs the staging instance.
 - **A fix for a test that fails the repository's tasks goes ahead of them.** When one test fails on two tasks of a
   repository within six hours and a queued task's issue names it, `queue_blocked` decides `prioritise`:
   `queue-facts.ts` reads, `queue-order.ts` decides, and `queue-apply.ts` moves only that task's pending

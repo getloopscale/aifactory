@@ -1,0 +1,179 @@
+/**
+ * What dogfooding does with a release, a journey and a finding (ADR 0015). Pure: `facts.ts` reads what these
+ * functions decide over, and `apply.ts` does what they say.
+ */
+import type { CoordinatorMode } from '../coordinator/mode'
+
+/** `off`, `trial` (run the round and fill the board, file nothing) or `auto`: the coordinator's three modes. */
+export type DogfoodMode = CoordinatorMode
+
+/** The most issues one round files; what else it reproduced waits on the board for the owner. */
+export const MAX_ISSUES_PER_ROUND = 5
+
+/** How bad a finding is for the person using the product, worst first. */
+export const SEVERITIES = ['blocker', 'high', 'medium', 'low'] as const
+export type Severity = (typeof SEVERITIES)[number]
+
+export const ROUND_STATES = ['running', 'passed', 'found'] as const
+export type RoundState = (typeof ROUND_STATES)[number]
+
+export const JOURNEY_STATES = ['planned', 'running', 'passed', 'failed'] as const
+export type JourneyState = (typeof JOURNEY_STATES)[number]
+
+/**
+ * Where a finding is. `found` is what one agent saw; a second agent's pass makes it `reproduced` or
+ * `not_reproduced`. A reproduced one is `filed` (its issue is open), `duplicate` (an open issue already says it)
+ * or `held` (the round reached its limit). `verified` is a filed one a later round no longer sees, and
+ * `reopened` one it still does.
+ */
+export const FINDING_STATES = [
+  'found',
+  'not_reproduced',
+  'reproduced',
+  'filed',
+  'duplicate',
+  'held',
+  'verified',
+  'reopened',
+] as const
+export type FindingState = (typeof FINDING_STATES)[number]
+
+export type FindingEvent =
+  'reproduced' | 'not_reproduced' | 'filed' | 'duplicate' | 'held' | 'gone' | 'still_there'
+
+const FINDING_STEPS: Record<FindingState, Partial<Record<FindingEvent, FindingState>>> = {
+  found: { reproduced: 'reproduced', not_reproduced: 'not_reproduced' },
+  not_reproduced: {},
+  reproduced: { filed: 'filed', duplicate: 'duplicate', held: 'held' },
+  // The owner, or a later round with room, may still file what a round held.
+  held: { filed: 'filed', duplicate: 'duplicate' },
+  filed: { gone: 'verified', still_there: 'reopened' },
+  duplicate: {},
+  verified: { still_there: 'reopened' },
+  reopened: { gone: 'verified' },
+}
+
+/** The state a finding moves to, or `undefined` when its state does not take the event. */
+export function nextFindingState(
+  state: FindingState,
+  event: FindingEvent,
+): FindingState | undefined {
+  return FINDING_STEPS[state][event]
+}
+
+/** The release a round would test: the tag, the commit it points at, and when it was delivered. */
+export type Release = { tag: string; sha: string; at: Date }
+
+export type RoundFacts = {
+  mode: DogfoodMode
+  /** The address of the staging panel, or nothing when no staging is configured. */
+  stagingUrl: string | undefined
+  /** The repository's releases the factory delivered, in any order. */
+  releases: Release[]
+  /** The tags that already have a round. */
+  tested: string[]
+  /** A round of the repository has not ended. */
+  running: boolean
+}
+
+export type RoundDecision =
+  | { action: 'start'; release: Release; skipped: string[] }
+  | { action: 'none'; reason: 'off' | 'no_staging' | 'no_release' | 'tested' | 'round_running' }
+
+/**
+ * Whether a round starts, and for which release. Only the newest release is tested: the ones delivered since
+ * the last round and never tested are named as `skipped`, since their changes are in the newest.
+ */
+export function decideRound(facts: RoundFacts): RoundDecision {
+  if (facts.mode === 'off') return { action: 'none', reason: 'off' }
+  if (!facts.stagingUrl) return { action: 'none', reason: 'no_staging' }
+  const newestFirst = [...facts.releases].sort((a, b) => b.at.getTime() - a.at.getTime())
+  const newest = newestFirst[0]
+  if (!newest) return { action: 'none', reason: 'no_release' }
+  if (facts.tested.includes(newest.tag)) return { action: 'none', reason: 'tested' }
+  if (facts.running) return { action: 'none', reason: 'round_running' }
+  const skipped: string[] = []
+  for (const release of newestFirst.slice(1)) {
+    if (facts.tested.includes(release.tag)) break
+    skipped.push(release.tag)
+  }
+  return { action: 'start', release: newest, skipped }
+}
+
+export type RoundProgress = {
+  journeys: readonly JourneyState[]
+  findings: readonly FindingState[]
+  /** The exploration ended, or the round has none. */
+  explored: boolean
+}
+
+/**
+ * Where a round is. It runs while a journey has not ended, the exploration has not, or a finding still waits
+ * for its second pass or for the decision over its issue. A failed journey is a finding of its own, so a round
+ * with one is `found` even when nothing else was.
+ */
+export function roundState(progress: RoundProgress): RoundState {
+  const open =
+    !progress.explored ||
+    progress.journeys.some((state) => state === 'planned' || state === 'running') ||
+    progress.findings.some((state) => state === 'found' || state === 'reproduced')
+  if (open) return 'running'
+  const real = progress.findings.some((state) => state !== 'not_reproduced')
+  return real || progress.journeys.includes('failed') ? 'found' : 'passed'
+}
+
+export type ReproducedFinding = {
+  id: number
+  severity: Severity
+  /** `dogfood:<journey or role>:<what broke>`, the claim `fileOnce` files by. */
+  signature: string
+  /** An open issue that already says this, read before deciding. */
+  openIssue?: number
+}
+
+export type Filing =
+  | { id: number; action: 'file'; labels: string[] }
+  | { id: number; action: 'duplicate'; issueNumber: number }
+  | { id: number; action: 'hold' }
+  | { id: number; action: 'trial' }
+
+/** The labels of an issue dogfooding files. Only `auto` hands it to the factory. */
+export const filedLabels = (mode: DogfoodMode): string[] =>
+  mode === 'auto' ? ['dogfood', 'bug', 'factory'] : ['dogfood', 'bug']
+
+/**
+ * What becomes of each reproduced finding of a round: the worst first, at most `MAX_ISSUES_PER_ROUND` issues
+ * counting the ones the round already filed, a duplicate named and never filed, and nothing filed in `trial`.
+ * Two findings with one signature are one problem: the first is filed and the others wait.
+ */
+export function decideFilings(
+  mode: DogfoodMode,
+  reproduced: ReproducedFinding[],
+  alreadyFiled: number,
+): Filing[] {
+  const worstFirst = [...reproduced].sort(
+    (a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || a.id - b.id,
+  )
+  let room = Math.max(0, MAX_ISSUES_PER_ROUND - alreadyFiled)
+  const claimed = new Set<string>()
+  return worstFirst.map((finding): Filing => {
+    if (finding.openIssue !== undefined) {
+      return { id: finding.id, action: 'duplicate', issueNumber: finding.openIssue }
+    }
+    if (mode !== 'auto') return { id: finding.id, action: 'trial' }
+    if (room === 0 || claimed.has(finding.signature)) return { id: finding.id, action: 'hold' }
+    room -= 1
+    claimed.add(finding.signature)
+    return { id: finding.id, action: 'file', labels: filedLabels(mode) }
+  })
+}
+
+/** A signature from the journey or role and what broke: lower case, words joined by `-`, at most 80 characters of them. */
+export function findingSignature(source: string, title: string): string {
+  const slug = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+  return `dogfood:${slug(source)}:${slug(title).slice(0, 80).replace(/-+$/, '')}`
+}

@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- A release of the factory's own repository opens a dogfooding round when `FACTORY_DOGFOOD_STAGING_URL` names a staging panel (`FACTORY_DOGFOOD_MODE`: `off`, `trial` by default, `auto`). The round is recorded with its journeys planned, and the releases delivered while an earlier round ran are named on it. Nothing runs the journeys yet
 - A task has a Timeline tab. A bar at the top splits the task's time by who had it (in line, the agents, the integration, waiting for a person), with the time and the share of each. Under it, the stages the task went through are listed oldest first, by day, with the hour, what happened and how long the task stayed in each; the stage it is in says its time so far
 - The board and the list have a search over what a card says, a filter by how long ago a task ended (24h, 3d, 7d, 30d or all, which never hides a task still open), a filter by repository, and an order (newest, oldest or highest cost). A line over the board says how many tasks are active and how many wait for the owner.
 - A card on the board says why its task waits for the owner, in the words of the inbox, and shows the labels the issue had when it reached the factory, whether a person or the factory opened it, and how many checks passed on the commit the task is at.

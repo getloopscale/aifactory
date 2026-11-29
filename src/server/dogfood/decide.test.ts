@@ -1,0 +1,216 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  FINDING_STATES,
+  MAX_ISSUES_PER_ROUND,
+  decideFilings,
+  decideRound,
+  filedLabels,
+  findingSignature,
+  nextFindingState,
+  roundState,
+  type ReproducedFinding,
+  type RoundFacts,
+} from './decide'
+
+const at = (minute: number) => new Date(Date.UTC(2026, 10, 29, 12, minute))
+const release = (tag: string, minute: number) => ({ tag, sha: `sha-${tag}`, at: at(minute) })
+
+const facts = (over: Partial<RoundFacts> = {}): RoundFacts => ({
+  mode: 'trial',
+  stagingUrl: 'https://staging.example',
+  releases: [release('v1.2.0', 10)],
+  tested: [],
+  running: false,
+  ...over,
+})
+
+describe('whether a dogfooding round starts', () => {
+  it('starts a round for the newest release that has none', () => {
+    expect(decideRound(facts())).toEqual({
+      action: 'start',
+      release: release('v1.2.0', 10),
+      skipped: [],
+    })
+  })
+
+  it.each([
+    ['off', { mode: 'off' as const }, 'off'],
+    ['no staging is configured', { stagingUrl: undefined }, 'no_staging'],
+    ['the staging address is empty', { stagingUrl: '' }, 'no_staging'],
+    ['nothing was released', { releases: [] }, 'no_release'],
+    ['the newest release was tested', { tested: ['v1.2.0'] }, 'tested'],
+    ['a round still runs', { running: true }, 'round_running'],
+  ])('starts none when %s', (_name, over, reason) => {
+    expect(decideRound(facts(over))).toEqual({ action: 'none', reason })
+  })
+
+  it('tests only the newest release and names the untested ones before it, back to the last tested', () => {
+    const decision = decideRound(
+      facts({
+        releases: [
+          release('v1.0.0', 1),
+          release('v1.3.0', 30),
+          release('v1.1.0', 5),
+          release('v1.2.0', 10),
+        ],
+        tested: ['v1.1.0'],
+      }),
+    )
+    expect(decision).toEqual({
+      action: 'start',
+      release: release('v1.3.0', 30),
+      skipped: ['v1.2.0'],
+    })
+  })
+
+  it('says a running round before it would start, and a tested release before a running round', () => {
+    expect(decideRound(facts({ running: true, tested: ['v1.2.0'] }))).toEqual({
+      action: 'none',
+      reason: 'tested',
+    })
+  })
+})
+
+describe('where a round is', () => {
+  it.each([
+    ['a journey has not started', { journeys: ['passed', 'planned'] as const }],
+    ['a journey runs', { journeys: ['running'] as const }],
+    ['the exploration has not ended', { explored: false }],
+    ['a finding waits for its second pass', { findings: ['found'] as const }],
+    ['a reproduced finding waits for its issue', { findings: ['reproduced'] as const }],
+  ])('runs while %s', (_name, over) => {
+    expect(roundState({ journeys: ['passed'], findings: [], explored: true, ...over })).toBe(
+      'running',
+    )
+  })
+
+  it('passed when every journey passed and nothing found was real', () => {
+    expect(
+      roundState({ journeys: ['passed', 'passed'], findings: ['not_reproduced'], explored: true }),
+    ).toBe('passed')
+  })
+
+  it.each([
+    ['a journey failed', { journeys: ['passed', 'failed'] as const }],
+    ['an issue was filed', { findings: ['filed'] as const }],
+    ['a finding was held at the limit', { findings: ['held'] as const }],
+    ['a finding was a duplicate', { findings: ['duplicate'] as const }],
+  ])('found something when %s', (_name, over) => {
+    expect(roundState({ journeys: ['passed'], findings: [], explored: true, ...over })).toBe(
+      'found',
+    )
+  })
+})
+
+describe('what a finding moves to', () => {
+  it.each([
+    ['found', 'reproduced', 'reproduced'],
+    ['found', 'not_reproduced', 'not_reproduced'],
+    ['reproduced', 'filed', 'filed'],
+    ['reproduced', 'duplicate', 'duplicate'],
+    ['reproduced', 'held', 'held'],
+    ['held', 'filed', 'filed'],
+    ['filed', 'gone', 'verified'],
+    ['filed', 'still_there', 'reopened'],
+    ['verified', 'still_there', 'reopened'],
+    ['reopened', 'gone', 'verified'],
+  ] as const)('%s on %s is %s', (state, event, next) => {
+    expect(nextFindingState(state, event)).toBe(next)
+  })
+
+  it('files nothing that was not reproduced', () => {
+    expect(nextFindingState('found', 'filed')).toBeUndefined()
+    expect(nextFindingState('not_reproduced', 'filed')).toBeUndefined()
+  })
+
+  it('has a row for every state', () => {
+    for (const state of FINDING_STATES) {
+      expect(() => nextFindingState(state, 'gone')).not.toThrow()
+    }
+  })
+})
+
+describe('which reproduced findings become issues', () => {
+  const finding = (id: number, over: Partial<ReproducedFinding> = {}): ReproducedFinding => ({
+    id,
+    severity: 'medium',
+    signature: `dogfood:label-an-issue:problem-${id}`,
+    ...over,
+  })
+
+  it('files nothing in trial', () => {
+    expect(decideFilings('trial', [finding(1), finding(2)], 0)).toEqual([
+      { id: 1, action: 'trial' },
+      { id: 2, action: 'trial' },
+    ])
+  })
+
+  it('files the worst first and holds what is past the limit', () => {
+    const reproduced = [
+      ...Array.from({ length: MAX_ISSUES_PER_ROUND }, (_, i) => finding(i + 1)),
+      finding(50, { severity: 'blocker' }),
+    ]
+    const filings = decideFilings('auto', reproduced, 0)
+    expect(filings[0]).toEqual({ id: 50, action: 'file', labels: ['dogfood', 'bug', 'factory'] })
+    expect(filings.filter((f) => f.action === 'file')).toHaveLength(MAX_ISSUES_PER_ROUND)
+    expect(filings.at(-1)).toEqual({ id: MAX_ISSUES_PER_ROUND, action: 'hold' })
+  })
+
+  it('counts the issues the round already filed against the limit', () => {
+    const filings = decideFilings('auto', [finding(1), finding(2)], MAX_ISSUES_PER_ROUND - 1)
+    expect(filings).toEqual([
+      { id: 1, action: 'file', labels: ['dogfood', 'bug', 'factory'] },
+      { id: 2, action: 'hold' },
+    ])
+  })
+
+  it('holds everything when the round already filed more than the limit', () => {
+    expect(decideFilings('auto', [finding(1)], MAX_ISSUES_PER_ROUND + 3)).toEqual([
+      { id: 1, action: 'hold' },
+    ])
+  })
+
+  it('names an open issue that already says it, in any mode, and spends no room on it', () => {
+    const reproduced = [finding(1, { openIssue: 77, severity: 'blocker' }), finding(2)]
+    expect(decideFilings('auto', reproduced, MAX_ISSUES_PER_ROUND - 1)).toEqual([
+      { id: 1, action: 'duplicate', issueNumber: 77 },
+      { id: 2, action: 'file', labels: ['dogfood', 'bug', 'factory'] },
+    ])
+    expect(decideFilings('trial', reproduced, 0)[0]).toEqual({
+      id: 1,
+      action: 'duplicate',
+      issueNumber: 77,
+    })
+  })
+
+  it('files one issue for two findings with one signature', () => {
+    const same = { signature: 'dogfood:release:tag-missing' }
+    expect(decideFilings('auto', [finding(1, same), finding(2, same)], 0)).toEqual([
+      { id: 1, action: 'file', labels: ['dogfood', 'bug', 'factory'] },
+      { id: 2, action: 'hold' },
+    ])
+  })
+
+  it('orders two findings of one severity by when they were found', () => {
+    expect(decideFilings('auto', [finding(9), finding(3)], 0).map((f) => f.id)).toEqual([3, 9])
+  })
+
+  it('hands an issue to the factory only in auto', () => {
+    expect(filedLabels('trial')).toEqual(['dogfood', 'bug'])
+    expect(filedLabels('auto')).toContain('factory')
+  })
+})
+
+describe('the signature a finding is filed by', () => {
+  it('joins the journey and what broke, in lower case with dashes', () => {
+    expect(findingSignature('Label an issue', 'The pull request never opens!')).toBe(
+      'dogfood:label-an-issue:the-pull-request-never-opens',
+    )
+  })
+
+  it('cuts a long title at 80 characters and leaves no dash at the end', () => {
+    const signature = findingSignature('release', `${'a'.repeat(79)} b ${'c'.repeat(30)}`)
+    expect(signature).toBe(`dogfood:release:${'a'.repeat(79)}`)
+  })
+})
