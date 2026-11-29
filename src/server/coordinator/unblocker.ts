@@ -1,7 +1,6 @@
 import { eq } from 'drizzle-orm'
 
 import { UNBLOCKER_INSTRUCTIONS } from '../agents/prompts/unblocker'
-import { UNBLOCKER_TOOLS } from '../agents/tools/unblocker'
 import type { Database } from '../db'
 import { task } from '../db/schema'
 import { oneShotAssistant, type AssistantSpec } from '../factory/assistant'
@@ -17,8 +16,8 @@ import { parseUnblock, unblockDecision } from './unblock'
 /**
  * The step after `decide` for an escalation: the unblocker investigates what the coordinator would leave with a
  * person and proposes one action. It reads what the coordinator already read (the exception, its output and the
- * decisions recorded) plus the issue as GitHub holds it, and its read-only tools (`agents/tools/unblocker.ts`)
- * reach the rest; it changes nothing, and merges nothing.
+ * decisions recorded) plus the issue as GitHub holds it. It answers in one round, where the SDK turns tools off, so
+ * it reads nothing more and declares no tool (#1047); it changes nothing, and merges nothing.
  */
 
 /** A model that answers one message, with what the answer cost. */
@@ -33,12 +32,13 @@ export type UnblockDeps = {
 }
 
 /**
- * The unblocker as an assistant: read-only, its own read tools and no knowledge tool. It reads an issue body
- * anybody may have written and answers in one round, so the owner's base has no use there (#843).
+ * The unblocker as an assistant: no tool at all. It answers in one round, where the SDK turns tools off, so it
+ * decides from the message alone (#1047); it reads an issue body anybody may have written, so the owner's base has
+ * no use there either (#843).
  */
 export const UNBLOCKER_SPEC: AssistantSpec = {
   system: UNBLOCKER_INSTRUCTIONS,
-  tools: UNBLOCKER_TOOLS,
+  tools: {},
   asks: {},
   knowledge: false,
 }
@@ -79,7 +79,7 @@ export function unblockMessage(
     .map((r) => `- ${r.action} for ${r.exceptionKind}: ${r.outcome}`)
     .join('\n')
   return [
-    `Task ${exception.taskId} (the id your tools take). Issue ${issue.repo}#${issue.number}: ${issue.title}`,
+    `Task ${exception.taskId}. Issue ${issue.repo}#${issue.number}: ${issue.title}`,
     dataBlock('issue-body', issue.body),
     `Exception: ${exception.kind} on ${exception.head}`,
     `Why the coordinator would escalate: ${escalation.reason}`,
