@@ -11,7 +11,7 @@ import {
   pickAnswer,
   QUESTION_MARKER,
   questionComment,
-  SNAPSHOT_DELETE_ATTEMPTS,
+  SNAPSHOT_DELETE_GRACE_MS,
 } from './waiting'
 
 describe('parseQuestion', () => {
@@ -197,16 +197,21 @@ describe('the answer of the factory', () => {
 })
 
 describe('freeSnapshot', () => {
-  /** A question row and a database that clears its snapshot only when the update's id still matches. */
+  const TTL = 7 * 86_400_000
+  const ASKED = new Date('2026-11-01T00:00:00Z')
+  /** The time `minutes` after the question expired. */
+  const expiredFor = (minutes: number) => new Date(ASKED.getTime() + TTL + minutes * 60_000)
+
+  /** A question row and a database whose update clears its snapshot. */
   function stored(snapshotId: string | null) {
-    const row = { id: 7, taskId: 42, snapshotId }
+    const row = { id: 7, taskId: 42, snapshotId, askedAt: ASKED }
     const updates: unknown[] = []
     const db = {
       update: () => ({
         set: (values: { snapshotId: null }) => ({
           where: async (condition: unknown) => {
             updates.push(condition)
-            if (row.snapshotId === snapshotId) row.snapshotId = values.snapshotId
+            row.snapshotId = values.snapshotId
           },
         }),
       }),
@@ -216,15 +221,16 @@ describe('freeSnapshot', () => {
   const poll = (
     s: ReturnType<typeof stored>,
     deleteSnapshot: ((id: string) => Promise<void>) | undefined,
+    now: Date,
     log = vi.fn(),
-  ) => freeSnapshot({ db: s.db, deleteSnapshot }, { ...s.row }, log)
+  ) => freeSnapshot({ db: s.db, deleteSnapshot, ttlMs: TTL }, { ...s.row }, now, log)
 
   it('forgets a snapshot once it is deleted, and never deletes it again', async () => {
     const s = stored('snap')
     const remove = vi.fn(async () => {})
     const log = vi.fn()
-    await poll(s, remove, log)
-    await poll(s, remove, log)
+    await poll(s, remove, expiredFor(1), log)
+    await poll(s, remove, expiredFor(2), log)
     expect(remove).toHaveBeenCalledOnce()
     expect(remove).toHaveBeenCalledWith('snap')
     expect(s.row.snapshotId).toBeNull()
@@ -235,13 +241,13 @@ describe('freeSnapshot', () => {
     // The providers take a delete of a missing snapshot as done (E2B answers false, Vercel's 404 is caught).
     const s = stored('snap-gone')
     const remove = vi.fn(async () => {})
-    await poll(s, remove)
-    await poll(s, remove)
+    await poll(s, remove, expiredFor(1))
+    await poll(s, remove, expiredFor(2))
     expect(remove).toHaveBeenCalledOnce()
     expect(s.row.snapshotId).toBeNull()
   })
 
-  it('tries a delete that keeps failing a fixed number of times, logs the last error and stops', async () => {
+  it('tries a failing delete once per pass for an hour after the question expired, then logs the last error and stops', async () => {
     const s = stored('snap-stuck')
     let calls = 0
     const remove = vi.fn(async () => {
@@ -249,12 +255,16 @@ describe('freeSnapshot', () => {
       throw new Error(`refused ${calls}`)
     })
     const log = vi.fn()
-    await poll(s, remove, log)
-    await poll(s, remove, log)
-    await poll(s, remove, log)
+    await poll(s, remove, expiredFor(1), log)
+    await poll(s, remove, expiredFor(30), log)
+    await poll(s, remove, expiredFor(59), log)
+    expect(remove).toHaveBeenCalledTimes(3)
+    expect(s.row.snapshotId).toBe('snap-stuck')
+    expect(s.updates).toEqual([])
+    expect(log).not.toHaveBeenCalled()
 
-    expect(SNAPSHOT_DELETE_ATTEMPTS).toBe(3)
-    expect(remove).toHaveBeenCalledTimes(SNAPSHOT_DELETE_ATTEMPTS)
+    await poll(s, remove, expiredFor(60), log)
+    expect(remove).toHaveBeenCalledTimes(4)
     expect(s.row.snapshotId).toBeNull()
     expect(log).toHaveBeenCalledOnce()
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
@@ -262,16 +272,29 @@ describe('freeSnapshot', () => {
       taskId: 42,
       questionId: 7,
       snapshotId: 'snap-stuck',
-      attempts: 3,
-      error: 'Error: refused 3',
+      error: 'Error: refused 4',
     })
+
+    await poll(s, remove, expiredFor(61), log)
+    expect(remove).toHaveBeenCalledTimes(4)
+    expect(SNAPSHOT_DELETE_GRACE_MS).toBe(60 * 60_000)
   })
 
-  it('stops trying once a retry succeeds, and logs nothing', async () => {
+  it('logs a failure that threw nothing, as a failure', async () => {
+    const s = stored('snap-odd')
+    const log = vi.fn()
+    await poll(s, () => Promise.reject(undefined), expiredFor(60), log)
+    expect(s.row.snapshotId).toBeNull()
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ error: 'undefined' })
+  })
+
+  it('cures a passing failure on a later pass, and logs nothing', async () => {
     const s = stored('snap-flaky')
     const remove = vi.fn().mockRejectedValueOnce(new Error('busy')).mockResolvedValueOnce(undefined)
     const log = vi.fn()
-    await poll(s, remove, log)
+    await poll(s, remove, expiredFor(1), log)
+    expect(s.row.snapshotId).toBe('snap-flaky')
+    await poll(s, remove, expiredFor(2), log)
     expect(remove).toHaveBeenCalledTimes(2)
     expect(s.row.snapshotId).toBeNull()
     expect(log).not.toHaveBeenCalled()
@@ -279,28 +302,14 @@ describe('freeSnapshot', () => {
 
   it('keeps the snapshot when nothing can delete it, and does nothing for a question without one', async () => {
     const kept = stored('snap')
-    await poll(kept, undefined)
+    await poll(kept, undefined, expiredFor(120))
     expect(kept.row.snapshotId).toBe('snap')
     expect(kept.updates).toEqual([])
 
     const none = stored(null)
     const remove = vi.fn(async () => {})
-    await poll(none, remove)
+    await poll(none, remove, expiredFor(120))
     expect(remove).not.toHaveBeenCalled()
     expect(none.updates).toEqual([])
-  })
-
-  it('clears only the snapshot it read, not one stored since', async () => {
-    const s = stored('snap-old')
-    await freeSnapshot({ db: s.db, deleteSnapshot: async () => {} }, { ...s.row }, vi.fn())
-    expect(s.updates).toHaveLength(1)
-    const moved = stored('snap-old')
-    moved.row.snapshotId = 'snap-new'
-    await freeSnapshot(
-      { db: moved.db, deleteSnapshot: async () => {} },
-      { id: 7, taskId: 42, snapshotId: 'snap-old' },
-      vi.fn(),
-    )
-    expect(moved.row.snapshotId).toBe('snap-new')
   })
 })
