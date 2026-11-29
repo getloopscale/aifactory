@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm'
+import { and, desc, eq } from 'drizzle-orm'
 
 import type { Database } from '../db'
-import { task, type TaskStage } from '../db/schema'
+import { question, task, type TaskStage } from '../db/schema'
 
 import { mergeDetailOf } from './merge-task'
 import { enterStage } from './stages'
@@ -84,4 +84,71 @@ export function logStopped(
   ended: unknown,
 ) {
   console.log(JSON.stringify({ event: 'job_redelivered', job, attempt, ...ids, ended }))
+}
+
+/** What `giveBackStoppedResume` queues: a resume of the same question, under a key of its own. */
+export type ReplacementResume = { taskId: number; questionId: number; idempotencyKey: string }
+
+/** Runs `work` in one transaction with a `requeue` that queues a `resume-task` in the same transaction. */
+export type InTransactionForResume = <T>(
+  work: (tx: Database, requeue: (job: ReplacementResume) => Promise<void>) => Promise<T>,
+) => Promise<T>
+
+export type GivenBack =
+  { status: 'requeued'; idempotencyKey: string } | { status: 'kept'; reason: string }
+
+type QuestionRow = Pick<typeof question.$inferSelect, 'id' | 'origin' | 'answer' | 'resumedAt'>
+
+/**
+ * Whether a `resume-task` delivered again gives its claim back (#947). Its worker claimed the answer and stopped
+ * before the run recorded a stage, so the task is still `waiting` with its newest question claimed. Only the
+ * question the job names, of an agent, answered and claimed, and only while it is the task's newest one.
+ */
+export function decideGiveBack(
+  stage: TaskStage,
+  newest: QuestionRow | undefined,
+  questionId: number,
+): GivenBack {
+  if (stage !== 'waiting') return { status: 'kept', reason: `the task is in ${stage}, not waiting` }
+  if (!newest || newest.id !== questionId) {
+    return { status: 'kept', reason: `question ${questionId} is not the task's newest question` }
+  }
+  if (newest.origin !== 'agent' || newest.answer === null || newest.resumedAt === null) {
+    return { status: 'kept', reason: `question ${questionId} has no claimed answer to give back` }
+  }
+  return { status: 'requeued', idempotencyKey: replacementKey(questionId, newest.resumedAt) }
+}
+
+/** One key per claim: a retry of the same give-back queues nothing twice, and a later claim gets a key of its own. */
+export const replacementKey = (questionId: number, claimedAt: Date) =>
+  `resume-${questionId}-after-${claimedAt.getTime()}`
+
+/**
+ * Gives back the answer a stopped `resume-task` claimed and queues a new resume of it, in one transaction with the
+ * task's row locked: the claim is cleared only if it is still the one the key names, so the new job claims the
+ * answer and resumes the task. Anything else (`kept`) is left to `failStoppedTask`.
+ */
+export async function giveBackStoppedResume(
+  inTransaction: InTransactionForResume,
+  taskId: number,
+  questionId: number,
+): Promise<GivenBack> {
+  return inTransaction(async (tx, requeue) => {
+    const [row] = await tx.select().from(task).where(eq(task.id, taskId)).for('update')
+    if (!row) return { status: 'kept', reason: `task ${taskId} does not exist` }
+    const [newest] = await tx
+      .select()
+      .from(question)
+      .where(eq(question.taskId, taskId))
+      .orderBy(desc(question.id))
+      .limit(1)
+    const decided = decideGiveBack(row.stage, newest, questionId)
+    if (decided.status !== 'requeued') return decided
+    await tx
+      .update(question)
+      .set({ resumedAt: null })
+      .where(and(eq(question.id, questionId), eq(question.resumedAt, newest!.resumedAt!)))
+    await requeue({ taskId, questionId, idempotencyKey: decided.idempotencyKey })
+    return decided
+  })
 }

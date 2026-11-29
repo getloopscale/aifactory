@@ -55,6 +55,7 @@ import { attachesGithubCredential, githubEgress } from './credential-renewal'
 import { CHANGESET_CHECK_SCRIPT } from './changeset-check'
 import { CHANGESET_CHECK_PATH } from './changesets'
 import { FakeBackend, FakeSandbox, type Reply } from './fake-sandbox'
+import { giveBackStoppedResume, type ReplacementResume } from './job-redelivery'
 import { eventsOf } from './transcript-store'
 import { parseRecipe } from './recipe'
 import type { CodingHarness } from './harness'
@@ -5354,6 +5355,36 @@ describe('runTask waiting for an answer', () => {
     await expect(resumeTask(deps(sandbox, { harness: builder }), id)).rejects.toThrow(
       /no answered question/,
     )
+  })
+
+  it('resumes an answer a stopped worker claimed once the job delivered again gives it back (#947)', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    const builder = askingBuilder()
+    await runTask(deps(sandbox, { harness: builder }), id)
+    replies(owner())
+    await poll(sandbox)
+    // The worker of the first resume claimed the answer and stopped before the run recorded a stage.
+    const named = await newestQuestion(id)
+    await getDb().update(question).set({ resumedAt: new Date() }).where(eq(question.id, named))
+    await expect(resumeTask(deps(sandbox, { harness: builder }), id)).rejects.toThrow(
+      /no answered question/,
+    )
+
+    const requeued: ReplacementResume[] = []
+    const given = await giveBackStoppedResume(
+      (work) =>
+        getDb().transaction((tx) => work(tx as never, async (job) => void requeued.push(job))),
+      id,
+      named,
+    )
+
+    expect(given.status).toBe('requeued')
+    expect(requeued).toMatchObject([{ taskId: id, questionId: named }])
+    const result = await resumeTask(deps(sandbox, { harness: builder }), id, named)
+    expect(result).toMatchObject({ status: 'done', pullRequestUrl: PR_URL })
+    expect(builder.seen[0]).toContain('Yes, count it.')
+    expect((await stagesOf(id)).slice(2, 4)).toEqual(['waiting', 'sandbox'])
   })
 
   it('keeps the attempt count when the question comes during a rework', async () => {
