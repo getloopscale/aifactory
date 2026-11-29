@@ -277,9 +277,29 @@ async function readinessOf(
   }
   if (step === 'block') return blockedByIssues(deps, run, verdict!)
   if (step !== 'ask') return false
-  const asked = await askOwner(deps, run, verdict!, verdict!.id)
-  if (!asked.asked) log('schedule_not_asked', { taskId: run.taskId, reason: asked.reason })
-  return asked.asked
+  return askedOwner(deps, run, verdict!, result)
+}
+
+/**
+ * Asks the owner the verdict's question. A question that could not be posted is logged and counted as failed for
+ * this run alone: the run keeps its place, the pass goes on to the other runs and to the order, and the next pass
+ * asks again.
+ */
+async function askedOwner(
+  deps: SchedulerDeps,
+  run: JudgedRun,
+  verdict: ReadinessRecord,
+  result: ScheduleResult,
+): Promise<boolean> {
+  try {
+    const asked = await askOwner(deps, run, verdict, verdict.id)
+    if (!asked.asked) log('schedule_not_asked', { taskId: run.taskId, reason: asked.reason })
+    return asked.asked
+  } catch (error) {
+    log('schedule_ask_failed', { taskId: run.taskId, error: errorMessage(error) })
+    result.failed += 1
+    return false
+  }
 }
 
 /**
