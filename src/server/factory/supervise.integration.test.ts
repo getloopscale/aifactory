@@ -4,7 +4,8 @@ import { once } from 'node:events'
 import { eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { getStorageManager } from '@getloopscale/loopzero/server/storage'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { Sandbox } from 'e2b'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
@@ -19,6 +20,7 @@ import {
   watch,
 } from '../db/schema'
 
+import { e2bSandboxProvider } from './e2b-sandbox'
 import { FakeSandbox } from './fake-sandbox'
 import type { SandboxOwner } from './sandbox'
 import {
@@ -490,6 +492,58 @@ describe('snapshots nothing needs', () => {
     } finally {
       // Other suites leave events that reference a session, so a plain delete of the sessions is refused.
       await getPool().query('truncate table code_session cascade')
+    }
+  })
+})
+
+describe('snapshots on E2B, which gives no creation time or size', () => {
+  it('flags one nothing refers to once the grace period after it was first seen has passed', async () => {
+    const id = await seed('waiting', 60)
+    await getDb().insert(question).values({
+      taskId: id,
+      body: 'q',
+      commentId: '1',
+      snapshotId: 'snap-in-use',
+      sessionId: 's',
+      harness: 'h',
+      repoDir: '/r',
+      baseSha: 'b',
+      attempt: 1,
+      costUsd: 0,
+    })
+    const listed = vi.spyOn(Sandbox, 'listSnapshots').mockImplementation(() => {
+      const page = { hasNext: true, nextItems: async () => [] as object[] }
+      page.nextItems = async () => {
+        page.hasNext = false
+        return [
+          { snapshotId: 'snap-in-use', names: [] },
+          { snapshotId: 'snap-orphan', names: [] },
+        ]
+      }
+      return page as never
+    })
+    try {
+      const provider = e2bSandboxProvider({ E2B_API_KEY: 'k' })
+      const snapshotsSeen = new Map<string, number>()
+      const pass = (at: Date) =>
+        detect({
+          db: getDb(),
+          now: () => at,
+          listSnapshots: provider.listSnapshots!.bind(provider),
+          snapshotsSeen,
+        })
+
+      const first = await pass(NOW)
+      expect(first.checked.has('snapshot')).toBe(true)
+      expect(first.found).toEqual([])
+
+      const later = await pass(new Date(NOW.getTime() + 10 * 60_000))
+      expect(later.found).toMatchObject([
+        { key: 'orphaned:snapshot:snap-orphan', ref: 'snap-orphan', taskId: null },
+      ])
+      expect(later.found[0].detail).toBe('a snapshot that no waiting question needs')
+    } finally {
+      listed.mockRestore()
     }
   })
 })
