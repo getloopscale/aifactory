@@ -45,14 +45,16 @@ describe('the database the factory runs on', () => {
 
   // A per-task read of these went through every row of the table (#823). On a test database the tables are
   // nearly empty and the planner would scan them anyway, so the scan is priced out to show the index serves it.
+  // The task is one no suite creates: rows other suites left for task 1 make the planner prefer the primary key.
   it.each(['evidence', 'review'])('reads %s of one task through its task index', async (table) => {
     const fresh = new pg.Client({ connectionString: readDatabaseUrl() })
     await fresh.connect()
     try {
       await fresh.query('begin')
+      await fresh.query(`analyze ${table}`)
       await fresh.query('set local enable_seqscan = off')
       const { rows } = await fresh.query<{ 'QUERY PLAN': string }>(
-        `explain select * from ${table} where task_id = 1 order by id desc`,
+        `explain select * from ${table} where task_id = -1 order by id desc`,
       )
       await fresh.query('rollback')
       expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toContain(`${table}_task_id_id`)
