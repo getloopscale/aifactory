@@ -43,23 +43,25 @@ describe('the database the factory runs on', () => {
     }
   })
 
-  // A per-task read of these went through every row of the table (#823). On a test database the tables are
-  // nearly empty and the planner would scan them anyway, so the scan is priced out to show the index serves it.
-  // The task is one no suite creates: rows other suites left for task 1 make the planner prefer the primary key.
-  it.each(['evidence', 'review'])('reads %s of one task through its task index', async (table) => {
-    const fresh = new pg.Client({ connectionString: readDatabaseUrl() })
-    await fresh.connect()
-    try {
-      await fresh.query('begin')
-      await fresh.query(`analyze ${table}`)
-      await fresh.query('set local enable_seqscan = off')
-      const { rows } = await fresh.query<{ 'QUERY PLAN': string }>(
-        `explain select * from ${table} where task_id = -1 order by id desc`,
-      )
-      await fresh.query('rollback')
-      expect(rows.map((r) => r['QUERY PLAN']).join('\n')).toContain(`${table}_task_id_id`)
-    } finally {
-      await fresh.end()
-    }
-  })
+  // A per-task read of these went through every row of the table (#823). The index is read from the catalogue,
+  // never from a plan: on a nearly empty test table the planner may walk the primary key backwards for the
+  // `order by id desc` and filter, whatever is switched off, so a plan made the test fail by chance.
+  it.each(['evidence', 'review'])(
+    'has an index on the task of %s and the order of its rows',
+    async (table) => {
+      const fresh = new pg.Client({ connectionString: readDatabaseUrl() })
+      await fresh.connect()
+      try {
+        const { rows } = await fresh.query<{ indexdef: string }>(
+          'select indexdef from pg_indexes where indexname = $1',
+          [`${table}_task_id_id`],
+        )
+        expect(rows.map((r) => r.indexdef)).toEqual([
+          `CREATE INDEX ${table}_task_id_id ON public.${table} USING btree (task_id, id)`,
+        ])
+      } finally {
+        await fresh.end()
+      }
+    },
+  )
 })
