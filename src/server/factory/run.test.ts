@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PgDialect } from 'drizzle-orm/pg-core'
+import type { SQL } from 'drizzle-orm'
 
 import { retryableFailure } from '../../shared/panel'
 import { FACTORY_REPOSITORY, heldForReview } from '../evals/cases'
@@ -536,5 +538,69 @@ describe('a run waits for a sandbox slot (#405)', () => {
     expect(deleteSnapshot).toHaveBeenCalledWith('snap')
     // The token it held before the wait may be ending, so the restored session starts with one minted after it.
     expect((run.c as { token: string }).token).toBe('after-the-wait')
+  })
+})
+
+describe('the approval kept for a clean merge (#870)', () => {
+  const APPROVAL = {
+    id: 1,
+    round: 2,
+    reviewer: 'fake-reviewer',
+    verdict: 'approve',
+    summary: 'Looks right.',
+    findings: [{ severity: 'minor', file: 'a.ts', issue: 'naming' }],
+  }
+  const LENS = {
+    id: 2,
+    round: 2,
+    reviewer: 'lens:docs (fake-reviewer)',
+    verdict: 'changes',
+    summary: 'AGENTS.md is stale.',
+    findings: [{ severity: 'major', file: 'AGENTS.md', issue: 'stale table' }],
+  }
+
+  it('copies the last review a lens did not write, rendered from the query itself', async () => {
+    const inserted: Record<string, unknown>[] = []
+    const dialect = new PgDialect()
+    const query = {
+      from: () => query,
+      where: (cond: SQL) => {
+        const { sql } = dialect.sqlToQuery(cond)
+        // The rows the condition keeps, newest first, as Postgres would read them.
+        const kept = [LENS, APPROVAL].filter(
+          (r) => !sql.includes('not like') || !r.reviewer.startsWith('lens:'),
+        )
+        return { orderBy: () => ({ limit: async () => kept.slice(0, 1) }) }
+      },
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      taskId: 7,
+      repo: { baseBranch: 'workspace' },
+      deps: {
+        db: {
+          select: () => query,
+          insert: () => ({
+            values: async (row: Record<string, unknown>) => void inserted.push(row),
+          }),
+        },
+      },
+    }
+
+    await (
+      run as unknown as { keepApprovalForMerge: (a: string, m: string, h: string) => Promise<void> }
+    ).keepApprovalForMerge('a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40))
+
+    expect(inserted).toHaveLength(1)
+    expect(inserted[0]).toMatchObject({
+      taskId: 7,
+      round: 2,
+      sha: 'b'.repeat(40),
+      reviewer: 'fake-reviewer',
+      verdict: 'approve',
+      findings: APPROVAL.findings,
+    })
+    expect(inserted[0].summary).toContain('Looks right.')
+    expect(inserted[0].summary).not.toContain('AGENTS.md is stale.')
   })
 })
