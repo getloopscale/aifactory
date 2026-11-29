@@ -296,7 +296,15 @@ export const MESSAGE_MAX = 4000
 export type FindingView = {
   id: number
   kind: 'stalled' | 'orphaned'
-  subject: 'run' | 'queued_run' | 'queue' | 'answer_resume' | 'snapshot' | 'revert' | 'back_merge'
+  subject:
+    | 'run'
+    | 'queued_run'
+    | 'queue'
+    | 'answer_resume'
+    | 'snapshot'
+    | 'revert'
+    | 'back_merge'
+    | 'handoff_merge'
   taskId: number | null
   taskTitle: string | null
   ref: string | null

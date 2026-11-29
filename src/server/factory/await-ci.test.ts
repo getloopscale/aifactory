@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { pendingCompletionOf } from './await-ci'
+import { handoffMergeFinding, mergedByPerson, pendingCompletionOf } from './await-ci'
 
 describe('the pending completion of an integration (#803)', () => {
   it('reads what a claimed integration still has to do', () => {
@@ -30,5 +30,42 @@ describe('the pending completion of an integration (#803)', () => {
     expect(pendingCompletionOf({ mergedSha: 'm', preRelease: 'pre/7-m' })).toBeNull()
     expect(pendingCompletionOf({ pendingCompletion: null })).toBeNull()
     expect(pendingCompletionOf(null)).toBeNull()
+  })
+})
+
+describe('who merged a handed-over pull request (#1073)', () => {
+  const app = { login: 'loopscalefactory[bot]', id: 4242, type: 'Bot' }
+  const owner = { login: 'paulo', id: 1001, type: 'User' }
+
+  it("is a person's merge only for a user GitHub names that is not the factory's App", () => {
+    expect(mergedByPerson(owner, 4242)).toBe(true)
+    expect(mergedByPerson(owner, undefined)).toBe(true)
+    expect(mergedByPerson(app, 4242)).toBe(false)
+    // The App unknown, a bot is still no person; nor is an unnamed merger.
+    expect(mergedByPerson(app, undefined)).toBe(false)
+    expect(mergedByPerson(undefined, 4242)).toBe(false)
+  })
+
+  it('tells the App by its user id, never by its login', () => {
+    expect(mergedByPerson({ login: 'paulo', id: 4242, type: 'User' }, 4242)).toBe(false)
+    expect(mergedByPerson({ login: 'loopscalefactory[bot]', id: 7, type: 'User' }, 4242)).toBe(true)
+  })
+
+  it('is a finding on the task, linked to the pull request, that says who merged it', () => {
+    const url = 'https://github.com/paulo/app/pull/12'
+    expect(handoffMergeFinding(5, url, app, 4242)).toMatchObject({
+      key: 'stalled:handoff_merge:5',
+      kind: 'stalled',
+      subject: 'handoff_merge',
+      taskId: 5,
+      ref: url,
+      detail: expect.stringContaining("the factory's own App (loopscalefactory[bot]) merged it"),
+    })
+    expect(handoffMergeFinding(5, url, app, undefined).detail).toContain(
+      'loopscalefactory[bot] (Bot, id 4242) merged it',
+    )
+    expect(handoffMergeFinding(5, url, undefined, 4242).detail).toContain(
+      'GitHub did not say who merged it',
+    )
   })
 })

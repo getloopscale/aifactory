@@ -738,12 +738,21 @@ export const finding = pgTable('finding', {
   key: text('key').notNull().unique(),
   kind: text('kind', { enum: ['stalled', 'orphaned'] }).notNull(),
   subject: text('subject', {
-    enum: ['run', 'queued_run', 'queue', 'answer_resume', 'snapshot', 'revert', 'back_merge'],
+    enum: [
+      'run',
+      'queued_run',
+      'queue',
+      'answer_resume',
+      'snapshot',
+      'revert',
+      'back_merge',
+      'handoff_merge',
+    ],
   }).notNull(),
   taskId: integer('task_id').references(() => task.id),
   /**
-   * What the finding points at when it is not a task: a snapshot id, a question, a watch, or the link of a
-   * back-merge that conflicts with the integration branch.
+   * What the finding points at when it is not a task: a snapshot id, a question, a watch, the link of a
+   * back-merge that conflicts with the integration branch, or of a handed-over pull request a person did not merge.
    */
   ref: text('ref'),
   detail: text('detail').notNull(),

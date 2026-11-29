@@ -5,10 +5,16 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { getDb, getPool, readDatabaseUrl, type Database } from '../db'
 import { storageFromUrl } from '../db/config'
-import { decision, delivery, ingress, review, stageEvent, task } from '../db/schema'
+import { decision, delivery, finding, ingress, review, stageEvent, task } from '../db/schema'
 import type { GithubApp } from '../github/app'
 import type { FailedRun } from '../github/promotion-api'
-import { FakeGithub, githubAnswered, type FakePullRequest } from '../../test/fake-github'
+import {
+  APP_MERGER,
+  FakeGithub,
+  githubAnswered,
+  PERSON_MERGER,
+  type FakePullRequest,
+} from '../../test/fake-github'
 import type { CheckReport } from '../github/pulls'
 import { sendBackConflictAutomatically, type ActionDeps } from '../panel/actions'
 
@@ -96,7 +102,7 @@ const comments = () => api.answered('commentOnIssue').map(([issue, body]) => ({ 
 
 beforeEach(async () => {
   await getPool().query(
-    'truncate table publication, watch, delivery, decision, question, review, evidence, stage_event, task, ingress, repository restart identity cascade',
+    'truncate table finding, publication, watch, delivery, decision, question, review, evidence, stage_event, task, ingress, repository restart identity cascade',
   )
   api = new FakeGithub()
   repo().prepare().required.set('workspace', ['CI'])
@@ -939,6 +945,71 @@ describe('adoptMergedHandoffs', () => {
     })
     expect(releases()[0].body).toContain('held work')
     expect(await getDb().select().from(decision)).toEqual([])
+  })
+
+  it('records who merged it (#1073)', async () => {
+    pull({ state: 'closed', merged: true, mergeCommitSha: 'merge0002', autoMerge: false })
+    const id = await handedOver()
+
+    await adoptMergedHandoffs({ ...deps({ releaseMode: 'trial' }), botUserId: APP_MERGER.id })
+
+    expect((await events(id)).at(-1)!.detail).toMatchObject({
+      integratedBy: 'person',
+      mergedBy: PERSON_MERGER,
+    })
+    expect(await getDb().select().from(finding)).toEqual([])
+  })
+
+  it("does not take the App's own merge of held work for a person's, and opens a finding instead (#1073)", async () => {
+    // Auto-merge an earlier pass turned on outlived the handoff, and GitHub merged the new head as the App.
+    pull({
+      state: 'closed',
+      merged: true,
+      mergeCommitSha: 'merge0002',
+      autoMerge: false,
+      mergedBy: APP_MERGER,
+    })
+    const id = await handedOver()
+    const pass = () =>
+      adoptMergedHandoffs({ ...deps({ releaseMode: 'trial' }), botUserId: APP_MERGER.id })
+
+    expect(await pass()).toEqual({ adopted: [], errors: [] })
+
+    expect(await row(id)).toMatchObject({ stage: 'handoff', mergedSha: null })
+    expect(branchMerges()).toEqual([])
+    expect(releases()).toEqual([])
+    const [found] = await getDb().select().from(finding)
+    expect(found).toMatchObject({
+      key: `stalled:handoff_merge:${id}`,
+      kind: 'stalled',
+      subject: 'handoff_merge',
+      taskId: id,
+      ref: PR_URL,
+      resolvedAt: null,
+    })
+    expect(found.detail).toContain("the factory's own App (loopscalefactory[bot]) merged it")
+
+    // A second pass sees the same merge: still one finding, still open, and still nothing adopted.
+    expect(await pass()).toEqual({ adopted: [], errors: [] })
+    expect(await getDb().select().from(finding)).toMatchObject([{ id: found.id, resolvedAt: null }])
+  })
+
+  it('opens the finding for a bot merger when the App id is not known', async () => {
+    pull({
+      state: 'closed',
+      merged: true,
+      mergeCommitSha: 'merge0002',
+      autoMerge: false,
+      mergedBy: APP_MERGER,
+    })
+    const bot = await handedOver()
+
+    await adoptMergedHandoffs({ ...deps(), botUserId: undefined })
+
+    expect(await row(bot)).toMatchObject({ stage: 'handoff' })
+    expect(await getDb().select().from(finding)).toMatchObject([
+      { taskId: bot, detail: expect.stringContaining('(Bot, id 4242) merged it') },
+    ])
   })
 
   it('adopts a merge once, when a second pass sees it again', async () => {

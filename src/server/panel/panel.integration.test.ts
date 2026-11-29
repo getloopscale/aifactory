@@ -980,6 +980,61 @@ describe('actions', () => {
     ])
   })
 
+  describe('a send-back of work whose pull request waits for its checks (#1073)', () => {
+    const PULL = 'https://github.com/paulo/app/pull/12'
+    function autoMerged() {
+      const repo = api.repo('paulo/app').prepare()
+      repo.heads.set('factory/1', 'abc')
+      return repo.pullRequest({
+        number: 12,
+        headRef: 'factory/1',
+        baseRef: 'workspace',
+        autoMerge: true,
+        autoMergeSha: 'abc',
+      })
+    }
+
+    it('turns auto-merge off before the run is queued', async () => {
+      const pull = autoMerged()
+      const id = await seed('done', { headSha: 'abc', awaitingCiSha: 'abc', pullRequestUrl: PULL })
+      api.before('disableAutoMerge', () => expect(queued).toEqual([]))
+
+      await requestChanges(deps(), id, 'Rename it.')
+
+      expect(pull).toMatchObject({ autoMerge: false, autoMergeSha: undefined })
+      expect(api.answered('disableAutoMerge')).toEqual([[12]])
+      expect(queued).toHaveLength(1)
+      const [row] = await getDb().select().from(task).where(eq(task.id, id))
+      expect(row).toMatchObject({ stage: 'intake', awaitingCiSha: null })
+    })
+
+    it('leaves the task waiting and queues nothing when GitHub will not turn it off', async () => {
+      const pull = autoMerged()
+      const id = await seed('done', { headSha: 'abc', awaitingCiSha: 'abc', pullRequestUrl: PULL })
+      api.fail('disableAutoMerge', new Error('GitHub answered 502 changing paulo/app#12'))
+
+      await expect(requestChanges(deps(), id, 'Rename it.')).rejects.toThrow(/502/)
+
+      expect(pull.autoMerge).toBe(true)
+      expect(queued).toEqual([])
+      const [row] = await getDb().select().from(task).where(eq(task.id, id))
+      expect(row).toMatchObject({ stage: 'done', awaitingCiSha: 'abc' })
+      expect(await getDb().select().from(decision)).toEqual([])
+    })
+
+    it('refuses when GitHub already merged it', async () => {
+      const pull = autoMerged()
+      Object.assign(pull, { state: 'closed', merged: true, mergeCommitSha: 'm1', autoMerge: false })
+      const id = await seed('done', { headSha: 'abc', awaitingCiSha: 'abc', pullRequestUrl: PULL })
+
+      await expect(requestChanges(deps(), id, 'Rename it.')).rejects.toThrow(/already integrated/)
+
+      expect(queued).toEqual([])
+      const [row] = await getDb().select().from(task).where(eq(task.id, id))
+      expect(row).toMatchObject({ stage: 'done', awaitingCiSha: 'abc' })
+    })
+  })
+
   it('sends back on its own only work that waits for the repository checks', async () => {
     const id = await seed('done', { headSha: 'abc' })
     await expect(sendBackAutomatically(deps(), id, 'note')).rejects.toThrow(ActionRefused)

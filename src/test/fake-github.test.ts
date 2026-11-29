@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { AutoMergeRefused } from '../server/github/pulls'
 
-import { FakeGithub, githubAnswered } from './fake-github'
+import { APP_MERGER, FakeGithub, githubAnswered, PERSON_MERGER } from './fake-github'
 
 const REPO = 'paulo/app'
 const squash = { method: 'squash', title: 'Add truncate' } as const
@@ -105,6 +105,29 @@ describe('a pull request on the fake GitHub', () => {
     expect(await state()).toBe('dirty')
     repo.pull(number)!.draft = true
     expect(await state()).toBe('draft')
+  })
+
+  it('names who merged it: the App for a merge it made, a person for one a test arranged (#1073)', async () => {
+    const { github, repo } = withPullRequest()
+    const { number } = await open(github)
+    expect(await github.readPullRequest(REPO, 't', number)).not.toHaveProperty('mergedBy')
+
+    await github.mergePullRequest(REPO, 't', number, 'abc123', squash)
+    expect((await github.readPullRequest(REPO, 't', number)).mergedBy).toEqual(APP_MERGER)
+
+    repo.pullRequest({ number: 9, state: 'closed', merged: true, mergeCommitSha: 'm9' })
+    expect((await github.readPullRequest(REPO, 't', 9)).mergedBy).toEqual(PERSON_MERGER)
+  })
+
+  it('is made a draft again only while it is open', async () => {
+    const { github, repo } = withPullRequest()
+    const { number } = await open(github)
+
+    await github.convertToDraft(REPO, 't', number)
+    expect(await github.readPullRequest(REPO, 't', number)).toMatchObject({ draft: true })
+
+    repo.pull(number)!.state = 'closed'
+    await expect(github.convertToDraft(REPO, 't', number)).rejects.toThrow(/is not open/)
   })
 })
 
