@@ -83,7 +83,8 @@ export type Resource<T> = {
   error: string | undefined
   /** True when the API said nobody is signed in. */
   signedOut: boolean
-  reload: () => void
+  /** Reads again; settles once the read ended, whatever it answered (an error lands in `error` or `signedOut`). */
+  reload: () => Promise<void>
 }
 
 type Loaded<T> = {
@@ -121,13 +122,13 @@ export function useResource<T>(
     signedOut: false,
   })
   // The reader of the effect that is running now: `reload` from an earlier render reaches the current path.
-  const current = useRef<() => void>(() => {})
-  const reload = useCallback(() => current.current(), [])
+  const current = useRef<() => Promise<void>>(() => Promise.resolve())
+  const reload = useCallback((): Promise<void> => current.current(), [])
 
   useEffect(() => {
     // One flag per effect: an answer to a request of an earlier path or a page that left is dropped.
     let alive = true
-    const read = () => {
+    const read = (): Promise<void> =>
       get<T>(path)
         .then((value) => {
           if (alive) setState({ path, data: value, error: undefined, signedOut: false })
@@ -140,10 +141,9 @@ export function useResource<T>(
               : { error: e instanceof Error ? e.message : String(e) }
           setState((last) => ({ ...samePath(last, path), ...failure }))
         })
-    }
     current.current = read
-    read()
-    const timer = setInterval(read, everyMs)
+    void read()
+    const timer = setInterval(() => void read(), everyMs)
     let pending: ReturnType<typeof setTimeout> | undefined
     // A page that asks GitHub for its data does not reload on every stage change of every task.
     const unsubscribe = stream
@@ -152,7 +152,7 @@ export function useResource<T>(
           if (event.type !== 'stage') return
           if (only !== undefined && event.taskId !== only) return
           clearTimeout(pending)
-          pending = setTimeout(read, 150)
+          pending = setTimeout(() => void read(), 150)
         })
       : () => {}
     changeListeners.add(read)

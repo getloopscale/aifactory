@@ -1087,6 +1087,34 @@ describe('health', () => {
     })
   })
 
+  it('sends a finding action once when it is clicked twice, and offers it again after a failure', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const calls = serve({
+      'GET /api/panel/health': report({ findings: [found({})] }),
+      'POST /api/panel/findings/1/resolve': () =>
+        new Promise<Response>((resolve) => (answer = resolve)) as unknown as Response,
+    })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(
+      <MemoryRouter>
+        <HealthPage />
+      </MemoryRouter>,
+    )
+
+    const button = (await screen.findByRole('button', { name: 'Start again' })) as HTMLButtonElement
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(button.disabled).toBe(true))
+    fireEvent.click(button)
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1)
+
+    answer(new Response(JSON.stringify({ message: 'the provider is down' }), { status: 500 }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('the provider is down'))
+    expect(button.disabled).toBe(false)
+    fireEvent.click(button)
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(2))
+  })
+
   it('shows a conflicting back-merge with its link on GitHub and no button, since it is resolved there', async () => {
     serve({
       'GET /api/panel/health': report({

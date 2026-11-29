@@ -130,6 +130,16 @@ describe('stalled work', () => {
     expect(await keys()).toEqual([`stalled:run:${expired}`])
   })
 
+  it('flags a silent run when only a job that does not run it is held for the task', async () => {
+    const stuck = await seed('build', 50)
+    for (const name of ['conversation', 'export-trace'])
+      await getPool().query(
+        'insert into loopzero_jobs (id, name, input, locked_until) values ($1, $2, $3, $4)',
+        [`j-${name}`, name, JSON.stringify({ taskId: stuck }), new Date(NOW.getTime() + 60_000)],
+      )
+    expect(await keys()).toEqual([`stalled:run:${stuck}`])
+  })
+
   it('flags a held run once it is silent past the longest a run may take', async () => {
     const forever = await seed('build', MAX_RUN_MINUTES + 5)
     await getPool().query(
@@ -187,6 +197,16 @@ describe('a task queued with no job to run it', () => {
     const queued = await seed('intake', 15)
     await job('run-task', { taskId: queued })
     await seed('intake', 2)
+    expect(await keys()).toEqual([])
+  })
+
+  it('leaves alone a task whose old failed job is kept beside a new one still waiting', async () => {
+    const first = await seed('intake', 15)
+    await job('run-task', { taskId: first }, true)
+    await job('run-task', { taskId: first })
+    const second = await seed('intake', 15)
+    await job('run-task', { taskId: second })
+    await job('run-task', { taskId: second }, true)
     expect(await keys()).toEqual([])
   })
 

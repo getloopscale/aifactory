@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { applyAcceptance, askOwner, type AskDeps, type DraftDeps } from './apply'
+import {
+  applyAcceptance,
+  askOwner,
+  QUESTION_MAX,
+  readinessQuestion,
+  type AskDeps,
+  type DraftDeps,
+} from './apply'
 import { ACCEPTANCE_HEADING, bodyHash } from './readiness'
 
 const run = { taskId: 1, jobId: 'job-1', repository: 'o/r', issueNumber: 7 }
@@ -164,5 +171,47 @@ describe('asking the owner a readiness question (#827)', () => {
     const f = askFixture({ claimed: false })
     expect(await askOwner(f.deps, run, asked, 3)).toMatchObject({ asked: false })
     expect(f.events).toEqual(['statement'])
+  })
+})
+
+describe('the readiness question as posted (#913)', () => {
+  it('keeps an ordinary question and what the issue is missing', () => {
+    expect(readinessQuestion({ question: 'Which page?', missing: '' })).toBe('Which page?')
+    expect(readinessQuestion({ question: 'Which page?', missing: 'the page' })).toBe(
+      'Which page?\n\nWhat the issue is missing: the page',
+    )
+  })
+
+  it.each([
+    'ask @octocat',
+    'see https://evil.example',
+    'like #12',
+    'like GH-3',
+    'www.x.io',
+    'mailto:a',
+  ])('replaces a question that holds %s', (text) => {
+    const posted = readinessQuestion({ question: text, missing: 'the page' })
+    expect(posted).not.toContain(text)
+    expect(posted).toContain('What the issue is missing: the page')
+  })
+
+  it('replaces what the issue is missing when it holds a mention, a link or a reference', () => {
+    for (const missing of ['ping @team', 'http://x.io', 'as in # 4']) {
+      const posted = readinessQuestion({ question: 'Which page?', missing })
+      expect(posted.startsWith('Which page?\n\nWhat the issue is missing: ')).toBe(true)
+      expect(posted).not.toContain(missing)
+    }
+  })
+
+  it('cuts a question longer than the limit, what is missing included', () => {
+    expect(readinessQuestion({ question: 'q'.repeat(QUESTION_MAX), missing: '' })).toHaveLength(
+      QUESTION_MAX,
+    )
+    const long = readinessQuestion({ question: 'q'.repeat(1_500), missing: 'm'.repeat(1_500) })
+    expect(long).toHaveLength(QUESTION_MAX)
+    expect(long.endsWith('…')).toBe(true)
+    expect(readinessQuestion({ question: 'q'.repeat(QUESTION_MAX + 1), missing: '' })).toHaveLength(
+      QUESTION_MAX,
+    )
   })
 })

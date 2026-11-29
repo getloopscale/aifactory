@@ -9,6 +9,34 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('reload', () => {
+  it('settles once the read ended, keeping a failure in error or signedOut', async () => {
+    const answers = [
+      new Response(JSON.stringify({ n: 1 })),
+      new Response(JSON.stringify({ error: 'boom' }), { status: 500 }),
+      new Response(JSON.stringify({ error: 'boom' }), { status: 500 }),
+      new Response('{}', { status: 401 }),
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => answers.shift()!),
+    )
+    const { result } = renderHook(() =>
+      useResource<{ n: number }>('/z', { stream: false, everyMs: 600_000 }),
+    )
+    await waitFor(() => expect(result.current.data).toEqual({ n: 1 }))
+
+    await act(() => result.current.reload())
+    const shown = result.current.error
+    expect(shown).toBeTruthy()
+    await act(() => result.current.reload())
+    expect(result.current.error).toBe(shown)
+    await act(() => result.current.reload())
+    expect(result.current.signedOut).toBe(true)
+    expect(result.current.data).toEqual({ n: 1 })
+  })
+})
+
 describe('announceChange', () => {
   it('makes every resource on the page read again now, even the ones that never poll fast', async () => {
     let served = 0
