@@ -138,7 +138,8 @@ count did not fall.
 What the closed set has no action for, and what reached `MAX_APPLIED`, goes to an unblocker agent before a
 person. `coordinator/unblock.ts` holds the closed set of its answers, how an answer is read and what each one
 decides (pure, tested without a model); `coordinator/unblocker.ts` calls the model (built by
-`buildAssistant`, read-only tools, `onlyTools`) and hands the answer to that module. The split is the one
+`oneShotAssistant`, with no tools: it answers in one round from what its message carries, #1047) and hands the
+answer to that module. The split is the one
 `scope.ts` and `draft.ts` already make. An answer that does not parse, or an `escalate` with no owner
 category, is an `escalate`; the unblocker has a cap of its own (three applied actions per task and head).
 
