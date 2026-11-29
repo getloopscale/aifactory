@@ -1,6 +1,6 @@
 import { Alert, Badge, Button, Input, Textarea } from '@getloopscale/ui'
 import { ArrowDown, ArrowUp, ListTree, Target } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 
 import type { PlanItemView, PlanView } from '../../../shared/panel'
@@ -44,6 +44,8 @@ export default function PlanPage() {
   const [dirty, setDirty] = useState(false)
   const [message, setMessage] = useState<string>()
   const [busy, setBusy] = useState(false)
+  // Counts the owner's edits, so a save that ends after another edit does not call that edit saved.
+  const revision = useRef(0)
 
   // The draft is loaded once the agent is done, and again after a save or a creation, but never over
   // what the owner is typing.
@@ -54,12 +56,16 @@ export default function PlanPage() {
   if (resource.error) return <p className="text-sm text-destructive">{resource.error}</p>
   if (!plan) return <p className="text-sm text-muted-foreground">{t.plans.loading}</p>
 
-  const change = (key: number, patch: Partial<Edit>) => {
+  const edited = () => {
+    revision.current += 1
     setDirty(true)
+  }
+  const change = (key: number, patch: Partial<Edit>) => {
+    edited()
     setEdits((all) => all?.map((e) => (e.key === key ? { ...e, ...patch } : e)))
   }
   const move = (index: number, by: number) => {
-    setDirty(true)
+    edited()
     setEdits((all) => {
       if (!all) return all
       const next = [...all]
@@ -69,7 +75,10 @@ export default function PlanPage() {
     })
   }
 
+  // The draft stays the owner's until a read that started after the save answers: lowering `dirty` at
+  // once would load the plan from before the save over the text boxes.
   async function save() {
+    const at = revision.current
     await put(`/api/panel/plans/${id}/items`, {
       items: (edits ?? []).map(({ id: itemId, title, body, selected }) => ({
         id: itemId,
@@ -78,7 +87,7 @@ export default function PlanPage() {
         selected,
       })),
     })
-    setDirty(false)
+    if ((await resource.refresh()) && revision.current === at) setDirty(false)
   }
 
   async function act(work: () => Promise<string | undefined>) {
@@ -256,7 +265,7 @@ export default function PlanPage() {
                                 variant="ghost"
                                 aria-label={t.plans.removeLabel(index + 1)}
                                 onClick={() => {
-                                  setDirty(true)
+                                  edited()
                                   setEdits((all) => all?.filter((x) => x.key !== e.key))
                                 }}
                               >
