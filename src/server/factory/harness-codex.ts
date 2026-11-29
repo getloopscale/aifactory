@@ -18,7 +18,10 @@ import {
 
 import {
   assertSessionId,
-  detectQuota,
+  KILLED,
+  type ProviderRefusal,
+  refusalFields,
+  refusalOfStatus,
   executeAgent,
   PROMPT_FILE,
   SUMMARY_MAX,
@@ -326,12 +329,34 @@ export function cleaned(stderr: string): string {
 
 /** The exit code is the one fact that is always there: 137 is a kill, almost always for memory. */
 function withExitCode(exitCode: number, text: string): string {
-  const killed = exitCode === 137 ? 'killed (most likely out of memory), ' : ''
+  const killed = exitCode === KILLED ? 'killed (most likely out of memory), ' : ''
   return text ? `${text} (${killed}exit ${exitCode})` : `${killed}exit ${exitCode}`
 }
 
-/** The provider's refusal of the login, as Codex prints it. */
-const UNAUTHORIZED = /HTTP 401|\(401\)|token_expired/i
+/**
+ * The error types Codex reports in its own error events: the code of the provider's error body it quotes, or the
+ * fixed words of its own error (`UsageLimitReached`, a stream that ended before the turn completed).
+ */
+const ERROR_TYPES: [RegExp, ProviderRefusal][] = [
+  [/\b(?:usage_limit_reached|insufficient_quota)\b|^You['’]ve hit your usage limit/i, 'quota'],
+  [/\btoken_expired\b/, 'unauthorized'],
+  [/^stream disconnected before completion/i, 'transient'],
+]
+
+/** The HTTP status Codex quotes: `HTTP 401`, `unexpected status 401 Unauthorized`, `last status: 503`. */
+const STATUS = /(?:\bHTTP|\bstatus:?)\s+(\d{3})\b/i
+
+/**
+ * The provider's refusal of a failed pass, read only from Codex's own error event (never the agent's words or its
+ * stderr), or from a kill of its process.
+ */
+function codexRefusal(exitCode: number, error: string | undefined): ProviderRefusal | undefined {
+  const message = error?.trim() ?? ''
+  const typed = ERROR_TYPES.find(([type]) => type.test(message))?.[1]
+  const status = STATUS.exec(message)?.[1]
+  const refusal = typed ?? refusalOfStatus(status === undefined ? undefined : Number(status))
+  return refusal ?? (exitCode === KILLED ? 'transient' : undefined)
+}
 
 /** What a Codex run's JSON event stream said: its thread, last message, whether a turn completed, and use. */
 type CodexStream = {
@@ -387,16 +412,14 @@ export function parseCodexResult(exitCode: number, stdout: string, stderr: strin
   const ok = exitCode === 0 && completed && failure === undefined
   const text =
     failure ?? (ok ? '' : withExitCode(exitCode, (cleaned(stderr) || stdout).trim().slice(-1000)))
-  const quota = ok ? undefined : detectQuota(text)
-  const unauthorized = !ok && !quota && UNAUTHORIZED.test(text)
+  const refusal = ok ? undefined : codexRefusal(exitCode, failure)
   return {
-    ...(unauthorized ? { unauthorized } : {}),
     ...(!ok && exitCode === 124 ? { timedOut: true } : {}),
     ok,
     summary: (ok ? summary : `codex failed: ${text || `exit ${exitCode}`}`).slice(0, SUMMARY_MAX),
     ...(sessionId ? { sessionId } : {}),
     ...tokenCounts(tokensIn, tokensOut),
-    ...(quota ? { quota } : {}),
+    ...refusalFields(refusal, failure ?? text),
   }
 }
 

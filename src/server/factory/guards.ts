@@ -172,7 +172,7 @@ export function changedInstallScripts(
 
 /**
  * The manifest keys, besides `scripts`, that a gate or the package manager reads (#977): Prettier's and jscpd's
- * configuration (`prettier` overrides `.prettierrc`), ESLint's, and what pnpm installs and with which version.
+ * configuration (`prettier` overrides `.prettierrc`), ESLint's, and what pnpm installs and with which version (`resolutions` too, #1046).
  */
 export const GATE_KEYS = [
   'prettier',
@@ -180,6 +180,7 @@ export const GATE_KEYS = [
   'eslintConfig',
   'pnpm',
   'overrides',
+  'resolutions',
   'packageManager',
 ] as const
 
