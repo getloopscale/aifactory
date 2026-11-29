@@ -22,7 +22,7 @@ import {
   fileTried,
   LOCKFILES,
   manifestVersion,
-  providerRefusal,
+  sandboxProviderRefused,
   readOf,
   runsOnTag,
   triedOf,
@@ -171,7 +171,9 @@ async function readSandbox(
     .where(and(ofTheRepository, eq(stageEvent.stage, 'failed')))
     .orderBy(desc(stageEvent.at))
     .limit(20)
-  const refused = failures.find((f) => providerRefusal(f.detail as Record<string, unknown> | null))
+  const refused = failures.find((f) =>
+    sandboxProviderRefused(f.detail as Record<string, unknown> | null),
+  )
   // A run that reached the plan or the build had a sandbox.
   const [started] = await db
     .select({ at: max(stageEvent.at) })

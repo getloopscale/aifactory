@@ -220,9 +220,20 @@ O sandbox é um microVM do Vercel Sandbox. Ele alcança apenas (a linha do agent
 
 | Domínio              | Para quê              | O firewall injeta                                                  |
 | -------------------- | --------------------- | ------------------------------------------------------------------ |
-| `github.com`         | clone e push          | `Authorization: Basic` com o token do App, limitado ao repositório |
+| `github.com`         | clone, fetch e push   | `Authorization: Basic` com o token do App, limitado ao repositório |
 | `api.anthropic.com`  | o Claude Code         | `x-api-key` (chave) ou `Authorization: Bearer` (assinatura)        |
 | `registry.npmjs.org` | instalar dependências | nada                                                               |
+
+O cabeçalho do `github.com` não fica no firewall: a fábrica o põe só enquanto roda um passo de git dela que
+fala com o GitHub (o clone, um fetch, um push, um `ls-remote`) e o tira logo depois (`GithubGate` em
+`factory/credential-renewal.ts`). Os comandos de git locais (`merge-base`, `diff`, `patch-id`, `ls-files`), as
+esperas entre as tentativas de um push, cada passada de agente (construtor, revisor, merge, segurança, lente),
+cada rodada de checks e o terminal rodam sem ele. Numa tarefa (`Run`) e no Code Mode, cada fetch, push e
+`ls-remote` usa a URL do repositório e uma configuração fixa, num diretório de git da própria fábrica
+(`networkGit` em `factory/run-support.ts`): nada do `.git/config` do checkout (um remote, um `insteadOf`, um
+hook) decide o que eles rodam. Os outros sandboxes (o planejador, a conversa, o terminal, a prova dos checks, a
+revisão de um pull request de fora, um caso de avaliação) só falam com o GitHub logo depois do clone, com a
+configuração que o próprio clone escreveu, e tiram o cabeçalho antes que um agente ou um check rode.
 
 **O segredo nunca entra no sandbox.** O ambiente leva um placeholder (`placeholder-not-a-secret`) e
 o firewall troca o cabeçalho na saída. Código malicioso dentro do sandbox não encontra a chave em
@@ -1014,8 +1025,8 @@ ele abre. Nenhum comando.
    organização e os repositórios, e o painel, que passa a perguntar ao GitHub a cada poucos segundos,
    percebe sozinho quando a instalação aparece e avisa. A permissão é do GitHub, não nossa. Em
    "Repository permissions", a App precisa de leitura e escrita em Contents, Pull requests, Issues,
-   Checks e Workflows. O token de cada execução pede exatamente essas cinco, e sem Workflows o GitHub
-   recusa o push de qualquer mudança em `.github/workflows`. Ao ganhar uma permissão, a App pede
+   Checks e Workflows. O token de cada execução pede as quatro primeiras; Workflows, só o token de um push
+   cujos commits tocam `.github/workflows`, porque sem ela o GitHub recusa esse push. Ao ganhar uma permissão, a App pede
    aprovação em cada instalação, e enquanto alguma não aceitar, o token daquela conta não é emitido. A App precisa
    ser pública para ser instalada fora da conta que a criou (uma organização, por exemplo). Para o GitHub
    devolver o dono ao painel ao terminar, preencha o "Setup URL" da App com
