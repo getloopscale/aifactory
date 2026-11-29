@@ -3,7 +3,12 @@ import { and, desc, eq, ne } from 'drizzle-orm'
 import type { Database } from '../db'
 import { publication, repository } from '../db/schema'
 import type { GithubApp } from '../github/app'
-import type { GithubApi, OpenPullRequest, PublishedRelease } from '../github/pulls'
+import {
+  pullRequestMismatch,
+  type GithubApi,
+  type OpenPullRequest,
+  type PublishedRelease,
+} from '../github/pulls'
 
 import { integrationBranch } from './branches'
 import { versionedTags } from './changed-packages'
@@ -61,15 +66,25 @@ const UNOPENED: VersionStep = { unopened: true }
  * Takes the Version Packages pull request as far as it can: merged when its checks are green, pinned to the
  * head that was looked at. The owner's decision to release covers it, since without it the promotion
  * publishes nothing. It is the only pull request this step merges.
+ *
+ * One that does not go into the release branch, or does not come from the repository itself, is neither merged
+ * nor taken as merged: the publication waits, with the reason.
  */
-async function mergeVersionPullRequest(
-  deps: PublishDeps,
-  p: Publication,
+export async function mergeVersionPullRequest(
+  deps: Pick<PublishDeps, 'api'>,
+  p: Pick<Publication, 'repository' | 'releaseBranch' | 'startedAt'>,
   token: string,
 ): Promise<VersionStep> {
-  const pr = await deps.api.findPullRequest(p.repository, token, versionBranchFor(p.releaseBranch))
+  const pr = await deps.api.findPullRequest(
+    p.repository,
+    token,
+    versionBranchFor(p.releaseBranch),
+    p.releaseBranch,
+  )
   if (!pr) return UNOPENED
   const name = `Version Packages #${pr.number}`
+  const mismatch = pullRequestMismatch(pr, { repository: p.repository, base: p.releaseBranch })
+  if (mismatch) return { wait: `${name} is not the expected one: ${mismatch}` }
   if (pr.merged) {
     // One merged before this promotion belongs to an earlier release.
     const after = pr.mergedAt !== undefined && pr.mergedAt.getTime() >= p.startedAt.getTime()
@@ -100,7 +115,7 @@ type Mergeable = {
  * head, so a push between the look and the merge makes GitHub refuse it. A draft, a conflict with its base,
  * or checks that failed, still run or are missing, leave it open for a later pass.
  */
-async function mergeWhenGreen(deps: PublishDeps, m: Mergeable): Promise<VersionStep> {
+async function mergeWhenGreen(deps: Pick<PublishDeps, 'api'>, m: Mergeable): Promise<VersionStep> {
   const { repo, token, pr, name } = m
   if (pr.draft) return { wait: `${name} is a draft` }
   // GitHub runs no workflow on a pull request that conflicts, so its checks would wait for nothing.
