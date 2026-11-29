@@ -6,11 +6,13 @@ import { SANDBOX_TOOLCHAIN } from './sandbox-toolchain'
 import { createIsolatedSandbox, terminals, type IsolatedSandbox } from './sandbox'
 
 // Runs real containers: Docker must be up. It needs the internet for the allowed domains it reaches.
-// The registry ignores a header it does not know, so its rule carries one: the proxy attaches it over HTTPS
-// only, from rules only the proxy may read, and it never exists inside the sandbox.
+// The rule of an HTTPS echo service carries a header: the proxy attaches it over HTTPS only, from rules only the
+// proxy may read, and it never exists inside the sandbox. The value is no credential.
+const ECHO = 'postman-echo.com'
 const ORIGINAL_EGRESS = [
-  { domain: 'registry.npmjs.org', headers: { 'x-factory-e2e': 'the-real-secret' } },
+  { domain: 'registry.npmjs.org' },
   { domain: 'github.com' },
+  { domain: ECHO, headers: { authorization: 'Bearer the-real-secret' } },
 ]
 const NO_REGISTRY = [{ domain: 'github.com' }]
 let sandbox: IsolatedSandbox
@@ -146,11 +148,12 @@ describe('the docker sandbox', () => {
     expect(node.stdout.trim()).not.toBe('200')
   }, 120_000)
 
-  it('keeps the headers of a rule outside the sandbox, so the secret is never inside it', async () => {
-    const reply = await sh(
-      'curl -s -o /dev/null -w "%{http_code}" https://registry.npmjs.org/left-pad -H "x-factory-e2e: forged"',
-    )
-    expect(reply.stdout).toBe('200')
+  it('attaches the headers of a rule outside the sandbox, so the secret is never inside it', async () => {
+    const reply = await sh(`curl -s https://${ECHO}/headers -H 'authorization: forged'`)
+    expect(JSON.parse(reply.stdout).headers.authorization).toBe('Bearer the-real-secret')
+    // Over plain HTTP anyone on the way would read it, so the proxy attaches nothing there.
+    const plain = await sh(`curl -s http://${ECHO}/headers`)
+    expect(plain.stdout).not.toContain('the-real-secret')
     const inside = await sh(
       'env; cat /home/node/factory-ca-bundle.pem | head -c 0; grep -rl the-real-secret /home /tmp /work 2>/dev/null; true',
     )

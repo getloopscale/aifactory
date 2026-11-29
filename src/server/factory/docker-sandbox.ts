@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
 import { SandboxBackend, shellEscapePosix } from '@getloopscale/loopzero-agents/sandbox'
@@ -507,19 +507,22 @@ function replaceRules(dir: string, spec: SandboxSpec): void {
 export const ORPHAN_RULES_MS = 10 * 60_000
 
 /**
- * The rules directories to remove: those whose sandbox id no container carries, once they are `maxAgeMs` old.
- * One whose name holds no id (made before directories were named after their sandbox) is kept only by its age.
+ * The rules directories to remove: those whose sandbox id no container carries and that no container mounts
+ * (`mounted`, by name), once they are `maxAgeMs` old. One made before directories were named after their
+ * sandbox holds no id, so only a container that mounts it keeps it.
  */
 export function orphanRules(
   dirs: { name: string; modifiedMs: number }[],
   containers: string[],
+  mounted: string[],
   maxAgeMs: number,
   now: number,
 ): string[] {
   const live = new Set(containers.map(idOf))
+  const used = new Set(mounted)
   return dirs
     .filter(({ name }) => name.startsWith(RULES_PREFIX))
-    .filter(({ name }) => !live.has(name.slice(RULES_PREFIX.length)))
+    .filter(({ name }) => !live.has(name.slice(RULES_PREFIX.length)) && !used.has(name))
     .filter(({ modifiedMs }) => now - modifiedMs >= maxAgeMs)
     .map(({ name }) => name)
 }
@@ -536,6 +539,17 @@ export async function removeOrphanRules(
   const containers = lines(
     await must(docker, ['ps', '-a', '--filter', `label=${LABEL}`, '--format', '{{.Names}}']),
   )
+  const mounted =
+    containers.length === 0
+      ? []
+      : lines(
+          await must(docker, [
+            'inspect',
+            '--format',
+            '{{range .Mounts}}{{println .Source}}{{end}}',
+            ...containers,
+          ]),
+        ).map((source) => basename(source))
   const dirs = readdirSync(root)
     .filter((name) => name.startsWith(RULES_PREFIX))
     .flatMap((name) => {
@@ -543,7 +557,7 @@ export async function removeOrphanRules(
       return stat?.isDirectory() ? [{ name, modifiedMs: stat.mtimeMs }] : []
     })
   const removed: string[] = []
-  for (const name of orphanRules(dirs, containers, ORPHAN_RULES_MS, now)) {
+  for (const name of orphanRules(dirs, containers, mounted, ORPHAN_RULES_MS, now)) {
     try {
       rmSync(join(root, name), { recursive: true, force: true })
       removed.push(name)

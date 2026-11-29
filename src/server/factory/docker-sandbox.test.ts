@@ -577,12 +577,15 @@ describe('cleaning up the rules a crash left', () => {
       { name: 'factory-rules-x7Yz2q', modifiedMs: old },
       { name: 'something-else', modifiedMs: old },
     ]
-    expect(orphanRules(dirs, ['factory-px-aaa', 'factory-sbx-aaa'], ORPHAN_RULES_MS, now)).toEqual([
-      'factory-rules-bbb',
-      'factory-rules-x7Yz2q',
-    ])
-    expect(orphanRules(dirs.slice(1, 2), ['factory-sbx-bbb'], ORPHAN_RULES_MS, now)).toEqual([])
-    expect(orphanRules([], [], ORPHAN_RULES_MS, now)).toEqual([])
+    expect(
+      orphanRules(dirs, ['factory-px-aaa', 'factory-sbx-aaa'], [], ORPHAN_RULES_MS, now),
+    ).toEqual(['factory-rules-bbb', 'factory-rules-x7Yz2q'])
+    expect(orphanRules(dirs.slice(1, 2), ['factory-sbx-bbb'], [], ORPHAN_RULES_MS, now)).toEqual([])
+    expect(orphanRules([], [], [], ORPHAN_RULES_MS, now)).toEqual([])
+    // A directory named before it carried its sandbox id is kept while a container still mounts it.
+    expect(
+      orphanRules(dirs, [], ['factory-rules-x7Yz2q', 'factory-rules-bbb'], ORPHAN_RULES_MS, now),
+    ).toEqual(['factory-rules-aaa'])
   })
 
   it('removes them from the disk, and only them', async () => {
@@ -597,17 +600,24 @@ describe('cleaning up the rules a crash left', () => {
       make('factory-rules-bbb', old)
       make('factory-rules-ccc', young)
       make('other', old)
+      make('factory-rules-x7Yz2q', old)
       writeFileSync(join(root, 'factory-rules-file'), '')
       utimesSync(join(root, 'factory-rules-file'), old / 1000, old / 1000)
-      const { docker } = fakeDocker((args) =>
-        args.join(' ').includes('{{.Names}}') ? ok('factory-px-aaa\n') : undefined,
-      )
+      const { docker, all } = fakeDocker((args) => {
+        if (args[0] === 'ps') return ok('factory-px-aaa\nfactory-px-legacy\n')
+        if (args[0] === 'inspect') return ok(`${join(root, 'factory-rules-x7Yz2q')}\n\n`)
+        return undefined
+      })
 
       expect(await removeOrphanRules(root, docker, now)).toEqual(['factory-rules-bbb'])
+      expect(all().find((c) => c.startsWith('inspect'))).toMatch(
+        /factory-px-aaa factory-px-legacy$/,
+      )
       expect(readdirSync(root).sort()).toEqual([
         'factory-rules-aaa',
         'factory-rules-ccc',
         'factory-rules-file',
+        'factory-rules-x7Yz2q',
         'other',
       ])
     } finally {
@@ -624,6 +634,24 @@ describe('cleaning up the rules a crash left', () => {
 
       await expect(removeOrphanRules(root, docker, now)).rejects.toThrow(/daemon down/)
       expect(readdirSync(root)).toEqual(['factory-rules-bbb'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('removes nothing when Docker cannot say what the sandboxes mount', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'docker-sandbox-orphans-'))
+    try {
+      mkdirSync(join(root, 'factory-rules-x7Yz2q'))
+      utimesSync(join(root, 'factory-rules-x7Yz2q'), old / 1000, old / 1000)
+      const { docker } = fakeDocker((args) => {
+        if (args[0] === 'ps') return ok('factory-px-legacy\n')
+        if (args[0] === 'inspect') return { stdout: '', stderr: 'No such object', code: 1 }
+        return undefined
+      })
+
+      await expect(removeOrphanRules(root, docker, now)).rejects.toThrow(/No such object/)
+      expect(readdirSync(root)).toEqual(['factory-rules-x7Yz2q'])
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
