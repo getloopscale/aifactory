@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { plan, planItem } from '../db/schema'
@@ -175,6 +175,23 @@ export async function runPlanner(
   } finally {
     await stop?.()
   }
+}
+
+/**
+ * Fails a plan whose `plan-run` job was delivered again because the worker that ran it stopped: the plan says so,
+ * and the owner asks again from the panel, as for any failed plan. Only a plan still `planning` changes.
+ */
+export async function failStoppedPlan(
+  db: Database,
+  planId: number,
+  reason: string,
+): Promise<boolean> {
+  const failed = await db
+    .update(plan)
+    .set({ status: 'failed', error: reason, updatedAt: new Date() })
+    .where(and(eq(plan.id, planId), eq(plan.status, 'planning')))
+    .returning({ id: plan.id })
+  return failed.length > 0
 }
 
 /**
