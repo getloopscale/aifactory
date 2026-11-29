@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
+# A pull request keeps only the run of its newest commit. A push gets a group of its own, so every integrated
+# commit ends with finished checks and the full mutation run saves its cache; a group shared by the pushes of a
+# branch would cancel the one waiting behind a run in progress.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:

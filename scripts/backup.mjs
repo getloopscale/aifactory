@@ -10,8 +10,10 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -56,11 +58,57 @@ const cfg = () => ({
   keepDays: Number(process.env.KEEP_DAYS ?? 14),
 })
 
-const docker = (c, args, input) =>
-  execFileSync('docker', ['exec', ...(input ? ['-i'] : []), c.container, ...args], {
-    input,
-    maxBuffer: 1 << 30,
-  })
+// Only for psql, whose answers are a few lines. The dump never passes through here: see `streamed`.
+const docker = (c, args) => execFileSync('docker', ['exec', c.container, ...args])
+
+/**
+ * Runs `docker exec` with the dump on a file descriptor instead of in memory: `stdin` or `stdout` is the open
+ * file, so the dump goes between the file and the container however large it is (#950). Throws with `what`
+ * and what the command printed when it does not start, is killed or exits other than 0.
+ */
+function streamed(c, args, stdio, what) {
+  const run = spawnSync(
+    'docker',
+    ['exec', ...(stdio[0] === 'ignore' ? [] : ['-i']), c.container, ...args],
+    {
+      stdio,
+    },
+  )
+  if (run.error) throw new Error(`${what}: ${run.error.message}`)
+  if (run.status !== 0) {
+    const why = run.signal ? `killed by ${run.signal}` : String(run.stderr ?? '').trim()
+    throw new Error(`${what}: ${why}`)
+  }
+}
+
+/** Opens `path` with `flags`, hands the descriptor to `use` and always closes it. */
+function withFile(path, flags, mode, use) {
+  const fd = openSync(path, flags, mode)
+  try {
+    return use(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Reads the dump from its file into `pg_restore` run with `args`. */
+const restoreFrom = (c, path, args, what) =>
+  withFile(path, 'r', undefined, (fd) =>
+    streamed(c, ['pg_restore', ...args], [fd, 'ignore', 'pipe'], what),
+  )
+
+/** Writes `pg_dump` of the database to `path`, mode 600, and removes what it wrote when the dump fails. */
+export function dumpTo(c, path) {
+  try {
+    withFile(path, 'w', 0o600, (fd) =>
+      streamed(c, ['pg_dump', '-U', c.user, '-Fc', c.db], ['ignore', fd, 'pipe'], `pg_dump failed`),
+    )
+  } catch (e) {
+    if (existsSync(path)) unlinkSync(path)
+    throw e
+  }
+  chmodSync(path, 0o600)
+}
 
 const sql = (c, db, query) =>
   docker(c, ['psql', '-U', c.user, '-d', db, '-tAc', query]).toString().trim()
@@ -81,14 +129,7 @@ export function countsOf(c, db) {
  * pipe once a dump outgrew it (getloopscale/aifactory#3). Restoring to /dev/null reads every block.
  */
 export function verifyDump(c, path) {
-  const read = spawnSync('docker', ['exec', '-i', c.container, 'pg_restore', '-f', '/dev/null'], {
-    input: readFileSync(path),
-    maxBuffer: 1 << 30,
-  })
-  if (read.error) throw new Error(`${path} could not be checked: ${read.error.message}`)
-  if (read.status !== 0) {
-    throw new Error(`${path} cannot be restored: ${read.stderr.toString().trim()}`)
-  }
+  restoreFrom(c, path, ['-f', '/dev/null'], `${path} cannot be restored`)
 }
 
 export function backup(c = cfg(), now = new Date()) {
@@ -96,8 +137,7 @@ export function backup(c = cfg(), now = new Date()) {
   const name = dumpName(now)
   const path = join(c.dir, name)
   const before = countsOf(c, c.db)
-  writeFileSync(path, docker(c, ['pg_dump', '-U', c.user, '-Fc', c.db]), { mode: 0o600 })
-  chmodSync(path, 0o600)
+  dumpTo(c, path)
   const after = countsOf(c, c.db)
   try {
     verifyDump(c, path)
@@ -125,12 +165,7 @@ export function restoreCheck(c = cfg()) {
   sql(c, 'postgres', `drop database if exists ${scratch}`)
   sql(c, 'postgres', `create database ${scratch}`)
   try {
-    const restored = spawnSync(
-      'docker',
-      ['exec', '-i', c.container, 'pg_restore', '-U', c.user, '-d', scratch, '--no-owner'],
-      { input: readFileSync(path), maxBuffer: 1 << 30 },
-    )
-    if (restored.status !== 0) throw new Error(`pg_restore failed: ${restored.stderr}`)
+    restoreFrom(c, path, ['-U', c.user, '-d', scratch, '--no-owner'], 'pg_restore failed')
     const counts = countsOf(c, scratch)
     const wrong = COUNTED.filter((t) => counts[t] < before[t] || counts[t] > after[t])
     return { dump: newest, counts, expected: { before, after }, ok: wrong.length === 0, wrong }

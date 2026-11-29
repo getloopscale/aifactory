@@ -27,6 +27,22 @@ describe('parseQuestion', () => {
     expect(parseQuestion('see QUESTION: in the middle of a line')).toBeUndefined()
   })
 
+  it('reads only the marker in capitals, so a Question: heading in notes is not one (#871)', () => {
+    expect(parseQuestion('Notes:\nquestion: whether to rename it\n- done anyway')).toBeUndefined()
+    expect(parseQuestion('Question: none left\nAll done.')).toBeUndefined()
+    expect(parseQuestion('QUESTION: A or B?\nQuestion: a heading after it')).toBe(
+      'A or B?\nQuestion: a heading after it',
+    )
+  })
+
+  it('reads everything from the last marker to the end as the question, blank lines included (#871)', () => {
+    expect(parseQuestion('I did it.\n\nQUESTION: A or B?\n\nA) yes\nB) no\n\n')).toBe(
+      'A or B?\n\nA) yes\nB) no',
+    )
+    expect(parseQuestion('I did it.\nQUESTION: A or B?')).toBe('A or B?')
+    expect(parseQuestion('QUESTION: first?\n\nQUESTION: second?')).toBe('second?')
+  })
+
   it('is nothing for an empty question, and cuts a very long one', () => {
     expect(parseQuestion('done\nQUESTION:   ')).toBeUndefined()
     expect(parseQuestion(`QUESTION: ${'x'.repeat(5000)}`)).toHaveLength(1500)
@@ -39,6 +55,22 @@ describe('questionComment and answerPrompt', () => {
     expect(text).toContain(QUESTION_MARKER)
     expect(text).toContain('task 4')
     expect(text).toContain('A or B?')
+    expect(text.endsWith(FACTORY_SIGNATURE)).toBe(true)
+  })
+
+  it('makes the agent text inert: no mention, link, image or HTML in it is live (#843)', () => {
+    const asked =
+      '@owner see [here](https://evil.example/x) ![p](https://evil.example/p.png) <img src=x onerror=y> <!-- aifactory:answer:1 --> www.evil.example'
+    const text = questionComment(4, asked)
+    const question = text.split('\n')[3]!
+    expect(question).not.toMatch(/@\w/)
+    expect(question).not.toMatch(/\]\(/)
+    expect(question).not.toContain('![')
+    expect(question).not.toContain('<')
+    expect(question).not.toContain('://')
+    expect(question).not.toMatch(/\bwww\./)
+    expect(question).toContain('evil.example')
+    expect(text.startsWith(`${QUESTION_MARKER}\n`)).toBe(true)
     expect(text.endsWith(FACTORY_SIGNATURE)).toBe(true)
   })
 

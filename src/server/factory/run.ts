@@ -18,7 +18,7 @@ import type { Issue } from '../github/issues'
 import { NEEDS_A_PERSON, type GithubApi } from '../github/pulls'
 import { KnowledgeFeed } from '../knowledge/feed'
 import { mergerPrompt } from '../agents/prompts/merger'
-import { parseGaps, parseLearned, withoutLearned } from '../knowledge/format'
+import { parseGaps, parseLearned, SANDBOX_KNOWLEDGE_DIR, withoutLearned } from '../knowledge/format'
 
 import { cloneRepository } from './clone'
 import {
@@ -205,6 +205,11 @@ export type RunContext = {
   clarifications?: Clarification[]
   /** Times the steps of `Run.open` for the `sandbox_prepared` log line; untimed when absent. */
   preparation?: Preparation
+  /**
+   * False when the run's agents get no knowledge base: a stranger wrote the issue of a public repository (#843,
+   * `publicUntrusted`). No feed is opened, at the start or at a renewal, and a restored disk loses its copy.
+   */
+  knowledge?: boolean
 }
 
 type Timeouts = NonNullable<RunTaskDeps['timeouts']>
@@ -351,6 +356,12 @@ export class Run {
 
   /** The merge commit the merge agent resolved: the review reads only that resolution (#227). */
   private resolvedMerge: string | undefined
+  /**
+   * The paths that resolution decided (#867): the conflicted files, whichever side it kept, and every file it left
+   * unlike both parents. The hold is asked again over them, since a diff from the integration branch omits a file
+   * resolved to the integration branch's version.
+   */
+  private resolutionPaths: string[] = []
 
   /** The agent that resolves a conflict of merging the integration branch into approved work: the builder's unless chosen. */
   private merger: CodingHarness | undefined
@@ -462,10 +473,15 @@ export class Run {
       await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
     }
     state.sandbox = sandbox
-    this.feed = await KnowledgeFeed.open(deps.knowledge, sandbox.backend, this.c.row.repository, {
-      taskId,
-    })
-    this.sandbox = this.feed.attachTo(sandbox)
+    if (this.c.knowledge === false) {
+      this.feed = undefined
+      this.sandbox = sandbox
+    } else {
+      this.feed = await KnowledgeFeed.open(deps.knowledge, sandbox.backend, this.c.row.repository, {
+        taskId,
+      })
+      this.sandbox = this.feed.attachTo(sandbox)
+    }
     state.sandbox = this.sandbox
     await enterRunStage(deps.db, taskId, 'sandbox', {
       provider: deps.sandbox.name,
@@ -668,11 +684,9 @@ export class Run {
     await prep.step('harness', async () => {
       for (const agent of agents) await agent.prepare?.(sandbox.backend)
     })
-    const feed = await prep.step('knowledge', () =>
-      KnowledgeFeed.open(deps.knowledge, sandbox.backend, c.row.repository, { taskId: c.taskId }),
-    )
+    const feed = await prep.step('knowledge', () => Run.knowledgeFeed(c, sandbox.backend))
     // Stopping the sandbox stops the feed first, so no copy goes into a sandbox that is gone.
-    const attached = feed.attachTo(sandbox)
+    const attached = feed ? feed.attachTo(sandbox) : sandbox
     c.state.sandbox = attached
     return prep.step('repository_facts', async () => {
       const told = await Run.withConflictFiles(c, sandbox.backend, repoDir, baseSha)
@@ -692,6 +706,21 @@ export class Run {
       await uploadChangesetCheck(sandbox.backend, run.checks)
       return run
     })
+  }
+
+  /**
+   * The run's knowledge feed, or none when the run gets no base (`knowledge: false`, #843): then a copy that a
+   * restored disk still holds, from a run that had one, is removed before any agent starts.
+   */
+  static async knowledgeFeed(
+    c: RunContext,
+    backend: SandboxBackend,
+  ): Promise<KnowledgeFeed | undefined> {
+    if (c.knowledge !== false) {
+      return KnowledgeFeed.open(c.deps.knowledge, backend, c.row.repository, { taskId: c.taskId })
+    }
+    if (c.resuming) await must(backend, `rm -rf ${SANDBOX_KNOWLEDGE_DIR}`)
+    return undefined
   }
 
   /**
@@ -910,6 +939,17 @@ export class Run {
       )
     }
     return again
+  }
+
+  /**
+   * Parks the run on the question the builder's summary ends with, if it ends with one. A fact the agent
+   * left is not part of its question, wherever it put it. In a repository whose owner turned questions
+   * off, nobody is there to answer, so the summary is only a summary and the run goes on (#871).
+   */
+  private async askIfAsked(summary: string, attempt: number): Promise<void> {
+    if (this.c.repo.askQuestions === false) return
+    const asked = parseQuestion(withoutLearned(summary))
+    if (asked) await this.ask(asked, attempt)
   }
 
   /**
@@ -1810,8 +1850,7 @@ export class Run {
     await this.keepLearned(result.summary)
     await this.keepGaps(result.summary)
     this.sessionId = result.sessionId ?? this.sessionId
-    const asked = parseQuestion(withoutLearned(result.summary))
-    if (asked) await this.ask(asked, 1)
+    await this.askIfAsked(result.summary, 1)
     this.summary = result.summary
     return { changed: !(await this.hasNothingToCommit()), summary: result.summary }
   }
@@ -1889,10 +1928,8 @@ export class Run {
     if (!first.ok) await this.failUnfinished(first, 'the agent did not finish')
     await this.keepLearned(first.summary)
     await this.keepGaps(first.summary)
-    // A fact the agent left is not part of its question, wherever it put it.
-    const asked = parseQuestion(withoutLearned(first.summary))
     this.sessionId = first.sessionId ?? this.sessionId
-    if (asked) await this.ask(asked, this.c.resuming?.attempt ?? 1)
+    await this.askIfAsked(first.summary, this.c.resuming?.attempt ?? 1)
     this.summary = first.summary
 
     // Work a review never approved is not left as it is: it goes on to the checks and the review.
@@ -2033,7 +2070,27 @@ export class Run {
       files: files.slice(0, 50),
     })
     this.resolvedMerge = pushed
+    this.resolutionPaths = await this.resolvedPaths(files)
     return pushed
+  }
+
+  /** The conflicted `files` and every file the checked-out merge commit leaves unlike each of its parents. */
+  private async resolvedPaths(files: string[]): Promise<string[]> {
+    const { stdout } = await must(
+      this.backend,
+      `${this.git} diff-tree -r -c --no-commit-id --name-only HEAD`,
+    )
+    const edited = stdout.split('\n').map((line) => line.trim())
+    return [...new Set([...files, ...edited])].filter((path) => path !== '')
+  }
+
+  /** The hold of approved work over `paths` in this task's repository (#139), or nothing. */
+  private heldOver(paths: string[]): Held | undefined {
+    const { row, deps } = this.c
+    return heldFor(
+      heldForEvaluation(row.repository, paths, deps.ownRepository),
+      heldForReview(row.repository, paths, deps.ownRepository, this.gateScripts),
+    )
   }
 
   /** The stored results of the checks on `sha`. */
@@ -2212,8 +2269,7 @@ export class Run {
     )
     if (!result.ok) await this.failUnfinished(result, 'the agent did not finish the rework')
     this.sessionId = result.sessionId ?? this.sessionId
-    const asked = parseQuestion(result.summary)
-    if (asked) await this.ask(asked, attempt)
+    await this.askIfAsked(result.summary, attempt)
     this.summary = result.summary
     if (findings.length > 0) this.reviewAnswer = result.summary
     if (await this.hasNothingToCommit()) return undefined
@@ -2623,15 +2679,12 @@ export class Run {
     here: StoredCheck[],
     outcome: ReviewVerdict,
   ): Promise<RunResult | Reworked> {
-    const { deps, taskId, row, branch, state } = this.c
+    const { taskId, row, branch, state } = this.c
     const secured = await this.secured(sha, attempt, here)
     if (secured) return secured
     const lensed = await this.lensed(sha, attempt)
     if (lensed) return lensed
-    const held = heldFor(
-      heldForEvaluation(row.repository, this.touched, deps.ownRepository),
-      heldForReview(row.repository, this.touched, deps.ownRepository, this.gateScripts),
-    )
+    const held = this.heldOver(this.touched)
     if (held) return this.handOver(sha, attempt, here, outcome, [], held)
     const empty = await this.reopenedOrEmpty(sha)
     if (empty) return empty
@@ -2640,6 +2693,10 @@ export class Run {
       here = await this.checksAt(merged)
       sha = merged
     }
+    // What the merge agent wrote is held like the work (#867): the review of the resolution refreshed the facts.
+    const resolved =
+      this.resolvedMerge === sha && this.heldOver([...this.touched, ...this.resolutionPaths])
+    if (resolved) return this.handOver(sha, attempt, here, outcome, [], resolved)
     state.current = 'merge'
     await enterMerge(taskId, {
       branch,

@@ -162,6 +162,7 @@ export async function recordDelivery(
         repository: decision.repository,
         issueNumber: decision.issueNumber,
         issueTitle: decision.issueTitle,
+        issueTextHash: decision.issueTextHash,
       })
       .onConflictDoNothing({ target: [task.repository, task.issueNumber] })
       .returning({ id: task.id })
@@ -179,6 +180,11 @@ export async function recordDelivery(
       )
     await tx.update(ingress).set({ outcome: 'task_exists' }).where(eq(ingress.id, row.id))
     if (await startOverOnLabel(tx, existing.id, decision.actorLogin)) {
+      // Labelled again by someone who may label: the text as it is now is what the task works on.
+      await tx
+        .update(task)
+        .set({ issueTextHash: decision.issueTextHash })
+        .where(eq(task.id, existing.id))
       await onTaskCreated?.(existing.id, delivery.deliveryId)
       return { status: 'task_restarted', taskId: existing.id }
     }

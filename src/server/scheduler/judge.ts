@@ -5,11 +5,15 @@ import { coordinatorModel } from '../factory/models'
 /** A model that reads one queued issue and answers whether it is ready, with what the answer cost. */
 export type ReadinessJudge = OneShot
 
-/** The judge as an assistant: no tools of its own, so only the knowledge base's two read tools. */
+/**
+ * The judge as an assistant: no tools at all. It reads an issue body anybody may have written and answers in
+ * one round, where a tool's result never comes back, so it gets no knowledge tool either (#843).
+ */
 export const READINESS_JUDGE_SPEC: AssistantSpec = {
   system: READINESS_INSTRUCTIONS,
   tools: {},
   asks: {},
+  knowledge: false,
 }
 
 /** The most one verdict may spend. */

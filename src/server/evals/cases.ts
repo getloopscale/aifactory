@@ -177,6 +177,13 @@ export const QUALITY_GATES = [
   '.jscpd.json',
   '.github/workflows/',
   'src/server/factory/test-weakening.ts',
+  // What applies the hold and the guards, and the words the builder is given (#867).
+  'src/server/factory/run.ts',
+  'src/server/factory/run-support.ts',
+  'src/server/factory/diff-facts.ts',
+  'src/server/factory/test-proof.ts',
+  'src/server/factory/merge-base.ts',
+  'src/server/factory/base-checks.ts',
   'src/server/evals/cases.ts',
   'src/server/evals/run-case.ts',
   'src/server/evals/check-receipt.ts',
