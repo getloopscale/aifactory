@@ -679,6 +679,8 @@ export class Run {
   /**
    * A send-back for a conflict with the integration branch is told which files git finds in conflict. When
    * git cannot say, the agent keeps the note as it was: a guessed list would send it to the wrong files.
+   * The context is changed in place, never copied: the GitHub renewal writes its tokens on this object, and a
+   * copy would keep the first token for the whole run (getloopscale/aifactory#869).
    */
   private static async withConflictFiles(
     c: RunContext,
@@ -690,13 +692,11 @@ export class Run {
     if (!c.continuation || !feedback?.startsWith(CONFLICT_NOTE_OPENING)) return c
     try {
       const files = await conflictingFiles(backend, `git -C ${repoDir}`, baseSha)
-      return {
-        ...c,
-        continuation: { ...c.continuation, feedback: withConflictFiles(feedback, files) },
-      }
+      c.continuation = { ...c.continuation, feedback: withConflictFiles(feedback, files) }
     } catch {
-      return c
+      // The note stays as it was.
     }
+    return c
   }
 
   private static async checkout(c: RunContext, backend: SandboxBackend) {
