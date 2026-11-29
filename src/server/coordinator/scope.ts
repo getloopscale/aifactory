@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { dataBlock } from '../factory/prompt-data'
 import { blockingCount, jsonObjects, renderFindings, type Finding } from '../factory/review'
 
 /**
@@ -228,7 +229,7 @@ export function scopeMessage(input: ScopeInput): string {
   return [
     `Issue ${referenceTo(input.repo, input.issueNumber)}: ${input.title}`,
     '',
-    `<issue-body>\n${input.body.slice(0, BODY_MAX)}\n</issue-body>`,
+    dataBlock('issue-body', input.body.slice(0, BODY_MAX)),
     '',
     `<plan>\n${(input.plan ?? 'The task has no stored plan.').slice(0, PLAN_MAX)}\n</plan>`,
     '',
