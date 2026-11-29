@@ -1,15 +1,17 @@
 import { FACTORY_SIGNATURE } from '../../shared/personas'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import type { IssueComment } from '../github/pulls'
 
 import {
   answerMarker,
   answerPrompt,
+  freeSnapshot,
   parseQuestion,
   pickAnswer,
   QUESTION_MARKER,
   questionComment,
+  SNAPSHOT_DELETE_ATTEMPTS,
 } from './waiting'
 
 describe('parseQuestion', () => {
@@ -191,5 +193,114 @@ describe('the answer of the factory', () => {
       pickAnswer([bot({ body: `${answerMarker(6)}\nUse A.` })], asked, new Set(['c9'])),
     ).toBeUndefined()
     expect(pickAnswer([bot({ body: 'Use A.' })], asked, new Set(['c9']))).toBeUndefined()
+  })
+})
+
+describe('freeSnapshot', () => {
+  /** A question row and a database that clears its snapshot only when the update's id still matches. */
+  function stored(snapshotId: string | null) {
+    const row = { id: 7, taskId: 42, snapshotId }
+    const updates: unknown[] = []
+    const db = {
+      update: () => ({
+        set: (values: { snapshotId: null }) => ({
+          where: async (condition: unknown) => {
+            updates.push(condition)
+            if (row.snapshotId === snapshotId) row.snapshotId = values.snapshotId
+          },
+        }),
+      }),
+    } as unknown as Parameters<typeof freeSnapshot>[0]['db']
+    return { row, db, updates }
+  }
+  const poll = (
+    s: ReturnType<typeof stored>,
+    deleteSnapshot: ((id: string) => Promise<void>) | undefined,
+    log = vi.fn(),
+  ) => freeSnapshot({ db: s.db, deleteSnapshot }, { ...s.row }, log)
+
+  it('forgets a snapshot once it is deleted, and never deletes it again', async () => {
+    const s = stored('snap')
+    const remove = vi.fn(async () => {})
+    const log = vi.fn()
+    await poll(s, remove, log)
+    await poll(s, remove, log)
+    expect(remove).toHaveBeenCalledOnce()
+    expect(remove).toHaveBeenCalledWith('snap')
+    expect(s.row.snapshotId).toBeNull()
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it('forgets a snapshot the provider no longer has, since its delete answers it as done', async () => {
+    // The providers take a delete of a missing snapshot as done (E2B answers false, Vercel's 404 is caught).
+    const s = stored('snap-gone')
+    const remove = vi.fn(async () => {})
+    await poll(s, remove)
+    await poll(s, remove)
+    expect(remove).toHaveBeenCalledOnce()
+    expect(s.row.snapshotId).toBeNull()
+  })
+
+  it('tries a delete that keeps failing a fixed number of times, logs the last error and stops', async () => {
+    const s = stored('snap-stuck')
+    let calls = 0
+    const remove = vi.fn(async () => {
+      calls += 1
+      throw new Error(`refused ${calls}`)
+    })
+    const log = vi.fn()
+    await poll(s, remove, log)
+    await poll(s, remove, log)
+    await poll(s, remove, log)
+
+    expect(SNAPSHOT_DELETE_ATTEMPTS).toBe(3)
+    expect(remove).toHaveBeenCalledTimes(SNAPSHOT_DELETE_ATTEMPTS)
+    expect(s.row.snapshotId).toBeNull()
+    expect(log).toHaveBeenCalledOnce()
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
+      event: 'snapshot_delete_failed',
+      taskId: 42,
+      questionId: 7,
+      snapshotId: 'snap-stuck',
+      attempts: 3,
+      error: 'Error: refused 3',
+    })
+  })
+
+  it('stops trying once a retry succeeds, and logs nothing', async () => {
+    const s = stored('snap-flaky')
+    const remove = vi.fn().mockRejectedValueOnce(new Error('busy')).mockResolvedValueOnce(undefined)
+    const log = vi.fn()
+    await poll(s, remove, log)
+    expect(remove).toHaveBeenCalledTimes(2)
+    expect(s.row.snapshotId).toBeNull()
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it('keeps the snapshot when nothing can delete it, and does nothing for a question without one', async () => {
+    const kept = stored('snap')
+    await poll(kept, undefined)
+    expect(kept.row.snapshotId).toBe('snap')
+    expect(kept.updates).toEqual([])
+
+    const none = stored(null)
+    const remove = vi.fn(async () => {})
+    await poll(none, remove)
+    expect(remove).not.toHaveBeenCalled()
+    expect(none.updates).toEqual([])
+  })
+
+  it('clears only the snapshot it read, not one stored since', async () => {
+    const s = stored('snap-old')
+    await freeSnapshot({ db: s.db, deleteSnapshot: async () => {} }, { ...s.row }, vi.fn())
+    expect(s.updates).toHaveLength(1)
+    const moved = stored('snap-old')
+    moved.row.snapshotId = 'snap-new'
+    await freeSnapshot(
+      { db: moved.db, deleteSnapshot: async () => {} },
+      { id: 7, taskId: 42, snapshotId: 'snap-old' },
+      vi.fn(),
+    )
+    expect(moved.row.snapshotId).toBe('snap-new')
   })
 })

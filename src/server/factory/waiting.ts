@@ -216,21 +216,48 @@ async function stageOf(db: Database, taskId: number): Promise<string | undefined
   return row?.stage
 }
 
+/** How many times a pass tries to delete a cancelled task's snapshot before it gives up on it. */
+export const SNAPSHOT_DELETE_ATTEMPTS = 3
+
 /**
- * Frees the snapshot of an expired question whose task was cancelled: nothing resumes it. The question forgets
- * it only once the snapshot is deleted, so a delete that fails is tried again on the next pass.
+ * Frees the snapshot of an expired question whose task was cancelled: nothing resumes it. A provider answers a
+ * delete of a snapshot that no longer exists as done. A delete that keeps failing is tried
+ * `SNAPSHOT_DELETE_ATTEMPTS` times, its last error is logged with the task and the snapshot, and the question
+ * forgets the snapshot all the same, so `poll-answers` does not call it again every minute with no end (#1043).
  */
-async function freeSnapshot(deps: PollDeps, q: typeof question.$inferSelect): Promise<void> {
-  if (!q.snapshotId || !deps.deleteSnapshot) return
-  const deleted = await deps.deleteSnapshot(q.snapshotId).then(
-    () => true,
-    () => false,
-  )
-  if (!deleted) return
+export async function freeSnapshot(
+  deps: Pick<PollDeps, 'db' | 'deleteSnapshot'>,
+  q: Pick<typeof question.$inferSelect, 'id' | 'taskId' | 'snapshotId'>,
+  log: (line: string) => void = (line) => console.warn(line),
+): Promise<void> {
+  const { snapshotId } = q
+  if (!snapshotId || !deps.deleteSnapshot) return
+  let lastError: unknown
+  for (let attempt = 1; attempt <= SNAPSHOT_DELETE_ATTEMPTS; attempt++) {
+    try {
+      await deps.deleteSnapshot(snapshotId)
+      lastError = undefined
+      break
+    } catch (error) {
+      lastError = error
+    }
+  }
+  if (lastError !== undefined) {
+    log(
+      JSON.stringify({
+        event: 'snapshot_delete_failed',
+        taskId: q.taskId,
+        questionId: q.id,
+        snapshotId,
+        attempts: SNAPSHOT_DELETE_ATTEMPTS,
+        error: String(lastError),
+      }),
+    )
+  }
   await deps.db
     .update(question)
     .set({ snapshotId: null })
-    .where(and(eq(question.id, q.id), eq(question.snapshotId, q.snapshotId)))
+    .where(and(eq(question.id, q.id), eq(question.snapshotId, snapshotId)))
 }
 
 /** The ids of the comments the coordinator answered this question with, from what it recorded. */

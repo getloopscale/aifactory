@@ -1,7 +1,12 @@
-import { Sandbox } from '@vercel/sandbox'
+import { APIError, Sandbox, Snapshot } from '@vercel/sandbox'
 import { describe, expect, it, vi } from 'vitest'
 
-import { networkPolicyFor, vercelCredentials, vercelSandboxProvider } from './vercel-sandbox'
+import {
+  networkPolicyFor,
+  snapshotGone,
+  vercelCredentials,
+  vercelSandboxProvider,
+} from './vercel-sandbox'
 
 describe('networkPolicyFor', () => {
   it('lists exactly the destinations of the spec, with credentials only where given', () => {
@@ -88,5 +93,32 @@ describe('vercelSandboxProvider', () => {
     await expect(sandbox.updateEgress!([])).rejects.toThrow(/refusing to run without isolation/)
     expect(updateNetworkPolicy).not.toHaveBeenCalled()
     create.mockRestore()
+  })
+})
+
+describe('the delete of a snapshot', () => {
+  const refused = (status: number) => new APIError(new Response(null, { status }))
+
+  it('tells a snapshot that does not exist from any other refusal', () => {
+    expect(snapshotGone(refused(404))).toBe(true)
+    expect(snapshotGone(refused(500))).toBe(false)
+    expect(snapshotGone(refused(403))).toBe(false)
+    expect(snapshotGone(new Error('404'))).toBe(false)
+  })
+
+  it('takes a snapshot that no longer exists as deleted, and passes any other failure on', async () => {
+    const get = vi.spyOn(Snapshot, 'get').mockRejectedValueOnce(refused(404))
+    await expect(vercelSandboxProvider().deleteSnapshot!('snap-gone')).resolves.toBeUndefined()
+
+    get.mockRejectedValueOnce(refused(500))
+    await expect(vercelSandboxProvider().deleteSnapshot!('snap-x')).rejects.toBeInstanceOf(APIError)
+
+    const remove = vi.fn(async () => {
+      throw refused(404)
+    })
+    get.mockResolvedValueOnce({ delete: remove } as unknown as Snapshot)
+    await expect(vercelSandboxProvider().deleteSnapshot!('snap-raced')).resolves.toBeUndefined()
+    expect(remove).toHaveBeenCalledOnce()
+    get.mockRestore()
   })
 })
