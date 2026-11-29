@@ -9,6 +9,37 @@ type Listener = (event: StreamEvent) => void
 const listeners = new Set<Listener>()
 const openListeners = new Set<() => void>()
 let source: EventSource | undefined
+let retry: ReturnType<typeof setTimeout> | undefined
+
+const FIRST_RETRY_MS = 1_000
+const LAST_RETRY_MS = 30_000
+let retryMs = FIRST_RETRY_MS
+
+function connect() {
+  const opened = new EventSource('/api/panel/stream')
+  source = opened
+  opened.onopen = () => {
+    retryMs = FIRST_RETRY_MS
+    for (const each of openListeners) each()
+  }
+  opened.onmessage = (message) => {
+    const event = JSON.parse(message.data) as StreamEvent
+    for (const each of listeners) each(event)
+  }
+  // A browser retries a dropped stream by itself, but not one answered with an error: it closes that one
+  // for good. The page then opens another, waiting longer each time until a connection opens.
+  opened.onerror = () => {
+    if (source !== opened || opened.readyState !== EventSource.CLOSED) return
+    opened.close()
+    source = undefined
+    const wait = retryMs
+    retryMs = Math.min(retryMs * 2, LAST_RETRY_MS)
+    retry = setTimeout(() => {
+      retry = undefined
+      if (listeners.size > 0 && !source) connect()
+    }, wait)
+  }
+}
 
 /**
  * One stream for the whole page. Every resource on the page listens to it, instead of each opening
@@ -16,19 +47,13 @@ let source: EventSource | undefined
  */
 export function subscribe(listener: Listener): () => void {
   listeners.add(listener)
-  if (!source && typeof EventSource !== 'undefined') {
-    source = new EventSource('/api/panel/stream')
-    source.onopen = () => {
-      for (const each of openListeners) each()
-    }
-    source.onmessage = (message) => {
-      const event = JSON.parse(message.data) as StreamEvent
-      for (const each of listeners) each(event)
-    }
-  }
+  if (!source && !retry && typeof EventSource !== 'undefined') connect()
   return () => {
     listeners.delete(listener)
     if (listeners.size === 0) {
+      clearTimeout(retry)
+      retry = undefined
+      retryMs = FIRST_RETRY_MS
       source?.close()
       source = undefined
     }

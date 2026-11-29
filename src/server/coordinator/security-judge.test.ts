@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { decide } from './decide'
+import { MAX_APPLIED, decide, type RecordedAction } from './decide'
 import type { TaskException } from './exceptions'
 import { SECURITY_ACTIONS, parseSecurityJudgement } from './security-judge'
 
@@ -76,5 +76,27 @@ describe('a security exception through decide', () => {
     expect(decide(exception('{"action":"ignore_advisory"}'), []).action).toBe('escalate')
     expect(decide(exception('{"action":"escalate","reason":"odd"}'), []).action).toBe('escalate')
     expect(decide(exception(), []).action).toBe('escalate')
+  })
+
+  it('escalates the third scope once two were applied for security, whatever the other families used', () => {
+    const scoped = (headSha: string): RecordedAction => ({
+      exceptionKind: 'security',
+      headSha,
+      action: 'scope',
+      outcome: 'applied',
+    })
+    const fix = exception('{"action":"fix","version":"4.0.2"}')
+    expect(MAX_APPLIED).toBe(2)
+    expect(decide(fix, [scoped('one')]).action).toBe('scope')
+    const third = decide(fix, [scoped('one'), scoped('two')])
+    expect(third).toMatchObject({ action: 'escalate', limit: 'family' })
+    expect(third.reason).toContain('scope for security on one')
+    const others: RecordedAction[] = [
+      { exceptionKind: 'checks_red', headSha: 'a', action: 'send_back', outcome: 'applied' },
+      { exceptionKind: 'checks_red', headSha: 'b', action: 'send_back', outcome: 'applied' },
+      { exceptionKind: 'stalled', headSha: 'c', action: 'retry_from_finding', outcome: 'applied' },
+      { exceptionKind: 'stalled', headSha: 'd', action: 'retry_from_finding', outcome: 'applied' },
+    ]
+    expect(decide(fix, others).action).toBe('scope')
   })
 })

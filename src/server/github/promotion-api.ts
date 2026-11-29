@@ -23,6 +23,9 @@ export type RerunAnswer = { started: true } | { started: false; refusal: string 
 /** The statuses with which GitHub refuses a rerun, rather than failing to answer. */
 const RERUN_REFUSED = [403, 404]
 
+/** The check runs of a head that have not settled, and the ones that succeeded. */
+export type HeadChecks = { pending: number; succeeded: number }
+
 /** What the promotion watch reads from GitHub, and the one thing it does there: rerun a failed job. */
 export type PromotionApi = {
   openPullRequest(
@@ -39,8 +42,11 @@ export type PromotionApi = {
     base: string,
   ): Promise<(PromotionPull & { mergedAt: Date }) | undefined>
   failedChecks(repo: string, token: string, sha: string): Promise<FailedRun[]>
-  /** How many check runs of the commit are still queued or running. */
-  pendingChecks(repo: string, token: string, sha: string): Promise<number>
+  /**
+   * How many check runs of the commit are still queued, running or cancelled (a cancelled run may be run
+   * again and said nothing), and how many succeeded.
+   */
+  headChecks(repo: string, token: string, sha: string): Promise<HeadChecks>
   jobAttempt(
     repo: string,
     token: string,
@@ -185,8 +191,11 @@ export function createPromotionApi(
         }))
     },
 
-    async pendingChecks(repo, token, sha) {
-      return (await checkRuns(repo, token, sha)).filter((run) => run.status !== 'completed').length
+    async headChecks(repo, token, sha) {
+      const runs = await checkRuns(repo, token, sha)
+      const pending = runs.filter((r) => r.status !== 'completed' || r.conclusion === 'cancelled')
+      const succeeded = runs.filter((r) => r.status === 'completed' && r.conclusion === 'success')
+      return { pending: pending.length, succeeded: succeeded.length }
     },
 
     async jobAttempt(repo, token, jobId) {

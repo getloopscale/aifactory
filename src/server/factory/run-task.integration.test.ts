@@ -41,7 +41,12 @@ import {
   readsHistory,
   WEAKENED_TEST,
 } from '../../test/diverged-repository'
-import { FakeGithub, type FakeCheckRun, type FakePullRequest } from '../../test/fake-github'
+import {
+  FakeGithub,
+  githubAnswered,
+  type FakeCheckRun,
+  type FakePullRequest,
+} from '../../test/fake-github'
 import { knowledgeRules } from '../knowledge/prompt'
 import type { KnowledgeSource } from '../knowledge/source'
 import type { NewGap, NewNote } from '../knowledge/store'
@@ -105,9 +110,23 @@ async function runTask(...args: Parameters<typeof runOnly>) {
   return thenMerge(args[0], args[1], await runOnly(...args))
 }
 
-/** A resumed run, and the merge-task job it queued when the review approved its work. */
-async function resumeTask(...args: Parameters<typeof resumeOnly>) {
-  return thenMerge(args[0], args[1], await resumeOnly(...args))
+/**
+ * A resumed run, and the merge-task job it queued when the review approved its work. With no question named, it
+ * resumes the task's newest question, which is the one `poll-answers` queued the resume for.
+ */
+async function resumeTask(d: RunTaskDeps, taskId: number, questionId?: number) {
+  const named = questionId ?? (await newestQuestion(taskId))
+  return thenMerge(d, taskId, await resumeOnly(d, taskId, named))
+}
+
+async function newestQuestion(taskId: number): Promise<number> {
+  const [newest] = await getDb()
+    .select({ id: question.id })
+    .from(question)
+    .where(eq(question.taskId, taskId))
+    .orderBy(desc(question.id))
+    .limit(1)
+  return newest?.id ?? 0
 }
 
 async function seedTask(issueNumber = 7): Promise<number> {
@@ -5444,6 +5463,70 @@ describe('runTask waiting for an answer', () => {
     expect((failed.detail as { error: string }).error).toContain('nobody answered in 7 days')
   })
 
+  it('does not let an expired question fail the task again once a retry asks a new one (#802)', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    await runTask(deps(sandbox, { harness: askingBuilder() }), id)
+    // The first question was asked eight days ago, and nobody answered it.
+    await getDb()
+      .update(question)
+      .set({ askedAt: new Date(Date.now() - 8 * 86_400_000) })
+      .where(eq(question.taskId, id))
+    expect((await poll(sandbox)).expired).toHaveLength(1)
+
+    // A retry: the run asks a second question and the task waits on it.
+    await getDb().update(task).set({ stage: 'intake' }).where(eq(task.id, id))
+    const again = await runTask(deps(sandbox, { harness: askingBuilder() }), id)
+    expect(again.status).toBe('waiting')
+
+    replies()
+    expect(await poll(sandbox)).toEqual({ answered: [], expired: [], waiting: 1 })
+    const [row] = await getDb().select().from(task).where(eq(task.id, id))
+    expect(row.stage).toBe('waiting')
+    expect(await stagesOf(id)).toEqual([
+      'sandbox',
+      'build',
+      'waiting',
+      'failed',
+      'sandbox',
+      'build',
+      'waiting',
+    ])
+  })
+
+  it('resumes the question its job names when the task has two answered questions', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    const builder = askingBuilder()
+    await runTask(deps(sandbox, { harness: builder }), id)
+    replies(owner())
+    const polled = await poll(sandbox)
+    const [named] = polled.answered
+    const [asked] = await getDb().select().from(question).where(eq(question.id, named))
+    const [other] = await getDb()
+      .insert(question)
+      .values({
+        taskId: id,
+        body: 'Another question?',
+        commentId: '9002',
+        snapshotId: 'snap-other',
+        sessionId: asked.sessionId,
+        harness: asked.harness,
+        costUsd: 0,
+        answer: 'Another answer.',
+        answeredBy: 'paulo',
+        answeredAt: new Date(),
+      })
+      .returning({ id: question.id })
+
+    await resumeTask(deps(sandbox, { harness: builder }), id, named)
+
+    expect(sandbox.restored).toEqual(['snap-1'])
+    const rows = await getDb().select().from(question).where(eq(question.taskId, id))
+    const resumed = Object.fromEntries(rows.map((r) => [r.id, r.resumedAt !== null]))
+    expect(resumed).toEqual({ [named]: true, [other.id]: false })
+  })
+
   it('fails, saying why, when the provider cannot save a sandbox or the agent left no session', async () => {
     const noSnapshot = new FakeSandbox(changed())
     const create = noSnapshot.create.bind(noSnapshot)
@@ -6316,6 +6399,37 @@ describe('release', () => {
     ])
   })
 
+  it('decides between changesets and its own tag at the head it pins, when develop moves before the pull request is read (#812)', async () => {
+    const id = await delivered()
+    onDevelop({ changesets: ['config.json', 'README.md'] })
+    const moved = 'd'.repeat(40)
+    githubApi.before(
+      'findPullRequest',
+      (_call, on) => {
+        on.heads.set('develop', moved)
+        on.files(moved, {
+          '.changeset/config.json': '{}',
+          '.changeset/README.md': NAMED_CHANGESET,
+          '.changeset/brave-fox.md': NAMED_CHANGESET,
+        })
+        on.compare('main', moved, [added('.changeset/brave-fox.md')])
+      },
+      { once: true },
+    )
+    repo().tags.add('v1.2.3')
+
+    const result = await release(dependencies(), id, { bump: 'minor', actor: 'human' })
+
+    expect(result).toMatchObject({ tag: undefined, publishing: 'changesets' })
+    expect(githubApi.callsTo('mergePullRequest').at(-1)?.[1]).toBe(moved)
+    expect(githubApi.callsTo('listDirectory')).toContainEqual(['.changeset', moved])
+    expect(githubApi.callsTo('changedFiles')).toContainEqual(['main', moved])
+    expect(seen.releases.filter((r) => !r.prerelease)).toEqual([])
+    expect(await getDb().select().from(publication)).toMatchObject([
+      { taskId: id, status: 'waiting' },
+    ])
+  })
+
   it('counts a changeset a failed publication left on the release branch: a publication waits and no tag is made', async () => {
     const id = await delivered()
     onDevelop({ changesets: ['config.json', 'README.md', 'brave-fox.md'] })
@@ -6671,6 +6785,37 @@ describe('release', () => {
       await getDb().select().from(stageEvent).where(eq(stageEvent.stage, 'released'))
     )[0]
     expect(released.detail).toMatchObject({ mergeSha: 'merge0002' })
+    // Nothing was published, so the next release that contains its merge carries it (#810).
+    expect(await getDb().select().from(publication)).toMatchObject([
+      { taskId: id, kind: 'own_tag', status: 'failed', promotedSha: 'merge0002' },
+    ])
+  })
+
+  it('releases, with the next release of the repository, the task whose tag could not be created after the merge (#810)', async () => {
+    const id = await delivered()
+    repo().tags.add('v1.2.3')
+    githubApi.fail('createRelease', githubAnswered(502, 'creating the release v1.2.4'), {
+      when: (input) => !input.prerelease,
+      times: 1,
+    })
+
+    const first = await release(dependencies(), id, { bump: 'patch', actor: 'human' })
+
+    expect(first).toMatchObject({ tag: undefined, mergeSha: 'merge0002' })
+    expect(first.releaseError).toContain('502')
+    expect((await deliveries(id)).filter((d) => d.kind === 'release')).toEqual([])
+    expect(seen.closed).toEqual([])
+
+    const next = await resolvedWork(10, 'res0001')
+    const withIssues = { ...dependencies(), fetchIssue: openIssue }
+    const second = await release(withIssues, next, { bump: 'patch', actor: 'human' })
+
+    expect(second).toMatchObject({ tag: 'v1.2.4', mergeSha: 'merge0003' })
+    expect((await deliveries(id)).filter((d) => d.kind === 'release')).toMatchObject([
+      { tag: 'v1.2.4', sha: 'merge0003', actor: 'human' },
+    ])
+    expect(seen.closed).toContain(7)
+    expect(await stageOf(id)).toBe('released')
   })
 
   describe('into a release branch that requires status checks', () => {
@@ -8145,7 +8290,12 @@ describe('runTask merging the integration branch before integrating (#227)', () 
 
   /** The work approved at `abc123def`, behind the integration branch, which is at `base`. */
   function behind(
-    options: { conflict?: boolean; integrationExit?: number; baseExit?: number } = {},
+    options: {
+      conflict?: boolean
+      integrationExit?: number
+      baseExit?: number
+      documents?: boolean
+    } = {},
   ) {
     let merged = false
     let agentRan = false
@@ -8156,6 +8306,9 @@ describe('runTask merging the integration branch before integrating (#227)', () 
       sandbox: new FakeSandbox(
         changed((command) => {
           if (command.includes('rev-parse FETCH_HEAD')) return { stdout: `${base}\n` }
+          if (options.documents && command.includes('ls-files -z')) {
+            return { stdout: 'AGENTS.md\0src/truncate.js\0' }
+          }
           if (command.includes('merge-base --is-ancestor')) return { exitCode: 1 }
           if (command.includes('merge --no-edit')) {
             if (options.conflict) return { exitCode: 1, stdout: 'CONFLICT' }
@@ -8201,6 +8354,29 @@ describe('runTask merging the integration branch before integrating (#227)', () 
     const approvals = await getDb().select().from(review).where(eq(review.taskId, id))
     expect(approvals.at(-1)).toMatchObject({ sha: merge, verdict: 'approve' })
     expect(approvals.at(-1)!.summary).toContain('was clean')
+  })
+
+  it('keeps the approval, not the lens row stored after it, for the merge commit (#870)', async () => {
+    vi.stubEnv('FACTORY_LENS_MODE', 'trial')
+    await configured()
+    const id = await seedTask()
+    const world = behind({ documents: true })
+    const reviewer = reviewerSaying(
+      verdictJson('approve'),
+      verdictJson('changes', [{ severity: 'major', file: 'AGENTS.md', issue: 'stale table' }]),
+    )
+
+    const result = await runTask(deps(world.sandbox, { reviewer }), id)
+    vi.unstubAllEnvs()
+
+    expect(result).toMatchObject({ status: 'done', sha: merge })
+    const rows = await getDb().select().from(review).where(eq(review.taskId, id))
+    const approval = rows.find((r) => r.sha !== merge && !r.reviewer.startsWith('lens:'))!
+    expect(rows.some((r) => r.reviewer.startsWith('lens:'))).toBe(true)
+    const kept = rows.at(-1)!
+    expect(kept).toMatchObject({ sha: merge, verdict: 'approve', reviewer: approval.reviewer })
+    expect(kept.summary).toContain(approval.summary)
+    expect(kept.findings).toEqual(approval.findings)
   })
 
   it('fails the run, naming the check, when an integration check fails on the merge and passes on the base', async () => {

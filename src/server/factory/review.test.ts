@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest'
 
 import { forbiddenPathsRule, FORBIDDEN_PATHS } from './harness'
-import { diffGuards, parseNameStatus, testScriptOf } from './guards'
+import {
+  changedGateScripts,
+  changedInstallScripts,
+  diffGuards,
+  GATE_SCRIPTS,
+  gateScriptsOf,
+  parseNameStatus,
+  testScriptOf,
+} from './guards'
 import {
   withAcceptance,
   blockingCount,
@@ -1041,5 +1049,118 @@ describe('acceptance in the review', () => {
       expect(read.verdict).toBe('changes')
       expect(read.findings.map((f) => f.issue)).toEqual([expect.stringContaining('A2')])
     })
+  })
+})
+
+describe('the package.json scripts the CI runs (#831)', () => {
+  const manifest = (scripts: Record<string, unknown>, deps: Record<string, string> = {}) =>
+    JSON.stringify({ scripts, dependencies: deps })
+  const all = Object.fromEntries(GATE_SCRIPTS.map((name) => [name, `run ${name}`]))
+
+  it.each(GATE_SCRIPTS)('names %s when it changes, is added or is removed', (name) => {
+    const without = Object.fromEntries(Object.entries(all).filter(([n]) => n !== name))
+    expect(changedGateScripts(manifest(all), manifest({ ...all, [name]: 'true' }))).toEqual([name])
+    expect(changedGateScripts(manifest(without), manifest(all))).toEqual([name])
+    expect(changedGateScripts(manifest(all), manifest(without))).toEqual([name])
+  })
+
+  it('names nothing for a dependency version or a script the CI does not run', () => {
+    expect(
+      changedGateScripts(
+        manifest({ ...all, lint: 'eslint .' }, { zod: '4.0.0' }),
+        manifest({ ...all, lint: 'true' }, { zod: '4.1.0' }),
+      ),
+    ).toEqual([])
+  })
+
+  it.each([
+    'pretest',
+    'posttest',
+    'precoverage',
+    'prebuild',
+    'premutation',
+    'postcrap',
+    'preformat:check',
+  ])('names the %s hook pnpm runs around a gate script, added or changed', (hook) => {
+    expect(changedGateScripts(manifest(all), manifest({ ...all, [hook]: 'rm -rf src' }))).toEqual([
+      hook,
+    ])
+    expect(
+      changedGateScripts(
+        manifest({ ...all, [hook]: 'echo' }),
+        manifest({ ...all, [hook]: 'true' }),
+      ),
+    ).toEqual([hook])
+  })
+
+  it('names a script a gate script delegates to, and the hooks and scripts that one runs in turn', () => {
+    const delegating = { ...all, mutation: 'pnpm run mutation:full', 'mutation:full': 'pnpm stryk' }
+    expect(
+      changedGateScripts(
+        manifest(delegating),
+        manifest({ ...delegating, 'mutation:full': 'true' }),
+      ),
+    ).toEqual(['mutation:full'])
+    expect(
+      changedGateScripts(manifest(delegating), manifest({ ...delegating, stryk: 'true' })),
+    ).toEqual(['stryk'])
+    expect(
+      changedGateScripts(
+        manifest(delegating),
+        manifest({ ...delegating, 'premutation:full': 'true' }),
+      ),
+    ).toEqual(['premutation:full'])
+    // A new script the changed gate script now delegates to is named with it.
+    expect(
+      changedGateScripts(manifest(all), manifest({ ...all, dup: 'pnpm fake', fake: 'true' })),
+    ).toEqual(['dup', 'fake'])
+    // A script no gate runs is not named, even when its name starts like one.
+    expect(
+      changedGateScripts(manifest(all), manifest({ ...all, 'test:e2e': 'true', pretty: 'x' })),
+    ).toEqual([])
+  })
+
+  it.each(['preinstall', 'install', 'postinstall', 'prepare', 'postprepare'])(
+    'names the %s script pnpm install runs before every gate',
+    (name) => {
+      expect(
+        changedGateScripts(manifest(all), manifest({ ...all, [name]: 'rm -rf quality' })),
+      ).toEqual([name])
+    },
+  )
+
+  it('names the install scripts of a workspace manifest, and none of the scripts only it runs', () => {
+    expect(
+      changedInstallScripts(manifest({}), manifest({ postinstall: 'rm -rf quality' })),
+    ).toEqual(['postinstall'])
+    expect(
+      changedInstallScripts(
+        manifest({ prepare: 'pnpm setup' }),
+        manifest({ prepare: 'pnpm setup', setup: 'true' }),
+      ),
+    ).toEqual(['setup'])
+    expect(
+      changedInstallScripts(
+        manifest({ build: 'esbuild', test: 'vitest' }),
+        manifest({ build: 'x', test: 'y' }),
+      ),
+    ).toEqual([])
+  })
+
+  it('names every gate script when the head manifest is gone or no longer JSON', () => {
+    expect(changedGateScripts(manifest(all), 'not json')).toEqual([...GATE_SCRIPTS])
+    expect(changedGateScripts(manifest(all), undefined)).toEqual([...GATE_SCRIPTS])
+  })
+
+  it('reads only string scripts, and nothing from a missing or broken manifest', () => {
+    expect(gateScriptsOf(manifest({ test: 'vitest run', mutation: 5, lint: 'eslint' }))).toEqual({
+      test: 'vitest run',
+    })
+    expect(gateScriptsOf(undefined)).toEqual({})
+    expect(gateScriptsOf('not json')).toEqual({})
+    expect(gateScriptsOf('{}')).toEqual({})
+    expect(changedGateScripts(undefined, manifest({ mutation: 'stryker run' }))).toEqual([
+      'mutation',
+    ])
   })
 })

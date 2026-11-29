@@ -14,6 +14,7 @@ const facts = (over: Partial<LineFacts> = {}): LineFacts => ({
   head: 'aaa',
   failures: 0,
   settled: true,
+  succeeded: true,
   ...over,
 })
 
@@ -28,6 +29,12 @@ describe('decideLine', () => {
 
   it('keeps the line stopped while the checks of the head still run', () => {
     expect(decideLine(facts({ incident: incident(), settled: false }))).toEqual({ kind: 'none' })
+  })
+
+  it('keeps the line stopped for a head on which no check succeeded, or none ran', () => {
+    expect(decideLine(facts({ incident: incident(), head: 'bbb', succeeded: false }))).toEqual({
+      kind: 'none',
+    })
   })
 
   it('runs the line again once every check of the head passed', () => {

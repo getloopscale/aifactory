@@ -22,6 +22,13 @@ import { ACCEPTANCE_HEADING, acceptanceSection, bodyHash, type Readiness } from 
  * by the readiness question.
  */
 
+/**
+ * A job whose time may still be copied: it has the time the order was decided from, is due and is held by
+ * nobody. A hold made after the queue was read leaves it at 'infinity', which no other job may take.
+ */
+const SOURCE_UNCHANGED = sql`date_trunc('milliseconds', src.available_at) = m.decided_to
+  and src.available_at <= now() and not (src.input ? 'heldFrom')`
+
 /** A job the scheduler may still change: due, held by nobody, never taken, of a task still in `intake`. */
 const MOVABLE = sql`loopzero_jobs.name = 'run-task' and loopzero_jobs.failed_at is null
   and loopzero_jobs.attempts = 0
@@ -51,23 +58,28 @@ export async function recordDecision(
  * Writes the time of each moved run, under `HOLD_LOCK`, the lock the coordinator's holds are made under, so a
  * hold and an order never interleave. One statement copies each time from the job that had it, so a swap reads
  * the times as they were and every time the queue had is kept. A job is written only while it still has the
- * time the order was decided from. Returns the jobs that were written.
+ * time the order was decided from, and only from a job that still has the time it gives (`SOURCE_UNCHANGED`): a
+ * placement whose source moved or was held is left for the next pass. Returns the jobs that were written.
  */
 export async function applyOrder(db: Database, moved: Placement[]): Promise<Set<string>> {
   if (moved.length === 0) return new Set()
   const pairs = sql.join(
-    moved.map((p) => sql`(${p.entry.jobId}, ${p.source}, ${p.from.toISOString()}::timestamptz)`),
+    moved.map(
+      (p) =>
+        sql`(${p.entry.jobId}, ${p.source}, ${p.from.toISOString()}::timestamptz, ${p.to.toISOString()}::timestamptz)`,
+    ),
     sql`, `,
   )
   return db.transaction(async (tx) => {
     await tx.execute(HOLD_LOCK)
     const written = await tx.execute<{ id: string }>(
       sql`update loopzero_jobs set available_at = src.available_at
-          from (values ${pairs}) as m(id, source, decided_from)
+          from (values ${pairs}) as m(id, source, decided_from, decided_to)
             join loopzero_jobs src on src.id = m.source
           where loopzero_jobs.id = m.id
             and date_trunc('milliseconds', loopzero_jobs.available_at) = m.decided_from
             and loopzero_jobs.available_at is distinct from src.available_at
+            and ${SOURCE_UNCHANGED}
             and ${MOVABLE}
           returning loopzero_jobs.id`,
     )
@@ -123,9 +135,78 @@ export const readinessQuestion = (readiness: Pick<Readiness, 'question' | 'missi
     : readiness.question
 
 /**
- * Holds back a task whose issue is not ready: its queued run is withdrawn, the question goes to the issue as
- * `factory/waiting.ts` asks one, and the task waits for the owner in `waiting`. All of it commits together,
- * with the question's id on the verdict, so a comment GitHub refused leaves the run queued. `poll-answers`
+ * How long a queued run is kept from every worker and pass while its question is posted. A process that stops
+ * in that window leaves the job with its time moved by this much: it becomes due again, and the next pass asks
+ * the question again (its verdict has no `questionId` yet).
+ */
+export const ASK_LEASE = sql`interval '10 minutes'`
+
+/** The job is the scheduler's while its question is posted: leased, never taken, not failed. */
+const ASKING = sql`loopzero_jobs.name = 'run-task' and loopzero_jobs.input ? 'askingFrom'
+  and loopzero_jobs.failed_at is null and loopzero_jobs.attempts = 0
+  and (loopzero_jobs.locked_until is null or loopzero_jobs.locked_until < now())`
+
+/**
+ * Claims the run for its question in one statement, so no lock is held while GitHub answers: a queued job the
+ * scheduler may still change is moved `ASK_LEASE` ahead, its time kept in its input as `askingFrom`, which
+ * keeps it from every worker and from the next pass; a run the caller holds is only checked to be in `intake`.
+ * A withdrawal of the issue still deletes the leased job and cancels the task meanwhile.
+ */
+async function claimRun(db: Pick<Database, 'execute'>, run: AskedRun): Promise<boolean> {
+  const claimed =
+    run.jobId === null
+      ? await db.execute(
+          sql`select 1 from task where task.id = ${run.taskId} and task.stage = 'intake'`,
+        )
+      : await db.execute(
+          sql`update loopzero_jobs set available_at = now() + ${ASK_LEASE},
+                input = loopzero_jobs.input || jsonb_build_object('askingFrom', loopzero_jobs.available_at::text)
+              where loopzero_jobs.id = ${run.jobId} and ${MOVABLE} returning id`,
+        )
+  return (claimed.rowCount ?? 0) > 0
+}
+
+/**
+ * Gives a claimed job back the time it had, when its question was not asked. A job the coordinator held while
+ * the question was posted keeps its hold, and gets the time back when the hold ends. A job that is gone (the task
+ * was withdrawn) stays gone.
+ */
+async function releaseRun(db: Pick<Database, 'execute'>, run: AskedRun): Promise<void> {
+  if (run.jobId === null) return
+  await db.execute(
+    sql`update loopzero_jobs set
+          available_at = case when loopzero_jobs.input ? 'heldFrom' then loopzero_jobs.available_at
+            else (loopzero_jobs.input->>'askingFrom')::timestamptz end,
+          input = case when loopzero_jobs.input ? 'heldFrom'
+            then (loopzero_jobs.input - 'askingFrom')
+              || jsonb_build_object('heldFrom', loopzero_jobs.input->>'askingFrom')
+            else loopzero_jobs.input - 'askingFrom' end
+        where loopzero_jobs.id = ${run.jobId} and ${ASKING}`,
+  )
+}
+
+/**
+ * Takes the claimed run for the hold, in the short transaction that records the question: the task is locked
+ * while it is still in `intake`, and a claimed queued job is withdrawn.
+ */
+async function takeClaimed(tx: Pick<Database, 'execute'>, run: AskedRun): Promise<boolean> {
+  const inIntake = await tx.execute(
+    sql`select 1 from task where task.id = ${run.taskId} and task.stage = 'intake' for update`,
+  )
+  if ((inIntake.rowCount ?? 0) === 0) return false
+  if (run.jobId === null) return true
+  const withdrawn = await tx.execute(
+    sql`delete from loopzero_jobs where loopzero_jobs.id = ${run.jobId} and ${ASKING} returning id`,
+  )
+  return (withdrawn.rowCount ?? 0) > 0
+}
+
+/**
+ * Holds back a task whose issue is not ready: its queued run is claimed, the question goes to the issue as
+ * `factory/waiting.ts` asks one, and then, in one short transaction, the run is withdrawn, the question stored
+ * with the comment's id, the task sent to `waiting` and the question's id put on the verdict. No transaction is
+ * open while GitHub answers (#827). A comment GitHub refused gives the run back its place and throws; a task
+ * withdrawn while the comment was posted stays cancelled, and the comment stays on its issue. `poll-answers`
  * reads the answer and queues the run again.
  */
 export async function askOwner(
@@ -142,15 +223,22 @@ export async function askOwner(
   if (allowed.kind !== 'action') return { asked: false, reason: allowed.reason }
   const { token } = await deps.github.installationToken(run.repository)
   const text = readinessQuestion(readiness)
-  return deps.db.transaction(async (tx) => {
-    if (!(await takeRun(tx, run))) return { asked: false, reason: notTaken(run) } as const
-    const commentId = await deps.api.commentOnIssue(
+  if (!(await claimRun(deps.db, run))) return { asked: false, reason: notTaken(run) }
+  let commentId: string
+  try {
+    commentId = await deps.api.commentOnIssue(
       run.repository,
       token,
       run.issueNumber,
       questionComment(run.taskId, text),
     )
-    const [asked] = await tx
+  } catch (error) {
+    await releaseRun(deps.db, run)
+    throw error
+  }
+  const asked = await deps.db.transaction(async (tx) => {
+    if (!(await takeClaimed(tx, run))) return undefined
+    const [stored] = await tx
       .insert(question)
       .values({ taskId: run.taskId, origin: 'readiness', body: text, commentId, costUsd: 0 })
       .returning({ id: question.id })
@@ -162,11 +250,14 @@ export async function askOwner(
     await tx
       .update(schedulerDecision)
       .set({
-        detail: sql`${schedulerDecision.detail} || jsonb_build_object('questionId', ${asked.id}::int)`,
+        detail: sql`${schedulerDecision.detail} || jsonb_build_object('questionId', ${stored.id}::int)`,
       })
       .where(eq(schedulerDecision.id, decisionId))
-    return { asked: true, questionId: asked.id } as const
+    return stored.id
   })
+  if (asked !== undefined) return { asked: true, questionId: asked }
+  await releaseRun(deps.db, run)
+  return { asked: false, reason: `${notTaken(run)}; comment ${commentId} stays on the issue` }
 }
 
 /**

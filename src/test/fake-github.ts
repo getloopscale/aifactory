@@ -250,9 +250,24 @@ export class FakeRepository {
     return this
   }
 
-  /** The files at a ref, looked up by the ref as given and then by the commit it names. */
+  /**
+   * The files at a ref, looked up by the ref as given, then by the commit it names, then by a branch whose head
+   * is that commit: a read at a pinned head sees what a test set on the branch.
+   */
   tree(ref: string): Map<string, string> | undefined {
-    return this.trees.get(ref) ?? this.trees.get(this.resolve(ref))
+    const sha = this.resolve(ref)
+    return (
+      this.trees.get(ref) ??
+      this.trees.get(sha) ??
+      this.branchesAt(sha)
+        .map((branch) => this.trees.get(branch))
+        .find(Boolean)
+    )
+  }
+
+  /** The branches whose head is the commit. */
+  private branchesAt(sha: string): string[] {
+    return [...this.heads].filter(([, head]) => head === sha).map(([branch]) => branch)
   }
 
   /** Sets the files a pull request changes, each with its patch. */
@@ -276,7 +291,7 @@ export class FakeRepository {
 
   /** What `head` changes since `base`: the comparison a test set, or the difference of the two trees. */
   changes(base: string, head: string): ChangedFile[] {
-    const set = this.comparisons.get(`${base}...${head}`)
+    const set = this.comparisons.get(`${base}...${head}`) ?? this.comparisonAt(base, head)
     if (set) return set
     const before = this.tree(base)
     const after = this.tree(head)
@@ -290,6 +305,16 @@ export class FakeRepository {
       if (!after.has(path)) changed.push({ path, status: 'removed' })
     }
     return changed
+  }
+
+  /** A comparison a test set between refs that name the same commits, as a branch and its pinned head do. */
+  private comparisonAt(base: string, head: string): ChangedFile[] | undefined {
+    const [from, to] = [this.resolve(base), this.resolve(head)]
+    for (const [key, files] of this.comparisons) {
+      const [b, h] = key.split('...')
+      if (this.resolve(b!) === from && this.resolve(h!) === to) return files
+    }
+    return undefined
   }
 
   /** Says how far the branch `head` is ahead of `base`, and when its head was committed. */
@@ -713,10 +738,15 @@ export class FakeGithub implements GithubApi {
       { method: 'openPullRequest', repo, token, args: [pull], failed: false },
       (r) => {
         const open = r.pulls.find(
-          (p) => p.state === 'open' && p.headRef === pull.head && p.headRepo === r.name,
+          (p) =>
+            p.state === 'open' &&
+            p.headRef === pull.head &&
+            p.headRepo === r.name &&
+            (pull.base === undefined || p.baseRef === pull.base),
         )
         if (open) {
-          return { number: open.number, url: open.url, draft: open.draft, title: open.title }
+          const { number, url, draft, title, baseRef, headRepo } = open
+          return { number, url, draft, title, baseRef, headRepo }
         }
         const made = r.pullRequest({
           headRef: pull.head,
@@ -725,7 +755,7 @@ export class FakeGithub implements GithubApi {
           body: pull.body,
           draft: pull.draft ?? false,
         })
-        return { number: made.number, url: made.url }
+        return { number: made.number, url: made.url, baseRef: made.baseRef, headRepo: r.name }
       },
     )
   }
@@ -811,11 +841,14 @@ export class FakeGithub implements GithubApi {
     )
   }
 
-  async findPullRequest(repo: string, token: string, head: string) {
+  async findPullRequest(repo: string, token: string, head: string, base?: string) {
     return this.call(
-      { method: 'findPullRequest', repo, token, args: [head], failed: false },
+      { method: 'findPullRequest', repo, token, args: [head, base], failed: false },
       (r) => {
-        const pull = r.pulls.filter((p) => p.headRef === head && p.headRepo === r.name).at(-1)
+        const pull = r.pulls
+          .filter((p) => p.headRef === head && p.headRepo === r.name)
+          .filter((p) => base === undefined || p.baseRef === base)
+          .at(-1)
         if (!pull) return undefined
         return {
           number: pull.number,
@@ -825,6 +858,8 @@ export class FakeGithub implements GithubApi {
           state: pull.state,
           merged: pull.merged,
           mergedAt: pull.mergedAt,
+          baseRef: pull.baseRef,
+          headRepo: pull.headRepo,
         }
       },
     )

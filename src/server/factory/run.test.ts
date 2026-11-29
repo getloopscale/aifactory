@@ -3,13 +3,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PgDialect } from 'drizzle-orm/pg-core'
+import type { SQL } from 'drizzle-orm'
 
 import { retryableFailure } from '../../shared/panel'
+import { FACTORY_REPOSITORY, heldForReview } from '../evals/cases'
 import { GET } from '../routes/panel/codex/login'
 
 import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
 import { FakeBackend, FakeSandbox } from './fake-sandbox'
 import { codexHarness } from './harness-codex'
+import { CONFLICT_NOTE_OPENING } from './merge-base'
 import { heldFor, Run } from './run'
 import { StageFailure } from './run-support'
 import { Preparation } from './sandbox-prepared'
@@ -226,6 +230,20 @@ describe('approved work the factory holds for its owner', () => {
     const held = heldFor([], ['stryker.config.json'])
     expect(held?.reason).not.toContain('evals:check')
     expect(held?.reason).toContain('stryker.config.json')
+  })
+
+  it('hands over a change to a script the CI runs for a reading (#831)', () => {
+    const held = heldFor(
+      [],
+      heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [
+        { manifest: 'package.json', scripts: ['mutation'] },
+      ]),
+    )
+    expect(held?.cause).toBe('agent_configuration')
+    expect(held?.reason).toContain(
+      'read the change to the quality gates (package.json ("mutation" scripts))',
+    )
+    expect(heldFor([], heldForReview(FACTORY_REPOSITORY, ['package.json']))).toBeUndefined()
   })
 
   it('holds nothing when neither changed', () => {
@@ -521,5 +539,125 @@ describe('a run waits for a sandbox slot (#405)', () => {
     expect(deleteSnapshot).toHaveBeenCalledWith('snap')
     // The token it held before the wait may be ending, so the restored session starts with one minted after it.
     expect((run.c as { token: string }).token).toBe('after-the-wait')
+  })
+})
+
+describe('the approval kept for a clean merge (#870)', () => {
+  const APPROVAL = {
+    id: 1,
+    round: 2,
+    reviewer: 'fake-reviewer',
+    verdict: 'approve',
+    summary: 'Looks right.',
+    findings: [{ severity: 'minor', file: 'a.ts', issue: 'naming' }],
+  }
+  const LENS = {
+    id: 2,
+    round: 2,
+    reviewer: 'lens:docs (fake-reviewer)',
+    verdict: 'changes',
+    summary: 'AGENTS.md is stale.',
+    findings: [{ severity: 'major', file: 'AGENTS.md', issue: 'stale table' }],
+  }
+
+  it('copies the last review a lens did not write, rendered from the query itself', async () => {
+    const inserted: Record<string, unknown>[] = []
+    const dialect = new PgDialect()
+    const query = {
+      from: () => query,
+      where: (cond: SQL) => {
+        const { sql } = dialect.sqlToQuery(cond)
+        // The rows the condition keeps, newest first, as Postgres would read them.
+        const kept = [LENS, APPROVAL].filter(
+          (r) => !sql.includes('not like') || !r.reviewer.startsWith('lens:'),
+        )
+        return { orderBy: () => ({ limit: async () => kept.slice(0, 1) }) }
+      },
+    }
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = {
+      taskId: 7,
+      repo: { baseBranch: 'workspace' },
+      deps: {
+        db: {
+          select: () => query,
+          insert: () => ({
+            values: async (row: Record<string, unknown>) => void inserted.push(row),
+          }),
+        },
+      },
+    }
+
+    await (
+      run as unknown as { keepApprovalForMerge: (a: string, m: string, h: string) => Promise<void> }
+    ).keepApprovalForMerge('a'.repeat(40), 'b'.repeat(40), 'c'.repeat(40))
+
+    expect(inserted).toHaveLength(1)
+    expect(inserted[0]).toMatchObject({
+      taskId: 7,
+      round: 2,
+      sha: 'b'.repeat(40),
+      reviewer: 'fake-reviewer',
+      verdict: 'approve',
+      findings: APPROVAL.findings,
+    })
+    expect(inserted[0].summary).toContain('Looks right.')
+    expect(inserted[0].summary).not.toContain('AGENTS.md is stale.')
+  })
+})
+
+describe('a conflict send-back whose GitHub token is renewed (#869)', () => {
+  afterEach(() => vi.useRealTimers())
+
+  it('calls the GitHub API with the renewed token and keeps the files in conflict in its feedback', async () => {
+    vi.useFakeTimers()
+    const backend = new FakeBackend((command) =>
+      command.includes('merge-tree')
+        ? { exitCode: 1, stdout: 'tree\0src/a.ts\0docs/b.md\0' }
+        : undefined,
+    )
+    const tokens: string[] = []
+    const c = {
+      deps: { github: { installationToken: async () => ({ token: 'github-2' }) } },
+      row: { repository: 'o/r' },
+      repo: {},
+      branch: 'factory/7',
+      taskId: 1,
+      token: 'github-1',
+      continuation: { feedback: `${CONFLICT_NOTE_OPENING}workspace.` },
+      api: {
+        branchAhead: async (_repo: string, token: string) => {
+          tokens.push(token)
+          return { aheadBy: 1 }
+        },
+        reopenPullRequest: async (_repo: string, token: string) => void tokens.push(token),
+      },
+    }
+    const statics = Run as unknown as {
+      withCredentials: (c: unknown, s: unknown, e: EgressRule[]) => unknown
+      withConflictFiles: (
+        c: unknown,
+        b: unknown,
+        dir: string,
+        sha: string,
+      ) => Promise<{ continuation: { feedback: string } }>
+    }
+    // The renewal starts on the context before the conflict files are read, as `prepare` does.
+    statics.withCredentials(c, { backend, stop: async () => {}, updateEgress: async () => {} }, [
+      githubEgress('github-1'),
+    ])
+    const told = await statics.withConflictFiles(c, backend, '/work/repo', 'b'.repeat(40))
+    expect(told.continuation.feedback).toContain('src/a.ts')
+    expect(told.continuation.feedback).toContain('docs/b.md')
+
+    await vi.advanceTimersByTimeAsync(CREDENTIAL_RENEWAL_MS)
+
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    run.c = told
+    run.recordedPullRequest = async () => ({ state: 'closed', merged: false, number: 3, url: 'u' })
+    await (
+      run as unknown as { reopenedOrEmpty: (sha: string) => Promise<unknown> }
+    ).reopenedOrEmpty('a'.repeat(40))
+    expect(tokens).toEqual(['github-2', 'github-2'])
   })
 })

@@ -30,8 +30,26 @@ describe('a pull request on the fake GitHub', () => {
     const first = await open(github, true)
     const second = await open(github)
 
-    expect(first).toEqual({ number: 1, url: 'https://github.com/paulo/app/pull/1' })
+    expect(first).toEqual({
+      number: 1,
+      url: 'https://github.com/paulo/app/pull/1',
+      baseRef: 'workspace',
+      headRepo: REPO,
+    })
     expect(second).toEqual({ ...first, draft: true, title: 'Add truncate' })
+  })
+
+  it('looks an open pull request up by its base too: one of the same head into another base is not it', async () => {
+    const { github, repo } = withPullRequest()
+    repo.pullRequest({ number: 3, headRef: 'factory/7', baseRef: 'develop' })
+
+    const found = await open(github)
+
+    expect(found).toMatchObject({ baseRef: 'workspace', headRepo: REPO })
+    expect(found.number).not.toBe(3)
+    expect(
+      await github.openPullRequest(REPO, 't', { head: 'factory/7', title: 'T', body: '' }),
+    ).toMatchObject({ number: 3, baseRef: 'develop' })
   })
 
   it('merges pinned to its head: the base moves to the merge commit and the pull request closes', async () => {
@@ -287,6 +305,23 @@ describe('the state the fake GitHub holds', () => {
     ])
   })
 
+  it('reads the trees and comparisons a test set on a branch at the commit its head names', async () => {
+    const github = new FakeGithub()
+    const head = 'c'.repeat(40)
+    github
+      .repo(REPO)
+      .prepare()
+      .files('develop', { '.changeset/config.json': '{}' })
+      .compare('main', 'develop', [{ path: '.changeset/brave-fox.md', status: 'added' }])
+
+    expect(await github.listDirectory(REPO, 't', '.changeset', head)).toEqual(['config.json'])
+    expect(await github.changedFiles(REPO, 't', 'main', head)).toEqual([
+      { path: '.changeset/brave-fox.md', status: 'added' },
+    ])
+    expect(await github.listDirectory(REPO, 't', '.changeset', 'd'.repeat(40))).toBeUndefined()
+    expect(await github.changedFiles(REPO, 't', 'main', 'd'.repeat(40))).toEqual([])
+  })
+
   it('reports the checks of a commit both ways, with a skipped run counted as passing', async () => {
     const github = new FakeGithub()
     github
@@ -359,6 +394,12 @@ describe('the state the fake GitHub holds', () => {
       state: 'open',
     })
     expect(await github.findPullRequest(REPO, 't', 'nothing')).toBeUndefined()
+    expect(await github.findPullRequest(REPO, 't', 'develop', 'main')).toMatchObject({
+      number: 6,
+      baseRef: 'main',
+      headRepo: REPO,
+    })
+    expect(await github.findPullRequest(REPO, 't', 'develop', 'workspace')).toBeUndefined()
     expect(await github.openPullRequestsBetween(REPO, 't', 'main', 'workspace')).toMatchObject([
       { number: 7, headRef: 'main', baseRef: 'workspace', headRepo: undefined },
     ])
