@@ -78,6 +78,7 @@ import { BlockedByOpenIssues, blockersNamed, unavailableNamed } from './blockers
 import { BLOCKED_NO_CHANGE, HELD_FOR_A_PERSON, NO_CHANGE, NO_PULL_REQUEST } from './failure-reasons'
 import {
   diffFacts,
+  fetchIntegration,
   type IntegrationRemote,
   reviewBase,
   samePatch,
@@ -2152,10 +2153,7 @@ export class Run {
   private async mergedBeforeIntegration(sha: string, attempt: number): Promise<string> {
     const { backend } = this
     const extra = this.c.repo.integrationChecks ?? []
-    const network = await this.network()
-    await this.online(() =>
-      must(backend, `${network} fetch origin ${integrationBranch(this.c.repo)}`),
-    )
+    await fetchIntegration(backend, this.repoDir, this.integrationRemote)
     const head = (await must(backend, `git -C ${this.repoDir} rev-parse FETCH_HEAD`)).stdout.trim()
     const held = await backend.execute(
       `git -C ${this.repoDir} merge-base --is-ancestor ${head} ${sha}`,
