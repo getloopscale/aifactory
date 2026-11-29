@@ -243,6 +243,9 @@ describe('diffFacts', () => {
       await after({ ...before, prettier: { semi: true }, packageManager: 'pnpm@10.0.0' }),
     ).toEqual([{ manifest: 'package.json', scripts: [], keys: ['prettier', 'packageManager'] }])
     expect(await after({ ...before, dependencies: { zod: '4.1.0' } })).toEqual([])
+    expect(await after({ ...before, resolutions: { zod: '4.1.0' } })).toEqual([
+      { manifest: 'package.json', scripts: [], keys: ['resolutions'] },
+    ])
     // The same overrides in another order are the same configuration.
     expect(await after({ ...before, pnpm: { overrides: { b: '2', a: '1' } } })).toEqual([])
   })

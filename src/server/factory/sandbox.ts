@@ -22,6 +22,12 @@ export type SandboxOwner =
 /** A sandbox as the provider lists it: what it was created with, and when. */
 export type ListedSandbox = { id: string; startedAt: Date; metadata: Record<string, string> }
 
+/**
+ * A snapshot the provider holds. A provider that does not say when it was taken or how large it is (E2B) leaves
+ * `createdAt` or `sizeBytes` out, rather than inventing one.
+ */
+export type ListedSnapshot = { id: string; createdAt?: Date; sizeBytes?: number }
+
 /** The images a repository may choose between. */
 export type SandboxImage = 'default' | 'browser'
 
@@ -142,7 +148,7 @@ export interface IsolatedSandboxProvider {
   /** Frees a snapshot, which costs storage until it is deleted or expires. */
   deleteSnapshot?(snapshotId: string): Promise<void>
   /** The snapshots that still exist, so the supervisor can find ones nothing needs. */
-  listSnapshots?(): Promise<{ id: string; createdAt: Date; sizeBytes: number }[]>
+  listSnapshots?(): Promise<ListedSnapshot[]>
   /** Every sandbox the account has up, whoever created it, so the supervisor can stop the ones nobody owns. */
   listSandboxes?(): Promise<ListedSandbox[]>
   /** Stops a sandbox by id. */

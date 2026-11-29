@@ -7,6 +7,8 @@ import { CHANGESET_CHECK_SCRIPT } from '../factory/changeset-check'
 import { CHANGESET_CHECK_PATH, withChangesetCheck } from '../factory/changesets'
 import { FakeSandbox, type Reply } from '../factory/fake-sandbox'
 import type { CodingHarness, HarnessInput, HarnessResult } from '../factory/harness'
+import { parseClaudeResult } from '../factory/harness-claude'
+import { parseCodexResult } from '../factory/harness-codex'
 
 import type { EvalCase } from './cases'
 import { failedForEnvironment, type CaseResult } from './compare'
@@ -1838,54 +1840,56 @@ describe('runCase timing (#711)', () => {
     expect(failedForEnvironment(result)).toBe(true)
   })
 
-  it('records the environment as the cause of an agent pass its provider refused', async () => {
-    const result = await runCase(
-      deps(
-        sandbox(),
-        agent(
-          'builder',
-          planned({
-            ok: false,
-            summary: '429 usage limit exceeded',
-            quota: { message: '429 usage limit exceeded' },
-          }),
-        ),
-        agent('reviewer', []),
-      ),
-      evalCase,
+  const claude = (exitCode: number, result: string, status?: number) =>
+    parseClaudeResult(
+      exitCode,
+      JSON.stringify({ type: 'result', is_error: true, result, api_error_status: status ?? null }),
+      '',
     )
+  const codex = (exitCode: number, message: string) =>
+    parseCodexResult(exitCode, JSON.stringify({ type: 'turn.failed', error: { message } }), '')
+  const casePass = (pass: HarnessResult) =>
+    runCase(deps(sandbox(), agent('builder', planned(pass)), agent('reviewer', [])), evalCase)
 
-    expect(result).toMatchObject({ passed: false, cause: 'environment' })
-    expect(failedForEnvironment(result)).toBe(true)
-  })
-
-  it('records the environment as the cause of an agent pass whose login its provider refused', async () => {
-    const result = await runCase(
-      deps(
-        sandbox(),
-        agent('builder', planned({ ok: false, summary: 'stopped', unauthorized: true })),
-        agent('reviewer', []),
-      ),
-      evalCase,
-    )
+  it.each([
+    ['a Claude quota', claude(1, "You've hit your limit · resets 3pm", 429)],
+    ['a Claude login', claude(1, 'Invalid bearer token', 401)],
+    ['a Claude overload', claude(1, 'API Error: Overloaded', 529)],
+    ['a Claude 5xx', claude(1, 'API Error: Internal server error', 500)],
+    ['a Claude process killed for memory', parseClaudeResult(137, '', 'Killed')],
+    ['a Codex quota', codex(1, 'You’ve hit your usage limit. Try again at 5 PM.')],
+    ['a Codex login', codex(1, 'unexpected status 401 Unauthorized: {"code":"token_expired"}')],
+    ['a Codex 5xx', codex(1, 'exceeded retry limit, last status: 502 Bad Gateway')],
+    ['a dropped Codex stream', codex(1, 'stream disconnected before completion: socket hang up')],
+  ])('records the environment as the cause of %s, so the suite runs it again (#1045)', async (_n, pass) => {
+    const result = await casePass(pass)
 
     expect(result).toMatchObject({ passed: false, cause: 'environment' })
     expect(failedForEnvironment(result)).toBe(true)
   })
 
   it.each([
+    ['a Claude pass that says the context limit was reached', claude(1, 'context limit reached')],
+    ['a Codex pass that says the context limit was reached', codex(1, 'context limit reached')],
+    ['a Claude pass cut at its limit with a 429', claude(124, 'usage limit reached', 429)],
+    ['a Claude pass cut at its limit', parseClaudeResult(124, '', 'fetch failed: socket hang up')],
+    ['a Codex pass cut at its limit', parseCodexResult(124, '', 'socket hang up')],
+  ])('measures %s as a failure of the case (#954, #1045)', async (_n, pass) => {
+    const result = await casePass(pass)
+
+    expect(result).toMatchObject({ passed: false })
+    expect(result.reason).toMatch(/^the agent did not finish: /)
+    expect(result.cause).toBeUndefined()
+    expect(failedForEnvironment(result)).toBe(false)
+  })
+
+  it.each([
     ['the socket test fails on the heap', {}],
     ['429 usage limit exceeded', {}],
     ['fetch failed: socket hang up', { timedOut: true }],
+    ['usage limit', { timedOut: true, quota: { message: 'usage limit' } }],
   ])('records no cause for an agent pass that did not finish, whatever it said: %s (#954)', async (summary, more) => {
-    const result = await runCase(
-      deps(
-        sandbox(),
-        agent('builder', planned({ ok: false, summary, ...more })),
-        agent('reviewer', []),
-      ),
-      evalCase,
-    )
+    const result = await casePass({ ok: false, summary, ...more })
 
     expect(result).toMatchObject({ passed: false, reason: `the agent did not finish: ${summary}` })
     expect(result.cause).toBeUndefined()

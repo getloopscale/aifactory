@@ -55,6 +55,7 @@ import {
   type CodingHarness,
   type HarnessInput,
   type HarnessResult,
+  providerRefusal,
 } from '../factory/harness'
 import {
   blockingCount,
@@ -150,11 +151,12 @@ function ensureLive(signal: AbortSignal | undefined): void {
 }
 
 /**
- * Whether the harness reported, as data, that the provider refused the pass: its quota ran out or it refused the login.
- * A cut at the time limit is not: an agent that runs out of time is a failure of the case (#954).
+ * Whether the harness reported, from its own error status, that the provider refused or failed the pass (its quota,
+ * the login, an error of its own), the same field `Run` reads. A cut at the time limit is not, whatever the provider
+ * also said: an agent that runs out of time is a failure of the case (#954, #1045).
  */
 const refusedByProvider = (result: HarnessResult): boolean =>
-  result.quota !== undefined || result.unauthorized === true
+  result.timedOut !== true && providerRefusal(result) !== undefined
 
 /**
  * The steps a case finished, timed one after another from the case's start (#711). A step that throws still took its
@@ -210,6 +212,9 @@ export class CaseClock {
  * - `heldFor`: approved work the factory hands over instead of integrating ends here as approved.
  * - `Run.verify` refuses a checkout that is not the pushed commit or is dirty, and decides by `gate` over the stored
  *   checks; a case commits what is left and decides by `failingChecks` on this round alone.
+ * - The knowledge feed is always opened: a case has no issue author or repository visibility, so it never asks
+ *   `knowledgeAllowed`, and a case from a stranger's issue of a public repository reads the base a `Run` on it
+ *   would not (#843, #933).
  */
 class CaseRun {
   /** The last review that asked for changes: the next round starts from its findings. */
