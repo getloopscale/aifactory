@@ -111,7 +111,13 @@ import {
 } from './change-plan'
 import { restoreSession, saveSession, SESSION_ROLES, type SessionRole } from './agent-session'
 import type { ScriptChange } from './guards'
-import { buildPrompt, type Clarification, type CodingHarness, type HarnessResult } from './harness'
+import {
+  buildPrompt,
+  type Clarification,
+  type CodingHarness,
+  type HarnessResult,
+  providerRefusal,
+} from './harness'
 import {
   blockingCount,
   notResolvedPrompt,
@@ -818,7 +824,7 @@ export class Run {
         this.transcript.sink(transcriptRole(role), attempt),
         liveFor(db, taskId, role),
       )
-      if (result.unauthorized && who.reauthorize) {
+      if (providerRefusal(result) === 'unauthorized' && who.reauthorize) {
         await this.transcript.drain()
         result = await this.afterRefusal(who, role, attempt, call)
       }
@@ -867,7 +873,8 @@ export class Run {
     })
     await this.keepSession(who, role, result)
     // A builder cut at its limit goes on to `failUnfinished`, which keeps what it wrote before the quota is told.
-    if (result.quota && !(role === 'builder' && result.timedOut)) throw this.quotaStop(who, result)
+    if (providerRefusal(result) === 'quota' && !(role === 'builder' && result.timedOut))
+      throw this.quotaStop(who, result)
     return result
   }
 
@@ -931,7 +938,7 @@ export class Run {
       this.transcript!.sink(transcriptRole(role), attempt),
       liveFor(this.c.deps.db, this.c.taskId, role),
     )
-    if (again.unauthorized) {
+    if (providerRefusal(again) === 'unauthorized') {
       const now = rules[at]?.headers?.authorization?.replace(/^Bearer /, '')
       if (now) await who.markRefused?.(now).catch(() => {})
       throw new StageFailure(
