@@ -59,6 +59,8 @@ export type Decision = {
   by?: 'unblocker'
   /** A `wait` after the first one: nothing is recorded, since the first says since when. */
   quiet?: true
+  /** `MAX_APPLIED` escalated it: the task used its budget, so the unblocker is not asked for another action. */
+  limit?: 'family'
 }
 
 /**
@@ -428,9 +430,12 @@ export function decide(
   )
   if (family !== undefined && applied.length >= MAX_APPLIED) {
     const tried = applied.map((r) => `${r.action} for ${r.exceptionKind} on ${short(r.headSha)}`)
-    return escalate(
-      `the coordinator already applied ${tried.join(', ')} on this task: a person decides what comes next`,
-    )
+    return {
+      ...escalate(
+        `the coordinator already applied ${tried.join(', ')} on this task: a person decides what comes next`,
+      ),
+      limit: 'family',
+    }
   }
   const byKind = BY_KIND[exception.kind]
   if (byKind) return byKind(exception, { recorded, now })

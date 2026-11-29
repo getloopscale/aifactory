@@ -88,7 +88,8 @@ export function unblockMessage(
 
 /**
  * What an escalation becomes once the unblocker investigated it. Anything but a task exception that escalates
- * passes through; a read or a model call that throws is kept as the decision's `failure`.
+ * passes through, and so does an escalation of `MAX_APPLIED`: the task used its budget, and a person decides. A read
+ * or a model call that throws is kept as the decision's `failure`.
  */
 export async function unblock(
   deps: UnblockDeps,
@@ -96,7 +97,12 @@ export async function unblock(
   decision: Decision,
   recorded: RecordedAction[],
 ): Promise<Decision> {
-  if (!deps.unblocker || decision.action !== 'escalate' || NOT_THE_UNBLOCKERS.has(exception.kind)) {
+  if (
+    !deps.unblocker ||
+    decision.action !== 'escalate' ||
+    decision.limit === 'family' ||
+    NOT_THE_UNBLOCKERS.has(exception.kind)
+  ) {
     return decision
   }
   let answer: { response: string; cost: number }
