@@ -915,11 +915,15 @@ describe('actions', () => {
         expect(await refusals({}, (id) => retryAutomatically(deps(), id))).toEqual(
           inEvery(except('failed', 'done'), no),
         )
-        for (const fields of [{ mergedSha: 'm' }, { resolvedSha: 'r' }]) {
-          expect(await refusals(fields, (id) => retryAutomatically(deps(), id))).toEqual(
-            inEvery(except('failed'), no),
-          )
-        }
+        expect(
+          await refusals({ resolvedSha: 'r' }, (id) => retryAutomatically(deps(), id)),
+        ).toEqual(inEvery(except('failed'), no))
+        // A failure after the merge: the work is integrated, so it is not run again (#797).
+        expect(await refusals({ mergedSha: 'm' }, (id) => retryAutomatically(deps(), id))).toEqual({
+          ...inEvery(except('failed'), no),
+          failed:
+            'this work is already integrated, so it does not run again on its own: open a new job for what should change',
+        })
       })
 
       it('send back on its own', async () => {

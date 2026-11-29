@@ -334,6 +334,15 @@ describe('what the factory does on its own', () => {
     expect(elsewhere('retry_due')).toEqual([refused(alone)])
   })
 
+  it('does not run again on its own a failed task whose work was already merged', () => {
+    expect(outcome({ stage: 'failed', mergedSha: 'm' }, 'retry_due')).toEqual(
+      refused(
+        'this work is already integrated, so it does not run again on its own: open a new job for what should change',
+      ),
+    )
+    expect(outcome({ stage: 'failed', mergedSha: null }, 'retry_due')).toEqual(act('start_over'))
+  })
+
   it('runs again a done task whose pull request conflicts, unless it was merged or resolved', () => {
     expect(acting('conflict_rerun')).toEqual({ done: 'start_over' })
     expect(elsewhere('conflict_rerun')).toEqual([refused(alone)])

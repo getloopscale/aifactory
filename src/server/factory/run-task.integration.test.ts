@@ -1108,7 +1108,9 @@ describe('runTask', () => {
     expect(retryableFailure(last!.detail as Record<string, unknown>)).toBe('environment')
   })
 
-  it('fails as an environment failure when GitHub answers 502 deleting the merged branch', async () => {
+  // The work is in the integration branch once the merge is saved: a 5xx after it ends the task done with the
+  // error, and no automatic retry runs the integrated work again (#797).
+  it('ends done with the merge and the error when GitHub answers 502 deleting the merged branch, and runs nothing again', async () => {
     const id = await seedTask()
     githubApi.fail(
       'deleteBranch',
@@ -1117,17 +1119,40 @@ describe('runTask', () => {
 
     const result = await runTask(deps(new FakeSandbox(changed())), id)
 
-    expect(result).toMatchObject({ status: 'failed' })
+    expect(result).toMatchObject({ status: 'done' })
+    const [row] = await getDb().select().from(task).where(eq(task.id, id))
+    expect(row.stage).toBe('done')
+    expect(row.mergedSha).not.toBeNull()
     const [last] = await getDb()
       .select()
       .from(stageEvent)
       .where(eq(stageEvent.taskId, id))
       .orderBy(desc(stageEvent.id))
       .limit(1)
-    expect(retryableFailure(last!.detail as Record<string, unknown>)).toBe('environment')
+    expect(last!.stage).toBe('done')
+    expect(last!.detail).toMatchObject({
+      mergedSha: row.mergedSha,
+      deliveryError: expect.stringContaining('GitHub answered 502 deleting factory/7'),
+    })
+
+    const queued: unknown[] = []
+    const retried = await runDueRetries(
+      {
+        db: getDb(),
+        github,
+        api: githubApi,
+        enqueueResume: async () => {},
+        deleteSnapshot: async () => {},
+        inTransaction: (work) =>
+          getDb().transaction((tx) => work(tx as never, async (input) => void queued.push(input))),
+      },
+      { limit: 5, now: new Date(Date.now() + 24 * 3600_000) },
+    )
+    expect(retried).toEqual({ started: 0, skipped: 0, waiting: 0 })
+    expect(queued).toEqual([])
   })
 
-  it('fails as an environment failure when GitHub answers 5xx handing the work over', async () => {
+  it('ends done with the merge and the error when GitHub answers 5xx creating the pre-release', async () => {
     const id = await seedTask()
     githubApi.fail(
       'createRelease',
@@ -1136,15 +1161,18 @@ describe('runTask', () => {
 
     const result = await runTask(deps(new FakeSandbox(changed())), id)
 
-    expect(result).toMatchObject({ status: 'failed' })
+    expect(result).toMatchObject({ status: 'done' })
+    const [row] = await getDb().select().from(task).where(eq(task.id, id))
+    expect(row.stage).toBe('done')
+    expect(row.mergedSha).not.toBeNull()
     const [last] = await getDb()
       .select()
       .from(stageEvent)
       .where(eq(stageEvent.taskId, id))
       .orderBy(desc(stageEvent.id))
       .limit(1)
-    expect(last!.stage).toBe('failed')
-    expect(retryableFailure(last!.detail as Record<string, unknown>)).toBe('environment')
+    expect(last!.stage).toBe('done')
+    expect(last!.detail).toMatchObject({ deliveryError: expect.stringContaining('502') })
   })
 
   it('gives the firewall the credentials and the sandbox none of them', async () => {
