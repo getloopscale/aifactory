@@ -132,7 +132,10 @@ describe('the workspace of a pull request', () => {
       expect(rules).toContainEqual(githubEgress('ghs_push'))
     }
     expect(at(/ push /)).toHaveLength(1)
-    for (const rules of at(/ (add|commit) /)) expect(attachesGithubCredential(rules)).toBe(false)
+    // Every other command, git or not, runs with the credential off: the merge base, the diff, the commit.
+    const others = sandbox.ran.filter(({ command }) => !/ (fetch|push) /.test(command))
+    expect(others.some(({ command }) => / (merge-base|commit) /.test(command))).toBe(true)
+    for (const { egress } of others) expect(attachesGithubCredential(egress)).toBe(false)
     expect(sandbox.inForce).toEqual([{ domain: 'github.com' }, { domain: 'api.example.com' }])
   })
 
