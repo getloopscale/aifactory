@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { Decision, RecordedAction } from './decide'
+import { decide, MAX_APPLIED, type Decision, type RecordedAction } from './decide'
 import type { TaskException } from './exceptions'
 import { MAX_UNBLOCKER_APPLIED, parseUnblock, unblockDecision } from './unblock'
 import { unblock, unblockMessage, UNBLOCKER_SPEC, type UnblockDeps } from './unblocker'
@@ -129,20 +129,34 @@ describe('unblockDecision', () => {
     expect(d.reason).toContain('credentials')
   })
 
-  it('stops at three applied unblocker actions on the head', () => {
-    const applied: RecordedAction[] = Array.from({ length: MAX_UNBLOCKER_APPLIED }, () => ({
+  it('stops at three applied unblocker actions on the task, whatever their heads', () => {
+    const applied: RecordedAction[] = ['a@1', 'b@2', 'c@3'].map((headSha) => ({
       exceptionKind: 'failure',
-      headSha: 'abcdef1234',
+      headSha,
       action: 'send_back',
       outcome: 'applied',
       by: 'unblocker',
     }))
-    expect(run({ action: 'rerun_checks', reason: 'r' }, applied).action).toBe('escalate')
+    expect(MAX_UNBLOCKER_APPLIED).toBe(3)
+    const d = run({ action: 'rerun_checks', reason: 'r' }, applied)
+    expect(d).toMatchObject({ action: 'escalate', by: 'unblocker' })
+    expect(d.reason).toContain('already applied 3 actions on this task')
     expect(run({ action: 'rerun_checks', reason: 'r' }, applied.slice(1)).action).toBe(
       'rerun_checks',
     )
-    const other = applied.map((r) => ({ ...r, headSha: 'other' }))
-    expect(run({ action: 'rerun_checks', reason: 'r' }, other).action).toBe('rerun_checks')
+  })
+
+  it('counts only the applied actions of the unblocker', () => {
+    const base = { exceptionKind: 'failure', headSha: 'h', action: 'send_back' } as const
+    const others: RecordedAction[] = [
+      { ...base, outcome: 'applied' },
+      { ...base, outcome: 'applied' },
+      { ...base, outcome: 'applied' },
+      { ...base, outcome: 'trial', by: 'unblocker' },
+      { ...base, outcome: 'failed', by: 'unblocker' },
+      { ...base, outcome: 'applied', by: 'unblocker' },
+    ]
+    expect(run({ action: 'rerun_checks', reason: 'r' }, others).action).toBe('rerun_checks')
   })
 })
 
@@ -193,6 +207,29 @@ describe('unblock', () => {
       expect(d).toBe(escalation)
     },
   )
+
+  it('does not ask the unblocker when MAX_APPLIED escalated', async () => {
+    let asked = 0
+    const unblocker = async () => {
+      asked += 1
+      return { response: '{"action":"rerun_checks","reason":"r"}', cost: 0.2 }
+    }
+    const tried: RecordedAction[] = Array.from({ length: MAX_APPLIED }, (_, i) => ({
+      exceptionKind: 'checks_red',
+      headSha: `h${i}`,
+      action: 'send_back',
+      outcome: 'applied',
+    }))
+    const red = exception({ kind: 'checks_red' })
+    const limited = decide(red, tried)
+    expect(limited).toMatchObject({ action: 'escalate', limit: 'family' })
+    expect(await unblock(deps(unblocker), red, limited, tried)).toBe(limited)
+    expect(asked).toBe(0)
+    // Another escalation still goes to it.
+    const d = await unblock(deps(unblocker), exception(), escalation, [])
+    expect(d.action).toBe('rerun_checks')
+    expect(asked).toBe(1)
+  })
 
   it('turns the answer into an action, with what it cost', async () => {
     const d = await unblock(
