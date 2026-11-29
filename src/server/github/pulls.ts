@@ -156,7 +156,14 @@ export type PullRequestDetail = {
   autoMerge: boolean
   /** GitHub's word for whether it can merge: `dirty` is a conflict with the base. */
   mergeableState: string
+  /** Whether it is a draft, which GitHub never merges. A reader that does not say is not known to be one. */
+  draft?: boolean
+  /** Who merged it, for a merged one GitHub names a merger of: an App merges as its `<slug>[bot]` user. */
+  mergedBy?: PullRequestMerger
 }
+
+/** The account GitHub says merged a pull request. `id` is what tells the factory's App, never `login`. */
+export type PullRequestMerger = { login: string; id: number; type: string }
 
 /**
  * One check on a commit, a check run or a commit status, reduced to what decides a merge. A skipped or
@@ -360,6 +367,8 @@ export type GithubApi = {
   enableAutoMerge(repo: string, token: string, number: number, sha: string): Promise<void>
   /** Takes a draft pull request out of draft and gives it `title`. Throws when GitHub will not. */
   markReadyForReview(repo: string, token: string, number: number, title: string): Promise<void>
+  /** Makes an open pull request a draft again, so nothing merges it. Throws when GitHub will not. */
+  convertToDraft(repo: string, token: string, number: number): Promise<void>
   disableAutoMerge(repo: string, token: string, number: number): Promise<void>
   /** Reopens a closed pull request; GitHub then moves its head to the branch's. Throws when GitHub will not. */
   reopenPullRequest(repo: string, token: string, number: number): Promise<void>
@@ -1222,6 +1231,8 @@ export function createGithubApi(
         head: { sha: string }
         auto_merge: object | null
         mergeable_state: string
+        draft?: boolean
+        merged_by?: { login: string; id: number; type: string } | null
       }
       return {
         number: pr.number,
@@ -1234,6 +1245,16 @@ export function createGithubApi(
         headSha: pr.head.sha,
         autoMerge: pr.auto_merge !== null,
         mergeableState: pr.mergeable_state,
+        draft: pr.draft ?? false,
+        ...(pr.merged && pr.merged_by
+          ? {
+              mergedBy: {
+                login: pr.merged_by.login,
+                id: pr.merged_by.id,
+                type: pr.merged_by.type,
+              },
+            }
+          : {}),
       }
     },
 
@@ -1261,6 +1282,19 @@ export function createGithubApi(
         throw new Error(
           `GitHub would not mark ${repo}#${number} ready for review: ${answer.why}. A draft pull request cannot be merged: mark it ready for review by hand, or let the GitHub App write pull requests.`,
         )
+      }
+    },
+
+    // GraphQL only, like taking it out of draft.
+    async convertToDraft(repo, token, number) {
+      const answer = await onPullRequest(
+        repo,
+        token,
+        number,
+        'mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { number } } }',
+      )
+      if (answer.why) {
+        throw new Error(`GitHub would not make ${repo}#${number} a draft: ${answer.why}`)
       }
     },
 

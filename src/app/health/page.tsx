@@ -27,13 +27,15 @@ import { useResource } from '../lib/live'
 type Action = 'retry' | 'resume' | 'delete_snapshot' | 'mark_revert_unknown'
 
 /** The kinds of finding a person resolves from the panel. */
-type Actionable = Exclude<FindingView['subject'], 'back_merge' | 'queue'>
+type Linked = 'back_merge' | 'handoff_merge'
+type Actionable = Exclude<FindingView['subject'], Linked | 'queue'>
 
 /**
  * What a person does about each kind of finding; the words come from the dictionary. A stalled queue has
  * nothing to do from here: its detail says what holds it. A back-merge that
  * conflicts is resolved on GitHub, so its finding links there and has no button: the factory clears it once
- * the conflict is gone.
+ * the conflict is gone. Work held for a person that GitHub merged on someone else's account is read there too:
+ * its finding links to the pull request.
  */
 const ACTION: Record<Actionable, Action> = {
   run: 'retry',
@@ -43,8 +45,11 @@ const ACTION: Record<Actionable, Action> = {
   revert: 'mark_revert_unknown',
 }
 
+const linked = (subject: FindingView['subject']): subject is Linked =>
+  subject === 'back_merge' || subject === 'handoff_merge'
+
 const actionable = (subject: FindingView['subject']): subject is Actionable =>
-  subject !== 'back_merge' && subject !== 'queue'
+  !linked(subject) && subject !== 'queue'
 
 function FindingRow({ finding, onDone }: { finding: FindingView; onDone: () => void }) {
   const { t } = useCopy()
@@ -97,7 +102,7 @@ function FindingRow({ finding, onDone }: { finding: FindingView; onDone: () => v
       }
       detail={finding.detail}
       trail={
-        subject === 'back_merge' && finding.ref ? (
+        linked(subject) && finding.ref ? (
           <a
             href={finding.ref}
             target="_blank"

@@ -1644,6 +1644,8 @@ describe('what integrating through the repository CI needs', () => {
           head: { sha: 'h1' },
           auto_merge: { merge_method: 'merge' },
           mergeable_state: 'clean',
+          draft: false,
+          merged_by: { login: 'loopscalefactory[bot]', id: 4242, type: 'Bot', node_id: 'x' },
         },
       },
     })
@@ -1658,7 +1660,34 @@ describe('what integrating through the repository CI needs', () => {
       headSha: 'h1',
       autoMerge: true,
       mergeableState: 'clean',
+      draft: false,
+      // Who merged it, as GitHub names the account: the App merges as its bot user (#1073).
+      mergedBy: { login: 'loopscalefactory[bot]', id: 4242, type: 'Bot' },
     })
+  })
+
+  it('reads whether an open pull request is a draft, and names no merger for one that is not merged', async () => {
+    const { fetch } = fakeFetch({
+      'GET /pulls/12': {
+        status: 200,
+        body: {
+          number: 12,
+          html_url: 'u',
+          state: 'open',
+          merged: false,
+          merge_commit_sha: null,
+          head: { sha: 'h1' },
+          auto_merge: null,
+          mergeable_state: 'draft',
+          draft: true,
+          merged_by: null,
+        },
+      },
+    })
+
+    const read = await createGithubApi(fetch).readPullRequest('o/r', 't', 12)
+    expect(read).toMatchObject({ draft: true, merged: false })
+    expect(read).not.toHaveProperty('mergedBy')
   })
 
   it('has no merge commit for a pull request that is not merged', async () => {
@@ -1878,6 +1907,39 @@ describe('what integrating through the repository CI needs', () => {
     const graphql = calls.find((c) => c.url.includes('graphql'))!
     expect(JSON.stringify(graphql.body)).toContain('disablePullRequestAutoMerge')
     expect((graphql.body as { variables: object }).variables).toEqual({ id: 'PR_12' })
+  })
+
+  it('makes a pull request a draft again, through GraphQL', async () => {
+    const { fetch, calls } = fakeFetch({
+      'GET /pulls/12': { status: 200, body: { node_id: 'PR_12' } },
+      'POST https://api.github.com/graphql': {
+        status: 200,
+        body: { data: { convertPullRequestToDraft: { pullRequest: { number: 12 } } } },
+      },
+    })
+
+    await createGithubApi(fetch).convertToDraft('o/r', 't', 12)
+
+    const graphql = calls.filter((c) => c.url.includes('graphql'))
+    expect(graphql).toHaveLength(1)
+    expect((graphql[0].body as { query: string }).query).toContain(
+      'convertPullRequestToDraft(input: { pullRequestId: $id })',
+    )
+    expect((graphql[0].body as { variables: object }).variables).toEqual({ id: 'PR_12' })
+  })
+
+  it('throws with what GitHub said when it will not make a pull request a draft', async () => {
+    const { fetch } = fakeFetch({
+      'GET /pulls/12': { status: 200, body: { node_id: 'PR_12' } },
+      'POST https://api.github.com/graphql': {
+        status: 200,
+        body: { errors: [{ message: 'Resource not accessible by integration' }] },
+      },
+    })
+
+    await expect(createGithubApi(fetch).convertToDraft('o/r', 't', 12)).rejects.toThrow(
+      /o\/r#12 a draft: Resource not accessible by integration/,
+    )
   })
 
   it('throws when auto-merge cannot be turned off', async () => {

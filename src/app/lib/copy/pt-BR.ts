@@ -1311,6 +1311,7 @@ export const ptBR: Copy = {
       snapshot: 'Um instantâneo de que ninguém precisa',
       revert: 'Uma reversão nunca foi confirmada',
       back_merge: 'Um back-merge tem conflito e nada vai fazer o merge dele',
+      handoff_merge: 'Um trabalho reservado para uma pessoa foi mergeado, e não por uma pessoa',
     },
     openOnGithub: 'Abrir no GitHub',
     assistProvider: {

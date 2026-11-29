@@ -6011,6 +6011,67 @@ describe('the factory always makes a pre-release', () => {
     expect(handoff.detail).toMatchObject({ cause: 'agent_configuration' })
   })
 
+  it('leaves the pull request an earlier pass made ready, with auto-merge on, a draft with auto-merge off (#1073)', async () => {
+    const id = await seedTask()
+    // The first pass was approved and waited for CI; the owner sent it back, and the rework touches a gate.
+    const earlier = repo().pullRequest({
+      number: 12,
+      url: PR_URL,
+      headRef: 'factory/7',
+      baseRef: 'workspace',
+      draft: false,
+      autoMerge: true,
+      autoMergeSha: 'oldsha1',
+    })
+    const sandbox = new FakeSandbox(
+      changed((c) =>
+        c.includes('diff --name-status')
+          ? { stdout: 'M\tsrc/server/factory/review.ts\nA\tsrc/truncate.js\n' }
+          : undefined,
+      ),
+    )
+
+    const result = await runTask(deps(sandbox, { ownRepository: 'paulo/app' }), id)
+
+    expect(result).toMatchObject({ status: 'handoff', pullRequestUrl: PR_URL })
+    expect(earlier).toMatchObject({
+      state: 'open',
+      merged: false,
+      draft: true,
+      autoMerge: false,
+      autoMergeSha: undefined,
+    })
+    expect(githubApi.answered('disableAutoMerge')).toEqual([[12]])
+    expect(githubApi.answered('convertToDraft')).toEqual([[12]])
+    expect(seen.merges).toEqual([])
+  })
+
+  it('fails the run rather than hand over a pull request it could not hold (#1073)', async () => {
+    const id = await seedTask()
+    repo().pullRequest({
+      number: 12,
+      url: PR_URL,
+      headRef: 'factory/7',
+      baseRef: 'workspace',
+      autoMerge: true,
+      autoMergeSha: 'oldsha1',
+    })
+    githubApi.fail('convertToDraft', new Error('GitHub would not make paulo/app#12 a draft: no'))
+    const sandbox = new FakeSandbox(
+      changed((c) =>
+        c.includes('diff --name-status')
+          ? { stdout: 'M\tsrc/server/factory/review.ts\n' }
+          : undefined,
+      ),
+    )
+
+    await runTask(deps(sandbox, { ownRepository: 'paulo/app' }), id).catch(() => undefined)
+
+    const [row] = await getDb().select().from(task).where(eq(task.id, id))
+    expect(row.stage).not.toBe('handoff')
+    expect(repo().pull(12)).toMatchObject({ autoMerge: false, state: 'open', merged: false })
+  })
+
   it('integrates the same change in a repository that is not the factory', async () => {
     const id = await seedTask()
     const sandbox = new FakeSandbox(

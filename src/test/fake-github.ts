@@ -11,6 +11,7 @@ import {
   type GithubApi,
   type IssueComment,
   type PullRequestMerge,
+  type PullRequestMerger,
   type ReleaseInput,
   type TagWorkflowRun,
 } from '../server/github/pulls'
@@ -65,6 +66,16 @@ export const AUTO_MERGE_REFUSALS = {
   headMoved: 'Pull request head is not the expected head',
 } as const
 
+/** The account a merge nobody named was made by: the repository's owner, a person. */
+export const PERSON_MERGER: PullRequestMerger = { login: 'paulo', id: 1001, type: 'User' }
+
+/** The factory's App as GitHub names the merges it makes: its `<slug>[bot]` user. */
+export const APP_MERGER: PullRequestMerger = {
+  login: 'loopscalefactory[bot]',
+  id: 4242,
+  type: 'Bot',
+}
+
 export type FakeIssue = {
   number: number
   title: string
@@ -94,6 +105,11 @@ export type FakePullRequest = {
   mergeCommitSha?: string
   /** How it was merged, when a call merged it. */
   merge?: PullRequestMerge
+  /**
+   * Who merged it. Left out on a merged one, GitHub names `PERSON_MERGER`; a merge the fake makes itself (a call,
+   * or the auto-merge it carries out) is the App's, `APP_MERGER`.
+   */
+  mergedBy?: PullRequestMerger
   autoMerge: boolean
   /** The head auto-merge is pinned to. */
   autoMergeSha?: string
@@ -523,6 +539,7 @@ export class FakeRepository {
       mergedAt: this.clock(),
       mergeCommitSha: sha,
       merge,
+      mergedBy: APP_MERGER,
       autoMerge: false,
       autoMergeSha: undefined,
     })
@@ -937,6 +954,8 @@ export class FakeGithub implements GithubApi {
           headSha: r.headOf(pull),
           autoMerge: pull.autoMerge,
           mergeableState: r.mergeableState(pull),
+          draft: pull.draft,
+          ...(pull.merged ? { mergedBy: pull.mergedBy ?? PERSON_MERGER } : {}),
         }
       },
     )
@@ -1007,6 +1026,22 @@ export class FakeGithub implements GithubApi {
         const pull = this.pullOrRefuse(r, number, `reading ${repo}#${number}`)
         pull.draft = false
         pull.title = title
+      },
+    )
+  }
+
+  async convertToDraft(repo: string, token: string, number: number): Promise<void> {
+    return this.call(
+      { method: 'convertToDraft', repo, token, args: [number], failed: false },
+      (r) => {
+        const pull = this.pullOrRefuse(r, number, `reading ${repo}#${number}`)
+        // GitHub makes only an open pull request a draft.
+        if (pull.state !== 'open') {
+          throw new Error(
+            `GitHub would not make ${repo}#${number} a draft: Pull request is not open`,
+          )
+        }
+        pull.draft = true
       },
     )
   }

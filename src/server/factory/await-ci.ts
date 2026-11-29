@@ -6,7 +6,12 @@ import type { Database } from '../db'
 import { review, stageEvent, task } from '../db/schema'
 import type { GithubApp } from '../github/app'
 import { passReads } from '../github/pass-reads'
-import { autoMergeOrMergeable, type CheckReport, type GithubApi } from '../github/pulls'
+import {
+  autoMergeOrMergeable,
+  type CheckReport,
+  type GithubApi,
+  type PullRequestMerger,
+} from '../github/pulls'
 import { automaticRunsSincePerson } from '../panel/queries'
 
 import { errorMessage } from './error-message'
@@ -36,6 +41,8 @@ import { conflictTurnHolds } from './conflict-turn'
 import { heldRepositories } from './promotion-merge'
 import { loadRepoConfig } from './repo-config'
 import { outcome } from './transitions'
+import { raiseFinding, type Found } from './findings'
+import { appBotUserId } from './issue-trust'
 import { itemRef } from './item-ref'
 import { itemIdentifier, squashTitle } from './run-support'
 import { selfCiRefusal } from './self-ci'
@@ -64,7 +71,10 @@ export type AwaitCiDeps = {
 }
 
 /** What an integration needs once the merge exists. */
-type IntegrationDeps = Pick<AwaitCiDeps, 'db' | 'github' | 'api' | 'releaseMode'>
+type IntegrationDeps = Pick<AwaitCiDeps, 'db' | 'github' | 'api' | 'releaseMode' | 'now'> & {
+  /** The GitHub user id of the factory's App (`appBotUserId`); read from the environment when not given. */
+  botUserId?: number
+}
 
 export type AwaitCiResult = {
   merged: number[]
@@ -166,6 +176,7 @@ async function claimIntegration(
   w: Waiting,
   mergedSha: string,
   integratedBy: IntegratedBy,
+  mergedBy?: PullRequestMerger,
 ): Promise<Claimed | null> {
   const { row, verifiedSha, token } = w
   const risk = readRisk(w.done.risk)
@@ -180,6 +191,7 @@ async function claimIntegration(
     integratedBy,
     ...(risk ? { risk } : {}),
     mergedSha,
+    ...(mergedBy ? { mergedBy } : {}),
     pendingCompletion: pending,
   }
   return db.transaction(async (tx) => {
@@ -709,12 +721,64 @@ export async function adoptMergedHandoffs(deps: IntegrationDeps): Promise<AdoptR
   return result
 }
 
+/**
+ * Whether the merge of a handed-over pull request was a person's: GitHub names an account that is not a bot and
+ * not the factory's App, told by its user id (#1073). An unnamed merger is nobody's, never a person's.
+ */
+export function mergedByPerson(
+  mergedBy: PullRequestMerger | undefined,
+  botUserId: number | undefined,
+): boolean {
+  if (!mergedBy) return false
+  if (botUserId !== undefined && mergedBy.id === botUserId) return false
+  return mergedBy.type === 'User'
+}
+
+/** The finding of a handed-over pull request that was merged, and not by a person. */
+export function handoffMergeFinding(
+  taskId: number,
+  url: string,
+  mergedBy: PullRequestMerger | undefined,
+  botUserId: number | undefined,
+): Found {
+  const who = !mergedBy
+    ? 'GitHub did not say who merged it'
+    : botUserId !== undefined && mergedBy.id === botUserId
+      ? `the factory's own App (${mergedBy.login}) merged it, through an auto-merge an earlier pass turned on`
+      : `${mergedBy.login} (${mergedBy.type}, id ${mergedBy.id}) merged it, which is not a person`
+  return {
+    key: `stalled:handoff_merge:${taskId}`,
+    kind: 'stalled',
+    subject: 'handoff_merge',
+    taskId,
+    ref: url,
+    detail: `This work was held for a person to read and merge, and ${who}. Nobody read the change: read it on GitHub, then revert it or integrate it. The task stays handed over until then.`,
+  }
+}
+
 async function adopt(deps: IntegrationDeps, row: typeof task.$inferSelect): Promise<boolean> {
   if (outcome(row, 'merged_by_person').kind !== 'action') return false
   const number = pullNumber(row.pullRequestUrl)
   const { token } = await deps.github.installationToken(row.repository)
   const pull = await deps.api.readPullRequest(row.repository, token, number)
   if (!pull.merged || !pull.mergeCommitSha) return false
+  const botUserId = 'botUserId' in deps ? deps.botUserId : appBotUserId()
+  if (!mergedByPerson(pull.mergedBy, botUserId)) {
+    // Not a person's merge, so not adopted as one: the hold of #139 was bypassed, and a person is told.
+    const found = handoffMergeFinding(row.id, pull.url, pull.mergedBy, botUserId)
+    if ((await raiseFinding(deps.db, found, deps.now?.() ?? new Date())) === 'opened') {
+      console.warn(
+        JSON.stringify({
+          event: 'handoff_merged_by_app',
+          taskId: row.id,
+          repository: row.repository,
+          pullRequest: number,
+          mergedBy: pull.mergedBy ?? null,
+        }),
+      )
+    }
+    return false
+  }
   const [handed] = await deps.db
     .select({ detail: stageEvent.detail })
     .from(stageEvent)
@@ -729,7 +793,7 @@ async function adopt(deps: IntegrationDeps, row: typeof task.$inferSelect): Prom
     done: (handed?.detail ?? {}) as Record<string, unknown>,
   }
   // Claimed by its stage, so a second pass that sees the same merge does nothing.
-  const pending = await claimIntegration(deps.db, w, pull.mergeCommitSha, 'person')
+  const pending = await claimIntegration(deps.db, w, pull.mergeCommitSha, 'person', pull.mergedBy)
   if (!pending) return false
   await completeIntegration(deps, pending)
   return true
