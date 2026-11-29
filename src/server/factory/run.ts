@@ -18,7 +18,7 @@ import type { Issue } from '../github/issues'
 import { NEEDS_A_PERSON, type GithubApi } from '../github/pulls'
 import { KnowledgeFeed } from '../knowledge/feed'
 import { mergerPrompt } from '../agents/prompts/merger'
-import { parseGaps, parseLearned, withoutLearned } from '../knowledge/format'
+import { parseGaps, parseLearned, SANDBOX_KNOWLEDGE_DIR, withoutLearned } from '../knowledge/format'
 
 import { cloneRepository } from './clone'
 import {
@@ -205,6 +205,11 @@ export type RunContext = {
   clarifications?: Clarification[]
   /** Times the steps of `Run.open` for the `sandbox_prepared` log line; untimed when absent. */
   preparation?: Preparation
+  /**
+   * False when the run's agents get no knowledge base: a stranger wrote the issue of a public repository (#843,
+   * `publicUntrusted`). No feed is opened, at the start or at a renewal, and a restored disk loses its copy.
+   */
+  knowledge?: boolean
 }
 
 type Timeouts = NonNullable<RunTaskDeps['timeouts']>
@@ -468,10 +473,15 @@ export class Run {
       await deps.sandbox.deleteSnapshot?.(snapshotId).catch(() => {})
     }
     state.sandbox = sandbox
-    this.feed = await KnowledgeFeed.open(deps.knowledge, sandbox.backend, this.c.row.repository, {
-      taskId,
-    })
-    this.sandbox = this.feed.attachTo(sandbox)
+    if (this.c.knowledge === false) {
+      this.feed = undefined
+      this.sandbox = sandbox
+    } else {
+      this.feed = await KnowledgeFeed.open(deps.knowledge, sandbox.backend, this.c.row.repository, {
+        taskId,
+      })
+      this.sandbox = this.feed.attachTo(sandbox)
+    }
     state.sandbox = this.sandbox
     await enterRunStage(deps.db, taskId, 'sandbox', {
       provider: deps.sandbox.name,
@@ -674,11 +684,9 @@ export class Run {
     await prep.step('harness', async () => {
       for (const agent of agents) await agent.prepare?.(sandbox.backend)
     })
-    const feed = await prep.step('knowledge', () =>
-      KnowledgeFeed.open(deps.knowledge, sandbox.backend, c.row.repository, { taskId: c.taskId }),
-    )
+    const feed = await prep.step('knowledge', () => Run.knowledgeFeed(c, sandbox.backend))
     // Stopping the sandbox stops the feed first, so no copy goes into a sandbox that is gone.
-    const attached = feed.attachTo(sandbox)
+    const attached = feed ? feed.attachTo(sandbox) : sandbox
     c.state.sandbox = attached
     return prep.step('repository_facts', async () => {
       const told = await Run.withConflictFiles(c, sandbox.backend, repoDir, baseSha)
@@ -698,6 +706,21 @@ export class Run {
       await uploadChangesetCheck(sandbox.backend, run.checks)
       return run
     })
+  }
+
+  /**
+   * The run's knowledge feed, or none when the run gets no base (`knowledge: false`, #843): then a copy that a
+   * restored disk still holds, from a run that had one, is removed before any agent starts.
+   */
+  static async knowledgeFeed(
+    c: RunContext,
+    backend: SandboxBackend,
+  ): Promise<KnowledgeFeed | undefined> {
+    if (c.knowledge !== false) {
+      return KnowledgeFeed.open(c.deps.knowledge, backend, c.row.repository, { taskId: c.taskId })
+    }
+    if (c.resuming) await must(backend, `rm -rf ${SANDBOX_KNOWLEDGE_DIR}`)
+    return undefined
   }
 
   /**
@@ -916,6 +939,17 @@ export class Run {
       )
     }
     return again
+  }
+
+  /**
+   * Parks the run on the question the builder's summary ends with, if it ends with one. A fact the agent
+   * left is not part of its question, wherever it put it. In a repository whose owner turned questions
+   * off, nobody is there to answer, so the summary is only a summary and the run goes on (#871).
+   */
+  private async askIfAsked(summary: string, attempt: number): Promise<void> {
+    if (this.c.repo.askQuestions === false) return
+    const asked = parseQuestion(withoutLearned(summary))
+    if (asked) await this.ask(asked, attempt)
   }
 
   /**
@@ -1816,8 +1850,7 @@ export class Run {
     await this.keepLearned(result.summary)
     await this.keepGaps(result.summary)
     this.sessionId = result.sessionId ?? this.sessionId
-    const asked = parseQuestion(withoutLearned(result.summary))
-    if (asked) await this.ask(asked, 1)
+    await this.askIfAsked(result.summary, 1)
     this.summary = result.summary
     return { changed: !(await this.hasNothingToCommit()), summary: result.summary }
   }
@@ -1895,10 +1928,8 @@ export class Run {
     if (!first.ok) await this.failUnfinished(first, 'the agent did not finish')
     await this.keepLearned(first.summary)
     await this.keepGaps(first.summary)
-    // A fact the agent left is not part of its question, wherever it put it.
-    const asked = parseQuestion(withoutLearned(first.summary))
     this.sessionId = first.sessionId ?? this.sessionId
-    if (asked) await this.ask(asked, this.c.resuming?.attempt ?? 1)
+    await this.askIfAsked(first.summary, this.c.resuming?.attempt ?? 1)
     this.summary = first.summary
 
     // Work a review never approved is not left as it is: it goes on to the checks and the review.
@@ -2238,8 +2269,7 @@ export class Run {
     )
     if (!result.ok) await this.failUnfinished(result, 'the agent did not finish the rework')
     this.sessionId = result.sessionId ?? this.sessionId
-    const asked = parseQuestion(result.summary)
-    if (asked) await this.ask(asked, attempt)
+    await this.askIfAsked(result.summary, attempt)
     this.summary = result.summary
     if (findings.length > 0) this.reviewAnswer = result.summary
     if (await this.hasNothingToCommit()) return undefined

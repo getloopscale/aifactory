@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { fetchIssue, listOpenIssues } from './issues'
+import { fetchIssue, fetchRepositoryPrivate, listOpenIssues } from './issues'
 import { RateLimited } from './rate-limit'
 
 const answering = (body: unknown) => async () =>
@@ -48,6 +48,19 @@ describe('reading an issue that the network drops', () => {
 })
 
 describe('reading an issue', () => {
+  it('says how GitHub relates its author to the repository, and leaves it out when GitHub does not (#843)', async () => {
+    const issue = { number: 3, title: 'T', body: 'b', labels: [] }
+    const told = await fetchIssue(
+      'o/r',
+      3,
+      'tok',
+      answering({ ...issue, author_association: 'NONE' }),
+    )
+    const untold = await fetchIssue('o/r', 3, 'tok', answering(issue))
+    expect(told.authorAssociation).toBe('NONE')
+    expect('authorAssociation' in untold).toBe(false)
+  })
+
   it('says whether it is open or closed, so a task can wait for the issues it is blocked by', async () => {
     const issue = { number: 3, title: 'T', body: null, labels: [{ name: 'factory' }] }
 
@@ -162,5 +175,28 @@ describe('reading an issue once the rate limit is spent', () => {
 
   it('throws RateLimited from a listing too', async () => {
     await expect(listOpenIssues('o/r', 'factory', 't', spent)).rejects.toBeInstanceOf(RateLimited)
+  })
+})
+
+describe('reading whether a repository is private (#843)', () => {
+  const noWait = async () => {}
+
+  it('answers what GitHub says, at the repository', async () => {
+    const urls: string[] = []
+    const fetch = async (url: string) => {
+      urls.push(url)
+      return answering({ private: false })()
+    }
+    expect(await fetchRepositoryPrivate('o/r', 'tok', fetch, noWait)).toBe(false)
+    expect(await fetchRepositoryPrivate('o/r', 'tok', answering({ private: true }), noWait)).toBe(
+      true,
+    )
+    expect(urls).toEqual(['https://api.github.com/repos/o/r'])
+  })
+
+  it('answers undefined when GitHub refuses or does not say', async () => {
+    const refused = async () => new Response('x', { status: 404 })
+    expect(await fetchRepositoryPrivate('o/r', 'tok', refused, noWait)).toBeUndefined()
+    expect(await fetchRepositoryPrivate('o/r', 'tok', answering({}), noWait)).toBeUndefined()
   })
 })

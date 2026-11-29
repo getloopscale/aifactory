@@ -33,6 +33,8 @@ export type HandoffCause =
   | 'base_fixed'
   /** The required checks of the pull request still fail after the automatic runs (`ci-wait.ts`). */
   | 'ci_red'
+  /** The issue's text changed since it was labelled, and its author cannot write to the repository (#843). */
+  | 'issue_changed'
 
 export type HarnessChoice = CodingHarness | ((labels: string[]) => CodingHarness)
 
@@ -71,6 +73,8 @@ export type RunTaskDeps = {
   /** The commit author, so the pull request shows who wrote it. */
   author: { name: string; email: string }
   fetchIssue?: (repo: string, number: number, token: string, fetch?: FetchLike) => Promise<Issue>
+  /** Whether a repository is private (`fetchRepositoryPrivate`); undefined when it could not be read. */
+  fetchRepositoryPrivate?: (repo: string, token: string) => Promise<boolean | undefined>
   githubApi?: GithubApi
   /**
    * What the factory does with a release, the promotion of its work to the default branch. It always

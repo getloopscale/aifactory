@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { decideIngress, missingRoutedEvents, ROUTED_EVENTS, type RoutedIntent } from './decide'
+import { issueTextHash } from '../factory/issue-trust'
 import { notReviewed } from './record'
 
 const repository = { full_name: 'paulo/app' }
@@ -25,6 +26,24 @@ describe('decideIngress', () => {
       issueNumber: 7,
       issueTitle: 'Fix the login redirect',
     })
+  })
+
+  it('carries the hash of the title and body that were labelled, an absent body as empty (#843)', () => {
+    const labelled = (body?: string | null) =>
+      decideIngress('issues', {
+        action: 'labeled',
+        label: { name: 'factory' },
+        issue: { ...issue(['factory']), ...(body === undefined ? {} : { body }) },
+        repository,
+      })
+    expect(labelled('Steps: 1. log in')).toMatchObject({
+      accept: true,
+      issueTextHash: issueTextHash('Fix the login redirect', 'Steps: 1. log in'),
+    })
+    expect(labelled(null)).toMatchObject({
+      issueTextHash: issueTextHash('Fix the login redirect', ''),
+    })
+    expect(labelled()).toMatchObject({ issueTextHash: issueTextHash('Fix the login redirect', '') })
   })
 
   it('names who added the label, so a task started over says who started it', () => {

@@ -1,0 +1,83 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { describe, expect, it, vi } from 'vitest'
+
+import { Run } from './run'
+
+vi.mock('./stages', async (original) => ({
+  ...(await original<typeof import('./stages')>()),
+  enterRunStage: async () => {},
+}))
+
+describe('a question at the end of a builder summary (#871)', () => {
+  const SUMMARY = 'I did half.\nQUESTION: A or B?\nLEARNED: tests run with vitest'
+
+  /** A Run with only what the builder's rework and its continuation after a refuted claim touch. */
+  const builderRun = (askQuestions: boolean | undefined, summary = SUMMARY) => {
+    const run = Object.create(Run.prototype) as Record<string, unknown>
+    const asked: [string, number][] = []
+    run.c = {
+      deps: { db: {}, checks: [] },
+      taskId: 1,
+      state: { current: 'review' },
+      repo: { egress: [], ...(askQuestions === undefined ? {} : { askQuestions }) },
+    }
+    run.builder = { name: 'claude', resume: async () => ({ ok: true, summary }) }
+    run.sessionId = 'sess'
+    run.sandbox = { backend: {} }
+    run.usesChangesets = false
+    run.agentTimeout = async () => 1_000
+    run.settle = async (_h: unknown, _r: unknown, _a: unknown, go: () => unknown) =>
+      Promise.resolve(go()).then(() => ({ ok: true, summary, sessionId: 'sess' }))
+    run.keepLearned = async () => {}
+    run.keepGaps = async () => {}
+    run.hasNothingToCommit = async () => true
+    run.ask = async (text: string, attempt: number) => {
+      asked.push([text, attempt])
+      throw new Error('parked')
+    }
+    const call = (name: string, ...args: unknown[]) =>
+      (run as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name]!(...args)
+    return {
+      asked,
+      rework: () => call('rework', 3, [], []),
+      refuted: () => call('buildAfterRefutedClaim', { summary: 'not resolved', findings: [] }),
+    }
+  }
+
+  for (const path of ['rework', 'refuted'] as const) {
+    it(`parks ${path} on the question, without the LEARNED: lines, when the agent may ask`, async () => {
+      for (const setting of [true, undefined]) {
+        const run = builderRun(setting)
+        await expect(run[path]()).rejects.toThrow('parked')
+        expect(run.asked).toEqual([['A or B?', path === 'rework' ? 3 : 1]])
+      }
+    })
+
+    it(`goes on in ${path} with the question as a summary when questions are off`, async () => {
+      const run = builderRun(false)
+      const result = await run[path]()
+      expect(run.asked).toEqual([])
+      expect(result).toEqual(path === 'rework' ? undefined : { changed: false, summary: SUMMARY })
+    })
+  }
+
+  it('asks a question with a blank line before its options, whole', async () => {
+    const run = builderRun(
+      true,
+      'I did half.\n\nQUESTION: A or B?\n\nA) rename\nB) keep\nLEARNED: a fact',
+    )
+    await expect(run.rework()).rejects.toThrow('parked')
+    expect(run.asked).toEqual([['A or B?\n\nA) rename\nB) keep', 3]])
+  })
+
+  it('asks only through askIfAsked, from the first pass, the refuted claim and the rework', () => {
+    const source = readFileSync(join(__dirname, 'run.ts'), 'utf8')
+    expect(source.match(/this\.askIfAsked\(/g)).toHaveLength(3)
+    expect(source).toContain('await this.askIfAsked(first.summary,')
+    // The only call of parseQuestion and of ask are inside askIfAsked, behind the repository's setting.
+    expect(source.match(/parseQuestion\(/g)).toHaveLength(1)
+    expect(source.match(/this\.ask\(/g)).toHaveLength(1)
+  })
+})
