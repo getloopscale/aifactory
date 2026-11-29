@@ -16,6 +16,7 @@ import {
 } from '../db/schema'
 import type { Issue } from '../github/issues'
 import { NEEDS_A_PERSON, type GithubApi } from '../github/pulls'
+import { holdPullRequest, pullRequestNumber } from './pull-request-hold'
 import { KnowledgeFeed } from '../knowledge/feed'
 import { mergerPrompt } from '../agents/prompts/merger'
 import { parseGaps, parseLearned, SANDBOX_KNOWLEDGE_DIR, withoutLearned } from '../knowledge/format'
@@ -1691,6 +1692,7 @@ export class Run {
     if (!(row.mergedSha || row.resolvedSha || row.awaitingCiSha)) {
       const held = await this.previousHandoff()
       const reason = `the rework changed nothing, so the work still waits for a person${held.reason ? `: ${held.reason}` : ''}`
+      await this.holdForPerson(row.pullRequestUrl)
       await enterRunStage(deps.db, taskId, 'handoff', {
         branch,
         sha: row.headSha,
@@ -1728,6 +1730,24 @@ export class Run {
   }
 
   /**
+   * Leaves the pull request of work handed to a person as a draft with auto-merge off, whatever an earlier pass
+   * left on it (#1073): GitHub would otherwise merge it once its checks pass, and nobody would read it. A
+   * refusal of GitHub fails the run rather than hand over work that is not held; a pull request that is gone
+   * (404) has nothing to merge.
+   */
+  private async holdForPerson(url: string | null): Promise<void> {
+    const number = pullRequestNumber(url)
+    if (number === undefined) return
+    const { row, api } = this.c
+    await holdPullRequest(api, row.repository, this.c.token, number, { draft: true }).catch(
+      (error: unknown) => {
+        if (/^GitHub answered 404\b/.test(error instanceof Error ? error.message : '')) return
+        throw error
+      },
+    )
+  }
+
+  /**
    * The handoff the run was sent back from, with its cause and the reason it was first held for (never the
    * reason of an unchanged send-back, so repeated ones do not stack their prefix). Empty when the last
    * ending was not a handoff; an older handoff has no cause and none is invented.
@@ -1762,6 +1782,7 @@ export class Run {
       "the repository's required checks failed and the agent changed nothing, saying why below" +
       (evidence ? `. What the failed checks reported:\n\n${evidence}` : '')
     const said = first.summary.slice(0, 3_000)
+    await this.holdForPerson(row.pullRequestUrl)
     await api.commentOnIssue(
       row.repository,
       this.c.token,
@@ -3089,6 +3110,8 @@ export class Run {
         ...(this.risk ? { risk: this.risk } : {}),
       }),
     })
+    // The pull request opened earlier comes back as an earlier pass left it: ready, and with auto-merge on.
+    await this.holdForPerson(pull.url)
     await api.commentOnIssue(
       row.repository,
       this.c.token,
