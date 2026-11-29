@@ -46,12 +46,25 @@ class FakeSocket {
   closed = false
   onopen?: () => void
   onmessage: ((e: { data: string }) => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: (() => void) | null = null
   send(d: string) {
     this.sent.push(JSON.parse(d))
   }
   close() {
     this.closed = true
   }
+  /** The server, or the network, ends the socket. */
+  drop() {
+    this.readyState = 3
+    act(() => this.onclose?.())
+  }
+}
+
+const DROPPED = 'The terminal ended: the connection to the server closed.'
+
+function open(socket: FakeSocket) {
+  render(<Terminal taskId={4} role="builder" onEnd={() => {}} makeSocket={() => socket as never} />)
 }
 
 afterEach(() => {
@@ -109,5 +122,59 @@ describe('the terminal of an agent', () => {
     expect(await screen.findByText(/a terminal is open/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Back to the chat' }))
     expect(onEnd).toHaveBeenCalled()
+  })
+
+  it('says the terminal ended when the server closes the socket after it was ready', () => {
+    const socket = new FakeSocket()
+    open(socket)
+    socket.onopen?.()
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'ready' }) }))
+    expect(screen.queryByText(DROPPED)).toBeNull()
+    socket.drop()
+    expect(screen.getByText(DROPPED)).toBeTruthy()
+  })
+
+  it('does not stay connecting when the socket closes before the terminal was ready', () => {
+    const socket = new FakeSocket()
+    open(socket)
+    expect(screen.getByText('Opening the terminal…')).toBeTruthy()
+    socket.drop()
+    expect(screen.getByText(DROPPED)).toBeTruthy()
+    expect(screen.queryByText('Opening the terminal…')).toBeNull()
+  })
+
+  it('says the terminal ended on a socket error', () => {
+    const socket = new FakeSocket()
+    open(socket)
+    act(() => socket.onerror?.())
+    expect(screen.getByText(DROPPED)).toBeTruthy()
+  })
+
+  it('ignores a message that is not JSON and still handles the next one', () => {
+    const socket = new FakeSocket()
+    open(socket)
+    expect(() => act(() => socket.onmessage?.({ data: 'not json{' }))).not.toThrow()
+    act(() => socket.onmessage?.({ data: 'null' }))
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'output', data: 'still here' }) }))
+    expect(xterm.instances[0]?.written).toEqual(['still here'])
+  })
+
+  it('keeps the reason the server gave when the socket closes after it', () => {
+    const socket = new FakeSocket()
+    open(socket)
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'closed', reason: 'idle' }) }))
+    socket.drop()
+    expect(screen.getByText('The terminal ended (idle).')).toBeTruthy()
+    expect(screen.queryByText(DROPPED)).toBeNull()
+  })
+
+  it('detaches its handlers when it is left', () => {
+    const socket = new FakeSocket()
+    const { unmount } = render(
+      <Terminal taskId={4} role="builder" onEnd={() => {}} makeSocket={() => socket as never} />,
+    )
+    unmount()
+    expect(socket.onclose).toBeNull()
+    expect(socket.onerror).toBeNull()
   })
 })
