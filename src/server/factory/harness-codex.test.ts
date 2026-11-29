@@ -137,6 +137,8 @@ describe('a refusal of the provider, from the error event Codex prints (#1045)',
     ['unexpected status 401 Unauthorized: {"error":{"status": 401}}', 'unauthorized'],
     ['{"error":{"message":"Unauthorized","status":401}}', 'unauthorized'],
     ['request failed (401)', 'unauthorized'],
+    ['request (200) failed: unexpected status 429 Too Many Requests', 'quota'],
+    ['request (401) failed: HTTP 503', 'transient'],
     [
       'Connection failed: error sending request for url (https://chatgpt.com/backend-api)',
       'transient',
@@ -176,6 +178,18 @@ describe('a refusal of the provider, from the error event Codex prints (#1045)',
     expect(providerRefusal(parseCodexResult(1, '', `(node:1) Warning: x\n${stderr}\n`))).toBe(
       refusal,
     )
+  })
+
+  it('reads no refusal from a stderr line that quotes the status of something else (#1063)', () => {
+    const stderr =
+      'fetch of https://example.com failed: HTTP 429\nwarning: status 401 from a mirror\n'
+    expect(providerRefusal(parseCodexResult(1, '', stderr))).toBeUndefined()
+  })
+
+  it('reads no refusal from stderr of a pass cut at its limit (#1063)', () => {
+    const result = parseCodexResult(124, '', 'ERROR: HTTP 401 Unauthorized\n')
+    expect(result).toMatchObject({ ok: false, timedOut: true })
+    expect(providerRefusal(result)).toBeUndefined()
   })
 
   it('reads no 5xx from stderr, and nothing from stderr once the stream had an error event', () => {
