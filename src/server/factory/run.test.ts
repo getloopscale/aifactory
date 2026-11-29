@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { retryableFailure } from '../../shared/panel'
+import { FACTORY_REPOSITORY, heldForReview } from '../evals/cases'
 import { GET } from '../routes/panel/codex/login'
 
 import { CREDENTIAL_RENEWAL_MS, githubEgress } from './credential-renewal'
@@ -226,6 +227,20 @@ describe('approved work the factory holds for its owner', () => {
     const held = heldFor([], ['stryker.config.json'])
     expect(held?.reason).not.toContain('evals:check')
     expect(held?.reason).toContain('stryker.config.json')
+  })
+
+  it('hands over a change to a script the CI runs for a reading (#831)', () => {
+    const held = heldFor(
+      [],
+      heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [
+        { manifest: 'package.json', scripts: ['mutation'] },
+      ]),
+    )
+    expect(held?.cause).toBe('agent_configuration')
+    expect(held?.reason).toContain(
+      'read the change to the quality gates (package.json ("mutation" scripts))',
+    )
+    expect(heldFor([], heldForReview(FACTORY_REPOSITORY, ['package.json']))).toBeUndefined()
   })
 
   it('holds nothing when neither changed', () => {
