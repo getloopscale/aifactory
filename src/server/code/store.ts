@@ -585,18 +585,36 @@ export async function saveAgentSession(
     .where(eq(codeSession.id, sessionId))
 }
 
-/** Sessions that are `idle` and had no event since `cutoff`: the ones whose workspace may be closed. */
+/**
+ * Sessions with no event since `cutoff` whose workspace may be closed: `idle` ones, and `waiting_input` ones that
+ * still hold a sandbox (a plan waits for the owner; once saved, its sandbox id is gone and it is not read again).
+ */
 export function idleSessions(cutoff: Date): Promise<CodeSession[]> {
   return getDb()
     .select()
     .from(codeSession)
-    .where(and(eq(codeSession.state, 'idle'), lt(codeSession.updatedAt, cutoff)))
+    .where(
+      and(
+        lt(codeSession.updatedAt, cutoff),
+        or(
+          eq(codeSession.state, 'idle'),
+          and(eq(codeSession.state, 'waiting_input'), isNotNull(codeSession.sandboxId)),
+        ),
+      ),
+    )
+}
+
+/** Whether a session read under its lock may still have its workspace closed. */
+function stillIdle(session: CodeSession | undefined, cutoff: Date): session is CodeSession {
+  if (!session || session.updatedAt.getTime() >= cutoff.getTime()) return false
+  return session.state !== 'waiting_input' || session.sandboxId !== null
 }
 
 /**
  * Closes an idle session's workspace under the row's lock, so a message waits for it instead of racing it. The
  * state and the last event are read again; `close` returns the snapshot to keep (the session's own when it made
- * none), and the session ends `stopped` through `transitions.ts` with no sandbox id.
+ * none), and the session ends `stopped` through `transitions.ts` with no sandbox id (a `waiting_input` one stays
+ * waiting for its answer).
  */
 export async function closeIdleSession(
   sessionId: string,
@@ -609,7 +627,7 @@ export async function closeIdleSession(
       .from(codeSession)
       .where(eq(codeSession.id, sessionId))
       .for('update')
-    if (!session || session.updatedAt.getTime() >= cutoff.getTime()) return false
+    if (!stillIdle(session, cutoff)) return false
     const outcome = transition(session.state, 'idle_timeout')
     if (outcome.action !== 'move') return false
     const snapshotId = await close(session)
