@@ -102,14 +102,12 @@ export async function coordinate(
     escalated: 0,
     deferred: 0,
   }
-  // A hold made in `auto` lasts until its fix ends, whatever the mode is now.
-  if (mode === 'off') {
-    await maintainHolds(deps.db)
-    return result
-  }
+  // A hold made in `auto` lasts until its fix ends, whatever the mode is now, and a failed read of the
+  // exceptions does not keep it from ending.
+  const held = await maintainHolds(deps.db)
+  if (mode === 'off') return result
   const exceptions = await exceptionsOf(deps)
   const repositories = await repositoriesOf(deps.db, exceptions)
-  const held = await maintainHolds(deps.db)
   const reasons = await readCurrentReasons(deps.db, [...new Set(exceptions.map((e) => e.taskId))])
   const recorded = await readRecordedActions(deps.db, [...new Set(exceptions.map((e) => e.taskId))])
   const lines = await holdingLines(deps.db)
