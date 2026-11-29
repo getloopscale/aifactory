@@ -1447,9 +1447,12 @@ responde `/api/health` mesmo sem as credenciais.
 
 ## Operando
 
-1. Suba o Postgres (`docker compose up -d`) e instale os serviços (`scripts/install-services.sh`).
+1. Suba o Postgres (`docker compose up -d`), aplique as migrations (`pnpm db:migrate`, só na primeira
+   instalação) e instale os serviços (`scripts/install-services.sh`).
    Eles sobem sozinhos no boot, sem login, e voltam se caírem. O worker de jobs roda no mesmo processo
-   do servidor.
+   do servidor. Nenhum processo aplica migrations ao subir: com uma migration do `drizzle/` que o banco
+   ainda não tem, o serviço se recusa a subir, sai com erro e diz qual espera. Quem as aplica é o
+   `scripts/deploy.sh`, depois da avaliação e do build (#798).
 2. O túnel do Cloudflare expõe só o webhook e o health check (README, "Exposição pública").
 3. Para publicar uma mudança, `scripts/deploy.sh`: compila e reinicia o servidor, os workers e o
    alimentador que estiverem rodando, sem tocar no túnel e sem ligar um alimentador parado.
@@ -1474,7 +1477,7 @@ responde `/api/health` mesmo sem as credenciais.
 ### Serviços, backup e webhooks perdidos
 
 Três unidades `systemd --user` (`ops/systemd/`, instaladas por `scripts/install-services.sh`):
-`aifactory.service` (servidor, que espera o Postgres, aplica as migrations e serve o build),
+`aifactory.service` (servidor, que espera o Postgres, confere que nenhuma migration está pendente e serve o build),
 `aifactory-tunnel.service` (o `cloudflared`) e `aifactory-backup.timer` (backup diário às 03:30). O
 `linger` fica ligado, então tudo sobe no boot sem abrir uma sessão. O Postgres usa `restart:
 unless-stopped`, com os dados num volume nomeado (`aifactory_pgdata`) e a porta ligada só a

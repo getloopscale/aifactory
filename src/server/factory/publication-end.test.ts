@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { GithubApi } from '../github/pulls'
+import type { Database } from '../db'
+import type { CommitChecks, GithubApi as Api } from '../github/pulls'
 
-import { openFromVersionBranch } from './publication-end'
+import { endWithoutVersionPullRequest, openFromVersionBranch } from './publication-end'
 
 type Publication = Parameters<typeof openFromVersionBranch>[1]
 
@@ -22,7 +23,7 @@ function apiWith(ahead: number, holds: boolean) {
     committedAt: new Date('2026-11-21T15:50:00Z'),
   }))
   return {
-    api: { branchAhead, contains, openPullRequest } as unknown as GithubApi,
+    api: { branchAhead, contains, openPullRequest } as unknown as Api,
     contains,
     openPullRequest,
   }
@@ -48,5 +49,37 @@ describe('openFromVersionBranch', () => {
     expect(await openFromVersionBranch({ api }, p, 't')).toBeUndefined()
     expect(contains).not.toHaveBeenCalled()
     expect(openPullRequest).not.toHaveBeenCalled()
+  })
+})
+
+describe('endWithoutVersionPullRequest', () => {
+  const ended = (checks: CommitChecks) => {
+    const changedFiles = vi.fn()
+    const api = {
+      branchAhead: async () => undefined,
+      commitChecks: async () => checks,
+      changedFiles,
+    } as unknown as Api
+    const now = () => new Date('2026-11-22T22:14:13Z')
+    return {
+      changedFiles,
+      ending: endWithoutVersionPullRequest({ db: {} as Database, api, now }, p, 't'),
+    }
+  }
+  const run = (conclusion: string) => ({ name: 'Release', status: 'completed', conclusion })
+
+  it('waits, and releases nothing, when every check on the promoted commit was cancelled', async () => {
+    const { ending, changedFiles } = ended({ checkRuns: [run('cancelled')], statuses: 'none' })
+    expect(await ending).toEqual({ wait: expect.stringContaining('still run') })
+    expect(changedFiles).not.toHaveBeenCalled()
+  })
+
+  it('waits when every check was skipped or neutral: no release run said it finished', async () => {
+    const { ending, changedFiles } = ended({
+      checkRuns: [run('skipped'), run('neutral')],
+      statuses: 'none',
+    })
+    expect(await ending).toEqual({ wait: expect.stringContaining('no check has reported') })
+    expect(changedFiles).not.toHaveBeenCalled()
   })
 })

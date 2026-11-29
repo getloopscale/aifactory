@@ -41,7 +41,12 @@ import {
   readsHistory,
   WEAKENED_TEST,
 } from '../../test/diverged-repository'
-import { FakeGithub, type FakeCheckRun, type FakePullRequest } from '../../test/fake-github'
+import {
+  FakeGithub,
+  githubAnswered,
+  type FakeCheckRun,
+  type FakePullRequest,
+} from '../../test/fake-github'
 import { knowledgeRules } from '../knowledge/prompt'
 import type { KnowledgeSource } from '../knowledge/source'
 import type { NewGap, NewNote } from '../knowledge/store'
@@ -1108,7 +1113,9 @@ describe('runTask', () => {
     expect(retryableFailure(last!.detail as Record<string, unknown>)).toBe('environment')
   })
 
-  it('fails as an environment failure when GitHub answers 502 deleting the merged branch', async () => {
+  // The work is in the integration branch once the merge is saved: a 5xx after it ends the task done with the
+  // error, and no automatic retry runs the integrated work again (#797).
+  it('ends done with the merge and the error when GitHub answers 502 deleting the merged branch, and runs nothing again', async () => {
     const id = await seedTask()
     githubApi.fail(
       'deleteBranch',
@@ -1117,17 +1124,40 @@ describe('runTask', () => {
 
     const result = await runTask(deps(new FakeSandbox(changed())), id)
 
-    expect(result).toMatchObject({ status: 'failed' })
+    expect(result).toMatchObject({ status: 'done' })
+    const [row] = await getDb().select().from(task).where(eq(task.id, id))
+    expect(row.stage).toBe('done')
+    expect(row.mergedSha).not.toBeNull()
     const [last] = await getDb()
       .select()
       .from(stageEvent)
       .where(eq(stageEvent.taskId, id))
       .orderBy(desc(stageEvent.id))
       .limit(1)
-    expect(retryableFailure(last!.detail as Record<string, unknown>)).toBe('environment')
+    expect(last!.stage).toBe('done')
+    expect(last!.detail).toMatchObject({
+      mergedSha: row.mergedSha,
+      deliveryError: expect.stringContaining('GitHub answered 502 deleting factory/7'),
+    })
+
+    const queued: unknown[] = []
+    const retried = await runDueRetries(
+      {
+        db: getDb(),
+        github,
+        api: githubApi,
+        enqueueResume: async () => {},
+        deleteSnapshot: async () => {},
+        inTransaction: (work) =>
+          getDb().transaction((tx) => work(tx as never, async (input) => void queued.push(input))),
+      },
+      { limit: 5, now: new Date(Date.now() + 24 * 3600_000) },
+    )
+    expect(retried).toEqual({ started: 0, skipped: 0, waiting: 0 })
+    expect(queued).toEqual([])
   })
 
-  it('fails as an environment failure when GitHub answers 5xx handing the work over', async () => {
+  it('ends done with the merge and the error when GitHub answers 5xx creating the pre-release', async () => {
     const id = await seedTask()
     githubApi.fail(
       'createRelease',
@@ -1136,15 +1166,18 @@ describe('runTask', () => {
 
     const result = await runTask(deps(new FakeSandbox(changed())), id)
 
-    expect(result).toMatchObject({ status: 'failed' })
+    expect(result).toMatchObject({ status: 'done' })
+    const [row] = await getDb().select().from(task).where(eq(task.id, id))
+    expect(row.stage).toBe('done')
+    expect(row.mergedSha).not.toBeNull()
     const [last] = await getDb()
       .select()
       .from(stageEvent)
       .where(eq(stageEvent.taskId, id))
       .orderBy(desc(stageEvent.id))
       .limit(1)
-    expect(last!.stage).toBe('failed')
-    expect(retryableFailure(last!.detail as Record<string, unknown>)).toBe('environment')
+    expect(last!.stage).toBe('done')
+    expect(last!.detail).toMatchObject({ deliveryError: expect.stringContaining('502') })
   })
 
   it('gives the firewall the credentials and the sandbox none of them', async () => {
@@ -6332,6 +6365,37 @@ describe('release', () => {
     ])
   })
 
+  it('decides between changesets and its own tag at the head it pins, when develop moves before the pull request is read (#812)', async () => {
+    const id = await delivered()
+    onDevelop({ changesets: ['config.json', 'README.md'] })
+    const moved = 'd'.repeat(40)
+    githubApi.before(
+      'findPullRequest',
+      (_call, on) => {
+        on.heads.set('develop', moved)
+        on.files(moved, {
+          '.changeset/config.json': '{}',
+          '.changeset/README.md': NAMED_CHANGESET,
+          '.changeset/brave-fox.md': NAMED_CHANGESET,
+        })
+        on.compare('main', moved, [added('.changeset/brave-fox.md')])
+      },
+      { once: true },
+    )
+    repo().tags.add('v1.2.3')
+
+    const result = await release(dependencies(), id, { bump: 'minor', actor: 'human' })
+
+    expect(result).toMatchObject({ tag: undefined, publishing: 'changesets' })
+    expect(githubApi.callsTo('mergePullRequest').at(-1)?.[1]).toBe(moved)
+    expect(githubApi.callsTo('listDirectory')).toContainEqual(['.changeset', moved])
+    expect(githubApi.callsTo('changedFiles')).toContainEqual(['main', moved])
+    expect(seen.releases.filter((r) => !r.prerelease)).toEqual([])
+    expect(await getDb().select().from(publication)).toMatchObject([
+      { taskId: id, status: 'waiting' },
+    ])
+  })
+
   it('counts a changeset a failed publication left on the release branch: a publication waits and no tag is made', async () => {
     const id = await delivered()
     onDevelop({ changesets: ['config.json', 'README.md', 'brave-fox.md'] })
@@ -6687,6 +6751,37 @@ describe('release', () => {
       await getDb().select().from(stageEvent).where(eq(stageEvent.stage, 'released'))
     )[0]
     expect(released.detail).toMatchObject({ mergeSha: 'merge0002' })
+    // Nothing was published, so the next release that contains its merge carries it (#810).
+    expect(await getDb().select().from(publication)).toMatchObject([
+      { taskId: id, kind: 'own_tag', status: 'failed', promotedSha: 'merge0002' },
+    ])
+  })
+
+  it('releases, with the next release of the repository, the task whose tag could not be created after the merge (#810)', async () => {
+    const id = await delivered()
+    repo().tags.add('v1.2.3')
+    githubApi.fail('createRelease', githubAnswered(502, 'creating the release v1.2.4'), {
+      when: (input) => !input.prerelease,
+      times: 1,
+    })
+
+    const first = await release(dependencies(), id, { bump: 'patch', actor: 'human' })
+
+    expect(first).toMatchObject({ tag: undefined, mergeSha: 'merge0002' })
+    expect(first.releaseError).toContain('502')
+    expect((await deliveries(id)).filter((d) => d.kind === 'release')).toEqual([])
+    expect(seen.closed).toEqual([])
+
+    const next = await resolvedWork(10, 'res0001')
+    const withIssues = { ...dependencies(), fetchIssue: openIssue }
+    const second = await release(withIssues, next, { bump: 'patch', actor: 'human' })
+
+    expect(second).toMatchObject({ tag: 'v1.2.4', mergeSha: 'merge0003' })
+    expect((await deliveries(id)).filter((d) => d.kind === 'release')).toMatchObject([
+      { tag: 'v1.2.4', sha: 'merge0003', actor: 'human' },
+    ])
+    expect(seen.closed).toContain(7)
+    expect(await stageOf(id)).toBe('released')
   })
 
   describe('into a release branch that requires status checks', () => {

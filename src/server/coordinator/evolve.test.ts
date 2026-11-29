@@ -1,6 +1,8 @@
 import { FACTORY_SIGNATURE } from '../../shared/personas'
 import { describe, expect, it } from 'vitest'
 
+import { HELD_FOR_A_PERSON } from '../factory/failure-reasons'
+
 import {
   DESIGNED_WAITS,
   EVOLVE,
@@ -109,7 +111,16 @@ describe('reasonOf', () => {
 
 describe('isDesignedWait', () => {
   it('knows a task blocked by another issue and one waiting for an answer', () => {
-    expect(DESIGNED_WAITS).toEqual(['blocked by', 'waiting for an answer'])
+    expect(DESIGNED_WAITS).toEqual([
+      'blocked by',
+      'waiting for an answer',
+      'it changes what the factory never integrates on its own',
+    ])
+    expect(
+      isDesignedWait(
+        signatureOf(`${HELD_FOR_A_PERSON}: run \`pnpm evals:check\` against the recorded baseline`),
+      ),
+    ).toBe(true)
     expect(isDesignedWait('blocked by #<n>, still open')).toBe(true)
     expect(isDesignedWait('Blocked by #<n>')).toBe(true)
     expect(isDesignedWait('waiting for an answer')).toBe(true)
@@ -255,7 +266,12 @@ describe('toFile', () => {
 
 const group = (over: Partial<SignatureGroup> = {}): SignatureGroup => ({
   ...groupBySignature([
-    event('push of 3fa9c01 failed \u2014 twice', { taskId: 7, issueNumber: 41, at: ago(3) }),
+    event('push of 3fa9c01 failed \u2014 twice', {
+      taskId: 7,
+      repository: EVOLVE.repository,
+      issueNumber: 41,
+      at: ago(3),
+    }),
     event('push of 0be27d4 failed \u2014 twice', {
       taskId: 8,
       repository: 'paulo/web',
@@ -282,8 +298,8 @@ describe('issueForSignature', () => {
 
   it('carries the signature, each task with its event, reason and time, and when it was first and last seen', () => {
     expect(body).toContain('push of <sha> failed - twice')
-    expect(body).toContain('Task 7, paulo/app#41, failed at 2026-11-12T12:00:00.000Z')
-    expect(body).toContain('Task 8, paulo/web#42, handoff at 2026-11-14T12:00:00.000Z')
+    expect(body).toContain('Task 7, getloopscale/aifactory#41, failed at 2026-11-12T12:00:00.000Z')
+    expect(body).toContain('- Task 8, handoff at 2026-11-14T12:00:00.000Z')
     expect(body).toContain('push of 3fa9c01 failed - twice')
     expect(body).toContain(
       'First seen: 2026-11-12T12:00:00.000Z. Last seen: 2026-11-14T12:00:00.000Z.',
@@ -324,6 +340,36 @@ describe('issueForSignature', () => {
     expect(long).toContain('y'.repeat(EVOLVE.reasonQuoted - 2))
   })
 
+  it('names a task of another repository by its id, never the repository or its issue', () => {
+    expect(body).not.toContain('paulo/web')
+    expect(body).not.toContain('#42')
+  })
+
+  const TOKEN = `ghs_${'A1b2C3d4'.repeat(4)}`
+
+  it('redacts a token in a quoted reason, in the signature and in the title', () => {
+    const tokened = groupBySignature([event(`clone failed with ${TOKEN} at the remote`)])[0]
+    const { title: t, body: b } = issueForSignature(tokened)
+    expect(b).toContain('clone failed with [redacted] at the remote')
+    for (const text of [t, b, tokened.signature]) {
+      expect(text).not.toContain(TOKEN)
+      expect(text).not.toContain('ghs_A1b2')
+    }
+  })
+
+  it('redacts a token that crosses the length a reason is quoted to', () => {
+    const reason = `x ${'y'.repeat(EVOLVE.reasonQuoted - 10)} ${TOKEN}`
+    const { body: b } = issueForSignature(groupBySignature([event(reason)])[0])
+    expect(b).not.toContain('ghs_A1b2')
+    expect(b).toContain('[redac')
+  })
+
+  it('redacts a token left in a signature recorded before', () => {
+    const { title: t, body: b } = issueForSignature(group({ signature: `bad ${TOKEN}` }))
+    expect(t).not.toContain('ghs_A1b2')
+    expect(b).not.toContain('ghs_A1b2')
+  })
+
   it('cuts a long signature in the title', () => {
     const { title: cut } = issueForSignature(group({ signature: 's'.repeat(300) }))
     expect(cut.length).toBeLessThanOrEqual(EVOLVE.titleLength)
@@ -342,6 +388,13 @@ describe('effectComment', () => {
     expect(effectComment('x', 2, 5)).toContain('5 in the 7 days after')
     expect(effectComment('x', 0, 1)).toContain('0 times in the 7 days before')
     expect(comment).not.toMatch(/[\u2014\u2013]/)
+  })
+
+  it('redacts a token in the signature it quotes', () => {
+    const token = `ghp_${'Z9y8X7w6'.repeat(4)}`
+    const comment = effectComment(`denied for ${token}`, 1, 1)!
+    expect(comment).not.toContain(token)
+    expect(comment).toContain('denied for [redacted]')
   })
 })
 

@@ -8,6 +8,7 @@ Description=aifactory worker %i (runs jobs only, so more tasks run at once)
 WorkingDirectory=@ROOT@
 Environment=PATH=@NODE_BIN@:/usr/local/bin:/usr/bin:/bin
 Environment=FACTORY_WORKER_ONLY=1
+Environment=NODE_ENV=production
 Environment=PORT=300%i
 ExecStart=@ROOT@/scripts/run-server.sh
 Restart=always

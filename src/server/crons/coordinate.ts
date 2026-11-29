@@ -1,6 +1,7 @@
 import { defineCron } from '@getloopscale/loopzero/server/cron'
 
 import { coordinate } from '../coordinator/coordinate'
+import { maintainHolds } from '../coordinator/queue-hold'
 import { modelUnblocker } from '../coordinator/unblocker'
 import { modelScopeDrafter } from '../coordinator/draft'
 import { modelSecurityJudge } from '../coordinator/security-judgement'
@@ -23,7 +24,9 @@ import { createPromotionApi } from '../github/promotion-api'
  * closed set for each, applied through the panel's own actions and recorded (`coordinator/`). Then Evolve:
  * a failure that repeats on three tasks in a week becomes an issue for the factory, and its effect is
  * measured a week after it closes (`coordinator/evolve.ts`). In `trial`, the default, it records what it
- * would do and applies nothing, and Evolve only logs what it would file; `off` skips the pass.
+ * would do and applies nothing, and Evolve only logs what it would file; `off` skips the pass. The holds of a
+ * `prioritise` decision are kept and released first, in every mode and without a configuration: a hold made in
+ * `auto` lasts until its fix ends, whatever the mode is now.
  */
 export default defineCron('coordinate', {
   schedule: '*/10 * * * *',
@@ -31,6 +34,7 @@ export default defineCron('coordinate', {
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(
     githubPass('coordinate', async () => {
+      await maintainHolds(getDb())
       const mode = coordinatorModeFromEnv(process.env)
       // The review patterns have a mode of their own, so they run whatever the coordinator's is.
       const patternMode = reviewPatternModeFromEnv(process.env)

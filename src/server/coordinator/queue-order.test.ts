@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { readOf, unread } from '../factory/doctor'
+import { HELD_FOR_A_PERSON } from '../factory/failure-reasons'
 
 import type { TaskException } from './exceptions'
 import type { FailureEvent } from './evolve'
@@ -89,6 +90,20 @@ describe('a test that failed on several tasks of a repository', () => {
   it('is nothing for a designed wait', () => {
     const waiting = (id: number) => failure(id, { reason: `blocked by #4: ${TEST}` })
     expect(recogniseQueue(facts({ failures: [waiting(1), waiting(2)] }))).toBeUndefined()
+  })
+  it('is nothing for approved work handed over for an evaluation, whose reason names a command', () => {
+    const held = (id: number) =>
+      failure(id, {
+        stage: 'handoff',
+        reason: `${HELD_FOR_A_PERSON}: run \`pnpm evals:check\` against the recorded baseline for the agent configuration (src/server/factory/file-${id}.ts); then merge the pull request yourself, and the factory takes it to the release`,
+      })
+    const naming = queued(
+      7,
+      'The owner runs `pnpm evals:check` before a change to the agents is merged.',
+    )
+    expect(
+      recogniseQueue(facts({ failures: [held(1), held(2)], queue: readOf([queued(5), naming]) })),
+    ).toBeUndefined()
   })
   it('holds the others even when the fix is already first', () => {
     expect(recogniseQueue(facts({ queue: readOf([queued(7, fixBody), queued(5)]) }))).toMatchObject(

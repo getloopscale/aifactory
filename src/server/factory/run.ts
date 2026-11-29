@@ -74,7 +74,7 @@ import { FIX_COMMIT_MESSAGE, fixDetail, runFixes, type FixedRound } from './fixe
 import { openAmong } from './blocker-check'
 import { errorMessage } from './error-message'
 import { BlockedByOpenIssues, blockersNamed, unavailableNamed } from './blockers'
-import { BLOCKED_NO_CHANGE, NO_CHANGE, NO_PULL_REQUEST } from './failure-reasons'
+import { BLOCKED_NO_CHANGE, HELD_FOR_A_PERSON, NO_CHANGE, NO_PULL_REQUEST } from './failure-reasons'
 import {
   diffFacts,
   reviewBase,
@@ -246,7 +246,7 @@ export function heldFor(evaluated: string[], reviewed: string[]): Held | undefin
   if (steps.length === 0) return undefined
   return {
     headline: 'The reviewer approved this, and it waits for a person',
-    reason: `it changes what the factory never integrates on its own: ${steps.join(', and ')}; then merge the pull request yourself, and the factory takes it to the release`,
+    reason: `${HELD_FOR_A_PERSON}: ${steps.join(', and ')}; then merge the pull request yourself, and the factory takes it to the release`,
     cause: 'agent_configuration',
   }
 }

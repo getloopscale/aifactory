@@ -11,7 +11,7 @@ import {
   asksForWork,
   decideLinearItem,
   isComplete,
-  labelsChanged,
+  mappedLabelAdded,
   prefilterLinear,
   type LinearDecision,
   type LinearFacts,
@@ -45,6 +45,7 @@ export async function recordLinearDelivery(
 
   return db.transaction(async (tx) => {
     let decision: LinearDecision
+    let label: string | null = null
     let withdrawn:
       | {
           kind: 'issue_closed' | 'issue_unlabeled'
@@ -61,6 +62,7 @@ export async function recordLinearDelivery(
         .from(repository)
         .where(eq(repository.linearTeamId, facts.teamId))
       decision = decideLinearItem(facts, mapped)
+      label = mapped?.label ?? null
       // An item that closed or lost its label withdraws the task it started, as a GitHub issue does.
       if (!asksForWork(facts, mapped?.label ?? null)) {
         const [started] = await tx
@@ -135,8 +137,11 @@ export async function recordLinearDelivery(
         ),
       )
     await tx.update(ingress).set({ outcome: 'task_exists' }).where(eq(ingress.id, row.id))
-    // An item labelled again starts its cancelled, failed or handed-over task over.
-    if (labelsChanged(delivery.payload) && (await startOverOnLabel(tx, existing.id, 'linear'))) {
+    // An item given its mapped label again starts its cancelled, failed or handed-over task over.
+    if (
+      mappedLabelAdded(delivery.payload, item, label) &&
+      (await startOverOnLabel(tx, existing.id, 'linear'))
+    ) {
       await onTaskCreated?.(existing.id, delivery.deliveryId)
       return { status: 'task_restarted', taskId: existing.id }
     }

@@ -42,6 +42,10 @@ export async function retryWaiting(
  * while one is, the check is recorded on its failure (`blockedCheckedAt`), with the reason rewritten to name
  * the blockers still open, which sets its next one half an hour later, and the task stays failed. So a blocked task neither joins the queue nor takes a start of the
  * pass from a task that can run. A blocker that cannot be read is logged and checked on the next pass.
+ *
+ * A retry that throws for any other reason (a repository the App lost or that was archived) is logged with
+ * the task and its repository, counted as skipped, and the pass goes on: the oldest task failing every time
+ * must not stop the retries of all the others (#805).
  */
 export async function runDueRetries(
   deps: ActionDeps & Pick<BlockerReads, 'fetchIssue'>,
@@ -68,11 +72,23 @@ export async function runDueRetries(
       await retryAutomatically(deps, card.id)
       started += 1
     } catch (error) {
-      if (!(error instanceof ActionRefused)) throw error
+      if (!(error instanceof ActionRefused)) logRetryFailure(card, error)
       skipped += 1
     }
   }
   return { started, skipped, waiting }
+}
+
+/** Logs a due retry that failed for a reason other than a refusal, naming the task and its repository. */
+function logRetryFailure(card: { id: number; repository: string }, error: unknown): void {
+  console.error(
+    JSON.stringify({
+      event: 'retry_due_failed',
+      taskId: card.id,
+      repository: card.repository,
+      error: errorMessage(error),
+    }),
+  )
 }
 
 /** The blockers a task's last failure recorded, as references. Entries that are not names are ignored. */
@@ -225,4 +241,25 @@ export async function runConflictRetries(
     }
   }
   return { started, skipped }
+}
+
+/**
+ * The `retry-due` cron's pass: the due failed tasks, then the conflicts. A failure of the first half is logged
+ * and answered as `due: undefined`, and the conflict retries run anyway, so they never wait on it (#805).
+ */
+export async function runRetryPass(
+  deps: ActionDeps & Pick<BlockerReads, 'fetchIssue'>,
+  { limit }: { limit: number },
+  passes = { runDueRetries, runConflictRetries },
+): Promise<{
+  due: Awaited<ReturnType<typeof runDueRetries>> | undefined
+  conflict: Awaited<ReturnType<typeof runConflictRetries>>
+}> {
+  let due: Awaited<ReturnType<typeof runDueRetries>> | undefined
+  try {
+    due = await passes.runDueRetries(deps, { limit })
+  } catch (error) {
+    console.error(JSON.stringify({ event: 'retry_due_pass_failed', error: errorMessage(error) }))
+  }
+  return { due, conflict: await passes.runConflictRetries(deps, { limit }) }
 }
