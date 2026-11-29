@@ -18,6 +18,7 @@ const releaseResolvedPass = resolvedCatchUp()
  */
 export default defineCron('catch-up', {
   schedule: '*/5 * * * *',
+  concurrency: 'forbid',
   // A worker-only process leaves the crons to the main one (see worker-only.ts).
   handler: mainProcessOnly(
     githubPass('catch-up', async () => {
