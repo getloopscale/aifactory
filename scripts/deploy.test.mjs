@@ -632,43 +632,93 @@ describe('the deploy script', () => {
   })
 })
 
+/** Where this machine keeps a command the install script needs, so a test can offer it without the rest of the PATH. */
+const which = (name) =>
+  spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim()
+
+/**
+ * Runs the real install script from a copy of the repository layout whose path holds sed's special characters,
+ * with a PATH of only the commands it needs, fakes of systemctl and loginctl that write down how they were called,
+ * and the node and cloudflared it is given (in directories whose names hold them too).
+ */
+function install({ node = true, cloudflared = true } = {}) {
+  const base = mkdtempSync(join(tmpdir(), 'install-test-'))
+  homes.push(base)
+  const root = join(base, 'check#out&\\here')
+  mkdirSync(join(root, 'scripts'), { recursive: true })
+  copyFileSync(
+    new URL('./install-services.sh', import.meta.url),
+    join(root, 'scripts', 'install-services.sh'),
+  )
+  mkdirSync(join(root, 'ops', 'systemd'), { recursive: true })
+  writeFileSync(
+    join(root, 'ops', 'systemd', 'aifactory.service'),
+    'ExecStart=@NODE_BIN@/node @ROOT@/run\nEnvironment=HOME=@HOME@\n',
+  )
+  writeFileSync(
+    join(root, 'ops', 'systemd', 'aifactory-tunnel.service'),
+    'ExecStart=@CLOUDFLARED@ run\n',
+  )
+  const home = join(base, 'home&#')
+  const bin = join(base, 'bin')
+  const tools = join(base, 'tools#&')
+  for (const dir of [home, bin, tools]) mkdirSync(dir)
+  const calls = join(base, 'calls.log')
+  const fake = (dir, name, body) => {
+    writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`)
+    chmodSync(join(dir, name), 0o755)
+  }
+  for (const name of ['systemctl', 'loginctl']) fake(bin, name, `echo "${name} $*" >> '${calls}'`)
+  for (const name of ['dirname', 'basename', 'mkdir', 'sed', 'seq']) {
+    fake(bin, name, `exec ${which(name)} "$@"`)
+  }
+  if (node) fake(tools, 'node', 'exit 0')
+  if (cloudflared) fake(tools, 'cloudflared', 'exit 0')
+  const run = spawnSync(which('bash'), [join(root, 'scripts', 'install-services.sh')], {
+    env: { HOME: home, USER: 'owner', PATH: `${bin}:${tools}` },
+    encoding: 'utf8',
+  })
+  const units = join(home, '.config', 'systemd', 'user')
+  return {
+    run,
+    root,
+    home,
+    tools,
+    units: existsSync(units) ? readdirSync(units).sort() : [],
+    unit: (name) => readIfThere(join(units, name)),
+    log: readIfThere(calls) ?? '',
+  }
+}
+
 describe('the install script', () => {
-  it('keeps its behaviour with no cloudflared: it writes every unit, reloads and enables', () => {
-    const root = mkdtempSync(join(tmpdir(), 'install-test-'))
-    homes.push(root)
-    mkdirSync(join(root, 'scripts'))
-    copyFileSync(
-      new URL('./install-services.sh', import.meta.url),
-      join(root, 'scripts', 'install-services.sh'),
-    )
-    mkdirSync(join(root, 'ops', 'systemd'), { recursive: true })
-    writeFileSync(join(root, 'ops', 'systemd', 'aifactory.service'), 'ExecStart=@ROOT@/run\n')
-    writeFileSync(
-      join(root, 'ops', 'systemd', 'aifactory-tunnel.service'),
-      'ExecStart=@CLOUDFLARED@ run\n',
-    )
-    const home = join(root, 'home')
-    const bin = join(root, 'bin')
-    mkdirSync(home)
-    mkdirSync(bin)
-    const calls = join(root, 'calls.log')
-    for (const name of ['systemctl', 'loginctl']) {
-      writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> ${calls}\n`)
-      chmodSync(join(bin, name), 0o755)
-    }
-    const path = process.env.PATH.split(':')
-      .filter((dir) => !existsSync(join(dir, 'cloudflared')))
-      .join(':')
-    const run = spawnSync('bash', [join(root, 'scripts', 'install-services.sh')], {
-      env: { ...process.env, HOME: home, USER: 'owner', PATH: `${bin}:${path}` },
-      encoding: 'utf8',
-    })
-    const units = join(home, '.config', 'systemd', 'user')
+  it('fills in every path as it is, even with sed special characters, then reloads and enables', () => {
+    const { run, root, home, tools, units, unit, log } = install()
 
     expect(run.status).toBe(0)
-    expect(readdirSync(units).sort()).toEqual(['aifactory-tunnel.service', 'aifactory.service'])
-    const log = readFileSync(calls, 'utf8')
+    expect(units).toEqual(['aifactory-tunnel.service', 'aifactory.service'])
+    expect(unit('aifactory.service')).toBe(
+      `ExecStart=${tools}/node ${root}/run\nEnvironment=HOME=${home}\n`,
+    )
+    expect(unit('aifactory-tunnel.service')).toBe(`ExecStart=${tools}/cloudflared run\n`)
     expect(log).toMatch(/daemon-reload/)
     expect(log).toMatch(/enable aifactory.service aifactory-tunnel.service/)
+  })
+
+  it('stops with no cloudflared on the PATH, names it, and writes no unit', () => {
+    const { run, units, log } = install({ cloudflared: false })
+
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toMatch(/cloudflared is not on PATH/)
+    expect(units).toEqual([])
+    expect(log).toBe('')
+  })
+
+  it('stops with no node on the PATH, names it, and writes no unit', () => {
+    const { run, units, log } = install({ node: false })
+
+    expect(run.status).not.toBe(0)
+    expect(run.stderr).toMatch(/node is not on PATH/)
+    expect(units).toEqual([])
+    expect(log).toBe('')
   })
 })
