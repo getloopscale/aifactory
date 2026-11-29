@@ -15,7 +15,7 @@ import {
   watch,
 } from '../db/schema'
 import type { GithubApp } from '../github/app'
-import { autoMergeOrMergeable, type GithubApi } from '../github/pulls'
+import { autoMergeOrMergeable, pullRequestMismatch, type GithubApi } from '../github/pulls'
 
 import { errorMessage } from './error-message'
 import { PRE_RELEASE_BRANCH, releaseBranchOf } from './branches'
@@ -248,9 +248,12 @@ export async function release(
       `the pull request from ${PRE_RELEASE_BRANCH} to ${target} could not be opened: ${errorMessage(error)}`,
     )
   }
-  const pr = await deps.api.findPullRequest(row.repository, token, PRE_RELEASE_BRANCH)
+  const pr = await deps.api.findPullRequest(row.repository, token, PRE_RELEASE_BRANCH, target)
   if (!pr || pr.number !== opened.number)
     throw new ReleaseRefused('the release pull request was not found')
+  const mismatch = pullRequestMismatch(pr, { repository: row.repository, base: target })
+  if (mismatch)
+    throw new ReleaseRefused(`the release pull request is not the expected one: ${mismatch}`)
   if (pr.state !== 'open') throw new ReleaseRefused('the release pull request is closed')
   if (pr.draft) throw new ReleaseRefused('the release pull request is a draft: mark it ready first')
   const sha = pr.headSha

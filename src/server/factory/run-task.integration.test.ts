@@ -6745,6 +6745,18 @@ describe('release', () => {
     expect((await getDb().select().from(task).where(eq(task.id, id)))[0].stage).toBe('done')
   })
 
+  it('merges the release pull request into the release branch, not one of the same head into another base', async () => {
+    const id = await delivered()
+    repo().pullRequest({ number: 12, headRef: 'develop', baseRef: 'workspace' })
+    releasePr()
+
+    await release(dependencies(), id, { bump: 'patch', actor: 'human' })
+
+    expect(seen.merges.map((m) => m.number).slice(1)).toEqual([11])
+    expect(githubApi.answered('findPullRequest')).toContainEqual(['develop', 'main'])
+    expect(repo().pull(12)?.merged).toBe(false)
+  })
+
   it('does not release twice', async () => {
     const id = await delivered()
     await release(dependencies(), id, { bump: 'patch', actor: 'human' })
