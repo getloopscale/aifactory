@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, render as rtlRender, screen } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render as rtlRender,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CopyProvider, LANGUAGE_KEY } from '../lib/copy'
@@ -14,7 +21,54 @@ const render = (ui: ReactElement) =>
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
+
+const item = (id: number) => ({
+  task: {
+    id,
+    repository: 'o/r',
+    issueNumber: id,
+    title: `Task ${id}`,
+    stage: 'review',
+    costUsd: 0,
+  },
+  kind: 'review',
+  summary: `summary ${id}`,
+  at: new Date().toISOString(),
+})
+
+/** An inbox whose list the test changes, and the address the router holds. */
+function wide(entry = '/inbox') {
+  const list = { items: [item(1), item(2)] }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      String(url).includes('/api/panel/inbox')
+        ? Response.json(list)
+        : // The pane's own read answers with the task it asked for, which is how the test sees it.
+          Response.json({ message: `pane of ${String(url).split('/').pop()}` }, { status: 404 }),
+    ),
+  )
+  const at = { search: '', type: '' }
+  function Where() {
+    const location = useLocation()
+    const navigation = useNavigationType()
+    at.search = location.search
+    at.type = navigation
+    return null
+  }
+  rtlRender(
+    <MemoryRouter initialEntries={[entry]}>
+      <Page />
+      <Where />
+    </MemoryRouter>,
+    { wrapper: CopyProvider },
+  )
+  return { list, at }
+}
+
+const pane = () => screen.findByText(/^pane of /).then((node) => node.textContent)
 
 describe('the inbox', () => {
   it("shows the coordinator's reason for an escalated task", async () => {
@@ -57,5 +111,38 @@ describe('the inbox', () => {
     vi.stubGlobal('Notification', { permission: 'default', requestPermission: vi.fn() })
     render(<Page />)
     expect(screen.getByRole('button', { name: 'Notify me' })).toBeDefined()
+  })
+
+  it('keeps the first task beside the list when it leaves the list (#892)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { list, at } = wide()
+    await waitFor(() => expect(at.search).toBe('?task=1'))
+    expect(await pane()).toBe('pane of 1')
+    list.items = [item(2)]
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(screen.queryByText('summary 1')).toBeNull()
+    expect(await pane()).toBe('pane of 1')
+  })
+
+  it('writes the first task to the address by replacing the entry, keeping the rest', async () => {
+    const { at } = wide('/inbox?x=y')
+    await waitFor(() => expect(at.search).toBe('?x=y&task=1'))
+    expect(at.type).toBe('REPLACE')
+  })
+
+  it('leaves a task the address already names', async () => {
+    const { at } = wide('/inbox?task=2')
+    await screen.findByText('summary 1')
+    expect(at.search).toBe('?task=2')
+    expect(await pane()).toBe('pane of 2')
+  })
+
+  it('opens another task the owner picks', async () => {
+    const { at } = wide()
+    fireEvent.click(await screen.findByText('Task 2'))
+    expect(at.search).toBe('?task=2')
+    expect(await pane()).toBe('pane of 2')
   })
 })
