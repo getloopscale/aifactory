@@ -1,6 +1,18 @@
 import { PgDialect } from 'drizzle-orm/pg-core'
 import type { SQL } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+const accepted = vi.hoisted(() => ({
+  calls: [] as number[],
+  answer: { kind: 'integrated' } as { kind: string; reason?: string; error?: string },
+}))
+vi.mock('../factory/await-ci', async (original) => ({
+  ...(await original<typeof import('../factory/await-ci')>()),
+  acceptHandoffMerge: async (_deps: unknown, taskId: number) => {
+    accepted.calls.push(taskId)
+    return accepted.answer
+  },
+}))
 
 import {
   ActionRefused,
@@ -10,6 +22,7 @@ import {
   rerunChecksOf,
   resolveFinding,
   retry,
+  withdrawSendBack,
   type ActionDeps,
   type RerunApi,
 } from './actions'
@@ -120,12 +133,12 @@ describe('resolveFinding', () => {
    * One open snapshot finding. Each statement runs whole, as Postgres runs it, so two calls interleave only
    * between statements; an update applies only when its condition holds on the row as it is then.
    */
-  function store() {
+  function store(subject = 'snapshot', taskId: number | null = null) {
     const row = {
       id: 1,
-      subject: 'snapshot',
+      subject,
       ref: 'snap-1',
-      taskId: null,
+      taskId,
       resolvedAt: null as Date | null,
     }
     const conditions: string[] = []
@@ -218,6 +231,57 @@ describe('resolveFinding', () => {
     ).rejects.toThrow(ActionRefused)
     expect(conditions).toEqual([])
     expect(row.resolvedAt).toBeNull()
+  })
+
+  describe('accept_merge, on a handoff_merge finding (#1081)', () => {
+    const accept = (subject = 'handoff_merge', taskId: number | null = 5) => {
+      const { row, db } = store(subject, taskId)
+      accepted.calls = []
+      return {
+        row,
+        run: () =>
+          resolveFinding(
+            depsWith(db, async () => undefined),
+            1,
+            'accept_merge',
+          ),
+      }
+    }
+
+    it('integrates the task from the merge and closes the finding', async () => {
+      accepted.answer = { kind: 'integrated' }
+      const { row, run } = accept()
+      await expect(run()).resolves.toEqual({ findingId: 1 })
+      expect(accepted.calls).toEqual([5])
+      expect(row.resolvedAt).not.toBeNull()
+    })
+
+    it('closes the finding when the claim held and only the completion failed, which the next pass finishes', async () => {
+      accepted.answer = { kind: 'pending', error: 'connection lost' }
+      const { row, run } = accept()
+      await expect(run()).resolves.toEqual({ findingId: 1 })
+      expect(row.resolvedAt).not.toBeNull()
+    })
+
+    it('leaves the finding open when the merge cannot be accepted, so it can be tried again', async () => {
+      accepted.answer = { kind: 'refused', reason: 'its pull request is not merged' }
+      const { row, run } = accept()
+      await expect(run()).rejects.toThrow(new ActionRefused('its pull request is not merged'))
+      expect(row.resolvedAt).toBeNull()
+
+      accepted.answer = { kind: 'already' }
+      await expect(run()).resolves.toEqual({ findingId: 1 })
+      expect(row.resolvedAt).not.toBeNull()
+    })
+
+    it('is not something to do about another finding, nor one with no task', async () => {
+      const other = accept('snapshot')
+      await expect(other.run()).rejects.toThrow(/accept_merge is not something to do/)
+      const none = accept('handoff_merge', null)
+      await expect(none.run()).rejects.toThrow(/has no task/)
+      expect(none.row.resolvedAt).toBeNull()
+      expect(accepted.calls).toEqual([])
+    })
   })
 })
 
@@ -313,13 +377,19 @@ describe('a send-back of a task that waits for its checks (#1073)', () => {
       autoMergeSha: 'abc123',
     })
     api.before('disableAutoMerge', () => void seen.push('auto-merge off'))
+    const inserted: unknown[] = []
     const tx = {
       select: () => chain(() => [row]),
       update: (table: unknown) => {
         seen.push(table === finding ? 'clear finding' : 'claim')
         return chain(() => [{ id: 7 }])
       },
-      insert: () => chain(() => [{ id: 3 }]),
+      insert: () => ({
+        values: (values: unknown) => {
+          inserted.push(values)
+          return chain(() => [{ id: 3 }])
+        },
+      }),
     }
     const deps = {
       db: { select: () => chain(() => [row]) },
@@ -330,17 +400,26 @@ describe('a send-back of a task that waits for its checks (#1073)', () => {
           seen.push('queue')
         }),
     } as unknown as ActionDeps
-    return { deps, seen, pull, api }
+    return { deps, seen, pull, api, inserted }
   }
 
   it('turns auto-merge off on its pull request before the run is queued', async () => {
-    const { deps, seen, pull } = setup()
+    const { deps, seen, pull, inserted } = setup()
 
     await requestChanges(deps, 7, 'Rename it.')
 
     // The finding of a review whose send-back GitHub stopped ends with the send-back a person made (#1083).
     expect(seen).toEqual(['claim', 'auto-merge off', 'queue', 'clear finding'])
     expect(pull).toMatchObject({ autoMerge: false, autoMergeSha: undefined })
+    // The intake says so, for a withdrawal to turn it on again (#1082).
+    expect(inserted).toContainEqual(
+      expect.objectContaining({
+        stage: 'intake',
+        detail: expect.objectContaining({
+          restore: { resolvedSha: null, awaitingCiSha: 'abc123', autoMerge: true },
+        }),
+      }),
+    )
   })
 
   it('queues no run when GitHub will not turn auto-merge off', async () => {
@@ -407,5 +486,144 @@ describe('a send-back of a task that waits for its checks (#1073)', () => {
       /only with GitHub to turn auto-merge off/,
     )
     expect(seen).toEqual(['claim'])
+  })
+})
+
+describe('withdrawing a send-back of a task that waited for its checks (#1082)', () => {
+  const chain = (rows: () => unknown[]): unknown =>
+    new Proxy(() => undefined, {
+      get: (_t, key) =>
+        key === 'then'
+          ? (resolve: (v: unknown) => void, reject: (e: unknown) => void) =>
+              Promise.resolve().then(rows).then(resolve, reject)
+          : () => chain(rows),
+    })
+
+  const setup = ({
+    taken = false,
+    autoMerge,
+  }: { taken?: boolean; autoMerge?: boolean | undefined } = {}) => {
+    const seen: string[] = []
+    const row = {
+      id: 7,
+      stage: 'intake',
+      repository: 'paulo/app',
+      issueNumber: 42,
+      headSha: 'abc123',
+      awaitingCiSha: null,
+      mergedSha: null,
+      resolvedSha: null,
+      pullRequestUrl: 'https://github.com/paulo/app/pull/12',
+    }
+    const intake = {
+      stage: 'intake',
+      at: new Date(),
+      detail: {
+        decision: 'request_changes',
+        note: 'Rename it.',
+        decisionId: 5,
+        restore: {
+          resolvedSha: null,
+          awaitingCiSha: 'abc123',
+          ...(autoMerge === undefined ? {} : { autoMerge }),
+        },
+      },
+    }
+    const waited = { stage: 'done', at: new Date(), detail: { awaitingChecks: ['ci'] } }
+    const reads = [[row], [intake, waited]]
+    const api = new FakeGithub()
+    const repo = api.repo('paulo/app').prepare()
+    repo.heads.set('factory/42', 'abc123')
+    const pull = repo.pullRequest({
+      number: 12,
+      headRef: 'factory/42',
+      baseRef: 'workspace',
+      mergeableState: 'blocked',
+    })
+    api.before('enableAutoMerge', () => void seen.push('auto-merge on'))
+    const restored: unknown[] = []
+    const tx = {
+      update: () => ({
+        set: (values: unknown) => {
+          restored.push(values)
+          return chain(() => [{ id: 7 }])
+        },
+      }),
+      insert: () => chain(() => [{ id: 9 }]),
+    }
+    const deps = {
+      db: { select: () => chain(() => reads.shift() ?? []) },
+      github: { installationToken: async () => ({ token: 't' }) },
+      api,
+      inTransaction: async (
+        work: (tx: never, enqueue: unknown, dequeue: unknown) => Promise<unknown>,
+      ) => {
+        try {
+          const done = await work(tx as never, undefined, async () => {
+            seen.push('dequeue')
+            return !taken
+          })
+          seen.push('commit')
+          return done
+        } catch (error) {
+          seen.push('rollback')
+          throw error
+        }
+      },
+    } as unknown as ActionDeps
+    return { deps, seen, pull, api, restored }
+  }
+
+  it('turns auto-merge on again, pinned to the commit that was waiting, and the task keeps waiting', async () => {
+    const { deps, seen, pull, restored } = setup({ autoMerge: true })
+
+    await expect(withdrawSendBack(deps, 7)).resolves.toEqual({ decisionId: 9, stage: 'done' })
+
+    expect(seen).toEqual(['dequeue', 'auto-merge on', 'commit'])
+    expect(pull).toMatchObject({ autoMerge: true, autoMergeSha: 'abc123' })
+    expect(restored[0]).toEqual({ stage: 'done', resolvedSha: null, awaitingCiSha: 'abc123' })
+  })
+
+  it('turns it on for an intake that does not say whether the send-back turned it off', async () => {
+    const { deps, pull } = setup()
+
+    await withdrawSendBack(deps, 7)
+
+    expect(pull).toMatchObject({ autoMerge: true, autoMergeSha: 'abc123' })
+  })
+
+  it('leaves it off when the send-back found it off', async () => {
+    const { deps, seen, pull } = setup({ autoMerge: false })
+
+    await withdrawSendBack(deps, 7)
+
+    expect(seen).toEqual(['dequeue', 'commit'])
+    expect(pull.autoMerge).toBeFalsy()
+  })
+
+  it('refuses, giving nothing back, when GitHub will not turn auto-merge on', async () => {
+    const { deps, seen, api, pull } = setup({ autoMerge: true })
+    api.fail('enableAutoMerge', githubAnswered(502, 'changing paulo/app#12'))
+
+    await expect(withdrawSendBack(deps, 7)).rejects.toThrow(ActionRefused)
+
+    expect(seen).toEqual(['dequeue', 'auto-merge on', 'rollback'])
+    expect(pull.autoMerge).toBeFalsy()
+  })
+
+  it('refuses when the pull request is no longer open', async () => {
+    const { deps, seen, pull } = setup({ autoMerge: true })
+    Object.assign(pull, { state: 'closed', merged: true, mergeCommitSha: 'm1' })
+
+    await expect(withdrawSendBack(deps, 7)).rejects.toThrow(/no longer open/)
+    expect(seen).toEqual(['dequeue', 'rollback'])
+  })
+
+  it('does not touch auto-merge when the run was already taken', async () => {
+    const { deps, seen, pull } = setup({ taken: true, autoMerge: true })
+
+    await expect(withdrawSendBack(deps, 7)).rejects.toThrow(/already started/)
+    expect(seen).toEqual(['dequeue', 'rollback'])
+    expect(pull.autoMerge).toBeFalsy()
   })
 })

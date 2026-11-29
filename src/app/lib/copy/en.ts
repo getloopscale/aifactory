@@ -1034,6 +1034,11 @@ export const en = {
         confirm: 'Delete this snapshot? It cannot be recovered.',
       },
       revert: { label: 'Show it as red' },
+      handoff_merge: {
+        label: 'Accept the merge',
+        confirm:
+          'Accept this merge? Read the pull request on GitHub first: the task is integrated from the merge, and the pre-release is made from it.',
+      },
     },
     cost: {
       title: 'Cost',

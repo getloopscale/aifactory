@@ -1145,8 +1145,9 @@ describe('health', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it('shows held work the App merged with its pull request on GitHub and no button (#1073)', async () => {
-    serve({
+  it('shows held work the App merged with its pull request on GitHub and a button that accepts the merge (#1073, #1081)', async () => {
+    const calls = serve({
+      'POST /api/panel/findings/7/resolve': { findingId: 7 },
       'GET /api/panel/health': report({
         findings: [
           found({
@@ -1175,7 +1176,20 @@ describe('health', () => {
     expect(screen.getByRole('link', { name: 'Open it on GitHub' }).getAttribute('href')).toBe(
       'https://github.com/o/r/pull/12',
     )
-    expect(screen.queryByRole('button')).toBeNull()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Accept the merge' }))
+
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: 'POST',
+          url: '/api/panel/findings/7/resolve',
+          body: { action: 'accept_merge' },
+        }),
+      ),
+    )
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Read the pull request on GitHub'))
+    confirm.mockRestore()
   })
 
   it('shows a review GitHub kept from being sent back with its pull request and no button (#1083)', async () => {
