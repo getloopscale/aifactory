@@ -18,6 +18,18 @@ type Incoming =
   | { type: 'closed'; reason: string }
   | { type: 'error'; message: string }
 
+/** A message of the socket, or null for one that is not JSON or names no type. */
+function parse(data: unknown): Incoming | null {
+  try {
+    const message = JSON.parse(String(data)) as Incoming | null
+    return message && typeof message === 'object' && typeof message.type === 'string'
+      ? message
+      : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * The agent's own CLI, in the page: an xterm over the terminal's websocket. Leaving the component closes the
  * socket, which ends the session on the server.
@@ -48,19 +60,33 @@ export function Terminal({
     }
     socket.onopen = () =>
       socket.send(JSON.stringify({ type: 'open', taskId, role, cols: term.cols, rows: term.rows }))
+    // A server message that ends the terminal says more than the close that follows it.
+    let settled = false
+    const settle = (text: string) => {
+      settled = true
+      setStatus(text)
+    }
     socket.onmessage = (event: MessageEvent) => {
-      const message = JSON.parse(String(event.data)) as Incoming
+      const message = parse(event.data)
+      if (!message) return
       if (message.type === 'ready') setStatus('')
       else if (message.type === 'output') term.write(message.data)
-      else if (message.type === 'closed') setStatus(t.conversation.terminal.ended(message.reason))
-      else setStatus(t.conversation.terminal.failed(message.message))
+      else if (message.type === 'closed') settle(t.conversation.terminal.ended(message.reason))
+      else if (message.type === 'error') settle(t.conversation.terminal.failed(message.message))
     }
+    const dropped = () => {
+      if (!settled) settle(t.conversation.terminal.dropped)
+    }
+    socket.onclose = dropped
+    socket.onerror = dropped
     const typed = term.onData((data) => send({ type: 'input', data }))
     const sized = term.onResize(({ cols, rows }) => send({ type: 'resize', cols, rows }))
     return () => {
       typed.dispose()
       sized.dispose()
       socket.onmessage = null
+      socket.onclose = null
+      socket.onerror = null
       socket.close()
       term.dispose()
     }
