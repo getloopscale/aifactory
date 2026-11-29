@@ -99,6 +99,9 @@ const BROKEN_CONCLUSIONS = new Set(['failure', 'timed_out', 'action_required', '
 /** The most pages of 100 reports `commitChecks` reads of one commit before it says it could not read them all. */
 const MAX_CHECK_PAGES = 20
 
+/** The most pages of 100 entries a list (tags, releases, comments) is read to before it says it could not read them all. */
+const MAX_LIST_PAGES = 20
+
 export type CommitChecks = {
   checkRuns: { name: string; status: string; conclusion: string | null; url?: string }[]
   /** The combined state of the older commit statuses. `none` when there are no statuses at all. */
@@ -532,6 +535,62 @@ export function createGithubApi(
     return response
   }
 
+  const paged = (path: string, page: number) =>
+    `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`
+
+  /**
+   * Every page of a list of check reports (check runs, commit statuses), read up to its `total_count`: a report
+   * left on a later page would make the evidence look complete when it is not. With no `total_count`, a page
+   * shorter than 100 is the last. A list past `MAX_CHECK_PAGES`, or one that ends before its total, throws.
+   */
+  async function reportPages<T>(
+    repo: string,
+    token: string,
+    path: string,
+    what: string,
+    take: (body: any) => T[],
+  ) {
+    const items: T[] = []
+    for (let page = 1; page <= MAX_CHECK_PAGES; page++) {
+      const response = await ensure(await call(repo, token, paged(path, page)), what, [200])
+      const body = await response.json()
+      const got = take(body)
+      items.push(...got)
+      const total: number | undefined = body.total_count
+      if (total === undefined ? got.length < 100 : items.length >= total) return { items, body }
+      if (got.length === 0)
+        throw new Error(
+          `${what}: GitHub listed ${items.length} of ${total} reports, not all of them read`,
+        )
+    }
+    throw new Error(`${what}: more than ${MAX_CHECK_PAGES * 100} reports, not all of them read`)
+  }
+
+  /**
+   * Every page of a list GitHub answers as a plain array, until a page shorter than 100. With `key`, a page
+   * that adds nothing new also ends it, for an endpoint that may answer every page with the whole list.
+   * A list past `MAX_LIST_PAGES` throws rather than be read as complete.
+   */
+  async function listPages<T>(
+    repo: string,
+    token: string,
+    path: string,
+    what: string,
+    key?: (item: T) => string,
+  ) {
+    const items: T[] = []
+    const seen = new Set<string>()
+    for (let page = 1; page <= MAX_LIST_PAGES; page++) {
+      const response = await ensure(await call(repo, token, paged(path, page)), what, [200])
+      const got = (await response.json()) as T[]
+      const fresh = key ? got.filter((item) => !seen.has(key(item))) : got
+      for (const item of fresh) if (key) seen.add(key(item))
+      items.push(...fresh)
+      if (got.length < 100 || fresh.length === 0) return items
+    }
+    throw new Error(`${what}: more than ${MAX_LIST_PAGES * 100} entries, not all of them read`)
+  }
+
   /** Runs a GraphQL mutation on a pull request, by its node id. Returns the answer and what went wrong. */
   async function onPullRequest<T>(
     repo: string,
@@ -670,13 +729,14 @@ export function createGithubApi(
     },
 
     async versionTags(repo, token) {
-      const refs = (await (
-        await ensure(
-          await call(repo, token, '/git/matching-refs/tags/v'),
-          `listing the version tags of ${repo}`,
-          [200],
-        )
-      ).json()) as { ref: string }[]
+      // Whether this endpoint pages is not documented; reading by ref copes with either answer.
+      const refs = await listPages<{ ref: string }>(
+        repo,
+        token,
+        '/git/matching-refs/tags/v',
+        `listing the version tags of ${repo}`,
+        (r) => r.ref,
+      )
       return refs.map((r) => r.ref.slice('refs/tags/'.length))
     },
 
@@ -830,19 +890,13 @@ export function createGithubApi(
     },
 
     async releasesSince(repo, token, since) {
-      const releases = (await (
-        await ensure(
-          await call(repo, token, '/releases?per_page=100'),
-          `listing the releases of ${repo}`,
-          [200],
-        )
-      ).json()) as {
+      const releases = await listPages<{
         tag_name: string
         html_url: string
         prerelease: boolean
         draft: boolean
         published_at: string | null
-      }[]
+      }>(repo, token, '/releases', `listing the releases of ${repo}`)
       return releases
         .filter((r) => !r.prerelease && !r.draft && r.published_at !== null)
         .map((r) => ({ tag: r.tag_name, url: r.html_url, publishedAt: new Date(r.published_at!) }))
@@ -1038,32 +1092,7 @@ export function createGithubApi(
     },
 
     async commitChecks(repo, token, sha) {
-      // Every page is read: a failure left on a later page would make the evidence look complete when it is not.
-      const pages = async <T>(path: string, what: string, take: (body: any) => T[]) => {
-        const items: T[] = []
-        for (let page = 1; page <= MAX_CHECK_PAGES; page++) {
-          const response = await ensure(
-            await call(
-              repo,
-              token,
-              `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`,
-            ),
-            what,
-            [200],
-          )
-          const body = await response.json()
-          const got = take(body)
-          items.push(...got)
-          const total = body.total_count ?? 0
-          if (items.length >= total) return { items, body }
-          if (got.length === 0)
-            throw new Error(
-              `${what}: GitHub listed ${items.length} of ${total} reports, not all of them read`,
-            )
-        }
-        throw new Error(`${what}: more than ${MAX_CHECK_PAGES * 100} reports, not all of them read`)
-      }
-      const runs = await pages<{
+      const runs = await reportPages<{
         name: string
         status: string
         conclusion: string | null
@@ -1071,11 +1100,15 @@ export function createGithubApi(
         app?: { slug?: string } | null
         check_suite?: { id?: number } | null
       }>(
+        repo,
+        token,
         `/commits/${sha}/check-runs`,
         `reading the check runs of ${sha.slice(0, 7)} on ${repo}`,
         (b) => b.check_runs ?? [],
       )
-      const combined = await pages<{ context: string; state: string }>(
+      const combined = await reportPages<{ context: string; state: string }>(
+        repo,
+        token,
         `/commits/${sha}/status`,
         `reading the statuses of ${sha.slice(0, 7)} on ${repo}`,
         (b) => b.statuses ?? [],
@@ -1242,43 +1275,39 @@ export function createGithubApi(
     },
 
     async checkReports(repo, token, sha) {
-      const runs = (await (
-        await ensure(
-          await call(repo, token, `/commits/${sha}/check-runs?per_page=100`),
-          `reading the check runs of ${sha.slice(0, 7)} on ${repo}`,
-          [200],
-        )
-      ).json()) as {
-        check_runs: {
-          name: string
-          status: string
-          conclusion: string | null
-          html_url: string | null
-          output?: { summary?: string | null; text?: string | null }
-        }[]
-      }
-      const combined = (await (
-        await ensure(
-          await call(repo, token, `/commits/${sha}/status`),
-          `reading the statuses of ${sha.slice(0, 7)} on ${repo}`,
-          [200],
-        )
-      ).json()) as {
-        statuses?: {
-          context: string
-          state: string
-          description: string | null
-          target_url: string | null
-        }[]
-      }
+      const runs = await reportPages<{
+        name: string
+        status: string
+        conclusion: string | null
+        html_url: string | null
+        output?: { summary?: string | null; text?: string | null }
+      }>(
+        repo,
+        token,
+        `/commits/${sha}/check-runs`,
+        `reading the check runs of ${sha.slice(0, 7)} on ${repo}`,
+        (b) => b.check_runs ?? [],
+      )
+      const statuses = await reportPages<{
+        context: string
+        state: string
+        description: string | null
+        target_url: string | null
+      }>(
+        repo,
+        token,
+        `/commits/${sha}/status`,
+        `reading the statuses of ${sha.slice(0, 7)} on ${repo}`,
+        (b) => b.statuses ?? [],
+      )
       return [
-        ...runs.check_runs.map((r) => ({
+        ...runs.items.map((r) => ({
           name: r.name,
           state: runState(r.status, r.conclusion),
           detail: [r.output?.summary, r.output?.text].filter(Boolean).join('\n'),
           url: r.html_url ?? '',
         })),
-        ...(combined.statuses ?? []).map((s) => ({
+        ...statuses.items.map((s) => ({
           name: s.context,
           state: statusState(s.state),
           detail: s.description ?? '',
@@ -1379,22 +1408,18 @@ export function createGithubApi(
           createdAt: c.createdAt,
         }))
       }
-      const response = await ensure(
-        await call(
-          repo,
-          token,
-          `/issues/${issueNumber}/comments?per_page=100&since=${encodeURIComponent(since.toISOString())}`,
-        ),
-        `listing comments on ${repo}#${issueNumber}`,
-        [200],
-      )
-      const comments = (await response.json()) as {
+      const comments = await listPages<{
         id: number
         body?: string
         user?: { login: string; type: string } | null
         author_association: string
         created_at: string
-      }[]
+      }>(
+        repo,
+        token,
+        `/issues/${issueNumber}/comments?since=${encodeURIComponent(since.toISOString())}`,
+        `listing comments on ${repo}#${issueNumber}`,
+      )
       return comments.map((c) => ({
         id: String(c.id),
         body: c.body ?? '',

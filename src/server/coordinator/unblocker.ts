@@ -6,6 +6,7 @@ import type { Database } from '../db'
 import { task } from '../db/schema'
 import { oneShotAssistant, type AssistantSpec } from '../factory/assistant'
 import { coordinatorModel } from '../factory/models'
+import { dataBlock } from '../factory/prompt-data'
 import type { GithubApp } from '../github/app'
 
 import type { Decision, RecordedAction } from './decide'
@@ -75,11 +76,11 @@ export function unblockMessage(
     .join('\n')
   return [
     `Task ${exception.taskId} (the id your tools take). Issue ${issue.repo}#${issue.number}: ${issue.title}`,
-    `<issue-body>\n${issue.body}\n</issue-body>`,
+    dataBlock('issue-body', issue.body),
     `Exception: ${exception.kind} on ${exception.head}`,
     `Why the coordinator would escalate: ${escalation.reason}`,
     exception.conflictsWith ? `The pull request conflicts with ${exception.conflictsWith}.` : '',
-    `<evidence>\n${output}\n</evidence>`,
+    dataBlock('evidence', output),
     `Decisions already recorded:\n${before || '(none)'}`,
   ]
     .filter(Boolean)
