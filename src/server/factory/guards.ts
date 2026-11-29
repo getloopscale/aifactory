@@ -38,30 +38,75 @@ export const GATE_SCRIPTS = [
   'mutation',
 ] as const
 
-/** The gate scripts of a package.json, by name; nothing for a missing file, a script that is no string or no JSON. */
-export function gateScriptsOf(packageJson: string | undefined): Record<string, string> {
+/** The lifecycle scripts `pnpm install` runs, in CI before every gate; their `pre` and `post` hooks follow them. */
+const INSTALL_SCRIPTS = ['install', 'prepare']
+
+/** The string scripts of a package.json, by name; nothing for a missing file, no scripts or no JSON. */
+function scriptsOf(packageJson: string | undefined): Record<string, string> {
   if (!packageJson) return {}
   try {
     const scripts = (JSON.parse(packageJson) as { scripts?: Record<string, unknown> }).scripts ?? {}
-    const found: Record<string, string> = {}
-    for (const name of GATE_SCRIPTS) {
-      const script = scripts[name]
-      if (typeof script === 'string') found[name] = script
-    }
-    return found
+    return Object.fromEntries(
+      Object.entries(scripts).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    )
   } catch {
     return {}
   }
 }
 
-/** The gate scripts that differ between two package.json files: changed, added or removed. */
+/** Whether `command` names the script `name` as a whole word: `pnpm stryk`, `npm run stryk && x`. */
+function names(command: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?<![\\w:.-])${escaped}(?![\\w:.-])`).test(command)
+}
+
+/**
+ * Every script a gate can run: the gate scripts and the install's lifecycle scripts, the `pre` and `post` hooks
+ * pnpm runs around each, and any script one of them names, in turn. A name is taken as a script wherever it stands
+ * as a word, so the set is wider than what runs, never narrower.
+ */
+function guardedNames(scripts: Record<string, string>): Set<string> {
+  const guarded = new Set<string>([...GATE_SCRIPTS, ...INSTALL_SCRIPTS])
+  // Only a script the manifest has can join, so the set stops growing; a hook one side lacks is named by the other.
+  const runs = (candidate: string) =>
+    [...guarded].some(
+      (name) =>
+        candidate === `pre${name}` ||
+        candidate === `post${name}` ||
+        (scripts[name] !== undefined && names(scripts[name], candidate)),
+    )
+  let grown = true
+  while (grown) {
+    const joining = Object.keys(scripts).filter((name) => !guarded.has(name) && runs(name))
+    for (const name of joining) guarded.add(name)
+    grown = joining.length > 0
+  }
+  return guarded
+}
+
+/** The scripts of a package.json a gate script can run (`guardedNames`), by name. */
+export function gateScriptsOf(packageJson: string | undefined): Record<string, string> {
+  const scripts = scriptsOf(packageJson)
+  const guarded = guardedNames(scripts)
+  return Object.fromEntries(Object.entries(scripts).filter(([name]) => guarded.has(name)))
+}
+
+/**
+ * The scripts a gate can run that differ between two package.json files: changed, added or removed, read as
+ * guarded in either file. The CI's own scripts come first, in `GATE_SCRIPTS` order, then the rest by name.
+ */
 export function changedGateScripts(
   basePackageJson: string | undefined,
   headPackageJson: string | undefined,
 ): string[] {
   const base = gateScriptsOf(basePackageJson)
   const head = gateScriptsOf(headPackageJson)
-  return GATE_SCRIPTS.filter((name) => base[name] !== head[name])
+  const others = [...new Set([...Object.keys(base), ...Object.keys(head)])]
+    .filter((name) => !(GATE_SCRIPTS as readonly string[]).includes(name))
+    .sort()
+  return [...GATE_SCRIPTS, ...others].filter((name) => base[name] !== head[name])
 }
 
 /**

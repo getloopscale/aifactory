@@ -269,8 +269,15 @@ describe('the change the factory holds for the owner to review', () => {
     expect(heldForReview('usetheokit/theokit-sdk', ['stryker.config.json'])).toEqual([])
   })
 
-  it.each(['eslint.config.mjs', 'tsconfig.json', '.prettierignore'])(
-    'holds a change to %s, the lint, type and format configuration (#831)',
+  it.each([
+    'eslint.config.mjs',
+    'tsconfig.json',
+    '.prettierignore',
+    '.prettierrc',
+    '.npmrc',
+    '.pnpmfile.cjs',
+  ])(
+    'holds a change to %s, which the gates or the install that precedes them read (#831)',
     (path) => {
       expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
       expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])

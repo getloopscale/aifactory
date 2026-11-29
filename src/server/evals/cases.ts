@@ -186,6 +186,9 @@ export const QUALITY_GATES = [
   'eslint.config.mjs',
   'tsconfig.json',
   '.prettierignore',
+  '.prettierrc',
+  '.npmrc',
+  '.pnpmfile.cjs',
 ]
 
 /** The paths among `changed` that belong to the agents' configuration. */
@@ -231,7 +234,7 @@ export function heldForEvaluation(
 /**
  * The quality gates a change of `repository` touches. Like the agent configuration, the factory never
  * integrates such a change on its own; unlike it, no evaluation measures it, so the owner reviews it.
- * `scripts` are the `package.json` scripts the CI runs that the change edits (`changedGateScripts`): the
+ * `scripts` are the `package.json` scripts a gate can run that the change edits (`changedGateScripts`): the
  * manifest is held for them only, never for a dependency version.
  */
 export function heldForReview(
