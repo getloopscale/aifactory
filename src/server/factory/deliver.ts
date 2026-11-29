@@ -185,6 +185,26 @@ type Published = {
 }
 
 /**
+ * The release pull request as it stands, read again after it was opened or found: the one from the pre-release
+ * branch into `target`, from the repository itself, open and ready. Anything else is refused with the reason,
+ * before the release pins or merges anything.
+ */
+export async function releasePullRequest(
+  deps: Pick<DeliverDeps, 'api'>,
+  at: { repository: string; token: string; target: string; opened: { number: number } },
+) {
+  const pr = await deps.api.findPullRequest(at.repository, at.token, PRE_RELEASE_BRANCH, at.target)
+  if (!pr || pr.number !== at.opened.number)
+    throw new ReleaseRefused('the release pull request was not found')
+  const mismatch = pullRequestMismatch(pr, { repository: at.repository, base: at.target })
+  if (mismatch)
+    throw new ReleaseRefused(`the release pull request is not the expected one: ${mismatch}`)
+  if (pr.state !== 'open') throw new ReleaseRefused('the release pull request is closed')
+  if (pr.draft) throw new ReleaseRefused('the release pull request is a draft: mark it ready first')
+  return pr
+}
+
+/**
  * Promotes the pre-release branch to the release branch (the default one): a pull request from `develop`
  * is opened, or the one already open is taken, and merged, and a full release is created on the merge.
  * It is a promotion of the branch, so everything on `develop` goes with the item that was asked for.
@@ -248,14 +268,12 @@ export async function release(
       `the pull request from ${PRE_RELEASE_BRANCH} to ${target} could not be opened: ${errorMessage(error)}`,
     )
   }
-  const pr = await deps.api.findPullRequest(row.repository, token, PRE_RELEASE_BRANCH, target)
-  if (!pr || pr.number !== opened.number)
-    throw new ReleaseRefused('the release pull request was not found')
-  const mismatch = pullRequestMismatch(pr, { repository: row.repository, base: target })
-  if (mismatch)
-    throw new ReleaseRefused(`the release pull request is not the expected one: ${mismatch}`)
-  if (pr.state !== 'open') throw new ReleaseRefused('the release pull request is closed')
-  if (pr.draft) throw new ReleaseRefused('the release pull request is a draft: mark it ready first')
+  const pr = await releasePullRequest(deps, {
+    repository: row.repository,
+    token,
+    target,
+    opened,
+  })
   const sha = pr.headSha
   if (options.expectedHead && options.expectedHead !== sha)
     throw new ReleaseRefused(
