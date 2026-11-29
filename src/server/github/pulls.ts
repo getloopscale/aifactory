@@ -42,6 +42,10 @@ export type PullRequestState = {
   merged: boolean
   /** When it was merged, for a merged one. */
   mergedAt?: Date
+  /** The branch it goes into. */
+  baseRef: string
+  /** `owner/name` of the repository the head branch lives in; undefined when that fork was deleted. */
+  headRepo: string | undefined
 }
 
 /** An open pull request, with the branch and repository it comes from and the branch it goes into. */
@@ -108,6 +112,32 @@ export type CommitChecks = {
  * one that was already open: one the call opened is as it was asked for.
  */
 export type PullRequest = { number: number; url: string; draft?: boolean; title?: string }
+
+/** A pull request `openPullRequest` opened or found, with the branch it goes into and where its head lives. */
+export type OpenedPullRequest = PullRequest & {
+  /** The branch it goes into. */
+  baseRef: string
+  /** `owner/name` of the repository the head branch lives in; undefined when that fork was deleted. */
+  headRepo: string | undefined
+}
+
+/**
+ * Why a pull request is not the one the factory expects, or undefined when it is: it must go into `base`
+ * and come from a branch of `repository` itself, never a fork. A lookup by head names only a branch, so
+ * this is checked before anything marks, pins or merges what it found.
+ */
+export function pullRequestMismatch(
+  pull: { number: number; baseRef: string; headRepo: string | undefined },
+  expected: { repository: string; base: string },
+): string | undefined {
+  if (pull.headRepo === undefined)
+    return `pull request #${pull.number} comes from a repository that no longer exists, not from ${expected.repository}`
+  if (pull.headRepo.toLowerCase() !== expected.repository.toLowerCase())
+    return `pull request #${pull.number} comes from ${pull.headRepo}, not from ${expected.repository}`
+  if (pull.baseRef !== expected.base)
+    return `pull request #${pull.number} goes into ${pull.baseRef}, not into ${expected.base}`
+  return undefined
+}
 
 /** A pull request read by its number, as the wait for the repository's checks needs it. */
 export type PullRequestDetail = {
@@ -230,13 +260,13 @@ export type GithubApi = {
   createCheckRun(repo: string, token: string, check: CheckRun): Promise<void>
   /**
    * Opens a pull request from `head` into `base`, or into the default branch when `base` is not given,
-   * or returns the one already open for it.
+   * or returns the one already open for it: into `base` only, when it is given.
    */
   openPullRequest(
     repo: string,
     token: string,
     pull: { head: string; base?: string; title: string; body: string; draft?: boolean },
-  ): Promise<PullRequest>
+  ): Promise<OpenedPullRequest>
   /**
    * Creates a release and the tag it points at. A tag that already has a release is not an error:
    * the existing release comes back, so a repeated call delivers once.
@@ -274,8 +304,13 @@ export type GithubApi = {
   workflowRunsOnTag(repo: string, token: string, tag: string): Promise<TagWorkflowRun[]>
   /** Whether `ancestor` is in the history of `descendant`. */
   contains(repo: string, token: string, descendant: string, ancestor: string): Promise<boolean>
-  /** The pull request opened from `head`, open or not, if there is one. */
-  findPullRequest(repo: string, token: string, head: string): Promise<PullRequestState | undefined>
+  /** The pull request opened from `head`, into `base` when it is given, open or not, if there is one. */
+  findPullRequest(
+    repo: string,
+    token: string,
+    head: string,
+    base?: string,
+  ): Promise<PullRequestState | undefined>
   /** The open pull requests from the branch `head` of the repository's owner into `base`. */
   openPullRequestsBetween(
     repo: string,
@@ -440,6 +475,27 @@ const pullRequestFile = (f: {
   ...(f.patch === undefined ? {} : { patch: f.patch }),
 })
 
+/** A pull request as GitHub lists it, with what says where it goes and where it comes from. */
+type ListedPull = {
+  number: number
+  html_url: string
+  draft?: boolean
+  title?: string
+  base?: { ref: string }
+  head?: { repo?: { full_name: string } | null }
+}
+
+/** The query of a lookup of the pull requests from a branch of the repository's owner, into `base` when given. */
+const pullsQuery = (repo: string, state: 'open' | 'all', head: string, base?: string) =>
+  `state=${state}&head=${repo.split('/')[0]}:${encodeURIComponent(head)}` +
+  (base === undefined ? '' : `&base=${encodeURIComponent(base)}`)
+
+/** The base and head repository of a listed pull request; a deleted fork has no head repository. */
+const identity = (pull: ListedPull) => ({
+  baseRef: pull.base?.ref ?? '',
+  headRepo: pull.head?.repo?.full_name,
+})
+
 /** The most files GitHub's compare lists for one comparison. */
 const MAX_COMPARE_FILES = 3000
 
@@ -540,21 +596,17 @@ export function createGithubApi(
     },
 
     async openPullRequest(repo, token, pull) {
-      const owner = repo.split('/')[0]
       const open = (await (
         await ensure(
-          await call(
-            repo,
-            token,
-            `/pulls?state=open&head=${owner}:${encodeURIComponent(pull.head)}`,
-          ),
+          await call(repo, token, `/pulls?${pullsQuery(repo, 'open', pull.head, pull.base)}`),
           `listing pull requests of ${repo}`,
           [200],
         )
-      ).json()) as { number: number; html_url: string; draft?: boolean; title?: string }[]
-      if (open[0]) {
-        const { number, html_url: url, draft, title } = open[0]
-        return { number, url, draft, title }
+      ).json()) as ListedPull[]
+      const found = open.find((p) => pull.base === undefined || p.base?.ref === pull.base)
+      if (found) {
+        const { number, html_url: url, draft, title } = found
+        return { number, url, draft, title, ...identity(found) }
       }
 
       const base =
@@ -580,7 +632,7 @@ export function createGithubApi(
           [201],
         )
       ).json()) as { number: number; html_url: string }
-      return { number: created.number, url: created.html_url }
+      return { number: created.number, url: created.html_url, baseRef: base, headRepo: repo }
     },
 
     async createRelease(repo, token, release) {
@@ -706,23 +758,20 @@ export function createGithubApi(
       return (await ensure(response, `reading ${path} at ${ref} on ${repo}`, [200])).text()
     },
 
-    async findPullRequest(repo, token, head) {
-      const owner = repo.split('/')[0]
+    async findPullRequest(repo, token, head, base) {
       const found = (await (
         await ensure(
-          await call(repo, token, `/pulls?state=all&head=${owner}:${encodeURIComponent(head)}`),
+          await call(repo, token, `/pulls?${pullsQuery(repo, 'all', head, base)}`),
           `listing pull requests of ${repo}`,
           [200],
         )
-      ).json()) as {
-        number: number
-        html_url: string
+      ).json()) as (ListedPull & {
         head: { sha: string }
         draft: boolean
         state: 'open' | 'closed'
         merged_at: string | null
-      }[]
-      const pr = found[0]
+      })[]
+      const pr = found.find((p) => base === undefined || p.base?.ref === base)
       return pr
         ? {
             number: pr.number,
@@ -732,6 +781,7 @@ export function createGithubApi(
             state: pr.state,
             merged: pr.merged_at !== null,
             mergedAt: pr.merged_at ? new Date(pr.merged_at) : undefined,
+            ...identity(pr),
           }
         : undefined
     },
