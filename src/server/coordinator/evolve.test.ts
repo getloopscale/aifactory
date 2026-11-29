@@ -1,6 +1,8 @@
 import { FACTORY_SIGNATURE } from '../../shared/personas'
 import { describe, expect, it } from 'vitest'
 
+import { HELD_FOR_A_PERSON } from '../factory/failure-reasons'
+
 import {
   DESIGNED_WAITS,
   EVOLVE,
@@ -109,7 +111,16 @@ describe('reasonOf', () => {
 
 describe('isDesignedWait', () => {
   it('knows a task blocked by another issue and one waiting for an answer', () => {
-    expect(DESIGNED_WAITS).toEqual(['blocked by', 'waiting for an answer'])
+    expect(DESIGNED_WAITS).toEqual([
+      'blocked by',
+      'waiting for an answer',
+      'it changes what the factory never integrates on its own',
+    ])
+    expect(
+      isDesignedWait(
+        signatureOf(`${HELD_FOR_A_PERSON}: run \`pnpm evals:check\` against the recorded baseline`),
+      ),
+    ).toBe(true)
     expect(isDesignedWait('blocked by #<n>, still open')).toBe(true)
     expect(isDesignedWait('Blocked by #<n>')).toBe(true)
     expect(isDesignedWait('waiting for an answer')).toBe(true)

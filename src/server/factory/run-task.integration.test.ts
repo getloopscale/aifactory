@@ -110,9 +110,23 @@ async function runTask(...args: Parameters<typeof runOnly>) {
   return thenMerge(args[0], args[1], await runOnly(...args))
 }
 
-/** A resumed run, and the merge-task job it queued when the review approved its work. */
-async function resumeTask(...args: Parameters<typeof resumeOnly>) {
-  return thenMerge(args[0], args[1], await resumeOnly(...args))
+/**
+ * A resumed run, and the merge-task job it queued when the review approved its work. With no question named, it
+ * resumes the task's newest question, which is the one `poll-answers` queued the resume for.
+ */
+async function resumeTask(d: RunTaskDeps, taskId: number, questionId?: number) {
+  const named = questionId ?? (await newestQuestion(taskId))
+  return thenMerge(d, taskId, await resumeOnly(d, taskId, named))
+}
+
+async function newestQuestion(taskId: number): Promise<number> {
+  const [newest] = await getDb()
+    .select({ id: question.id })
+    .from(question)
+    .where(eq(question.taskId, taskId))
+    .orderBy(desc(question.id))
+    .limit(1)
+  return newest?.id ?? 0
 }
 
 async function seedTask(issueNumber = 7): Promise<number> {
@@ -5447,6 +5461,70 @@ describe('runTask waiting for an answer', () => {
     )[0]
     expect(failed.detail).toMatchObject({ failedAt: 'waiting' })
     expect((failed.detail as { error: string }).error).toContain('nobody answered in 7 days')
+  })
+
+  it('does not let an expired question fail the task again once a retry asks a new one (#802)', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    await runTask(deps(sandbox, { harness: askingBuilder() }), id)
+    // The first question was asked eight days ago, and nobody answered it.
+    await getDb()
+      .update(question)
+      .set({ askedAt: new Date(Date.now() - 8 * 86_400_000) })
+      .where(eq(question.taskId, id))
+    expect((await poll(sandbox)).expired).toHaveLength(1)
+
+    // A retry: the run asks a second question and the task waits on it.
+    await getDb().update(task).set({ stage: 'intake' }).where(eq(task.id, id))
+    const again = await runTask(deps(sandbox, { harness: askingBuilder() }), id)
+    expect(again.status).toBe('waiting')
+
+    replies()
+    expect(await poll(sandbox)).toEqual({ answered: [], expired: [], waiting: 1 })
+    const [row] = await getDb().select().from(task).where(eq(task.id, id))
+    expect(row.stage).toBe('waiting')
+    expect(await stagesOf(id)).toEqual([
+      'sandbox',
+      'build',
+      'waiting',
+      'failed',
+      'sandbox',
+      'build',
+      'waiting',
+    ])
+  })
+
+  it('resumes the question its job names when the task has two answered questions', async () => {
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    const builder = askingBuilder()
+    await runTask(deps(sandbox, { harness: builder }), id)
+    replies(owner())
+    const polled = await poll(sandbox)
+    const [named] = polled.answered
+    const [asked] = await getDb().select().from(question).where(eq(question.id, named))
+    const [other] = await getDb()
+      .insert(question)
+      .values({
+        taskId: id,
+        body: 'Another question?',
+        commentId: '9002',
+        snapshotId: 'snap-other',
+        sessionId: asked.sessionId,
+        harness: asked.harness,
+        costUsd: 0,
+        answer: 'Another answer.',
+        answeredBy: 'paulo',
+        answeredAt: new Date(),
+      })
+      .returning({ id: question.id })
+
+    await resumeTask(deps(sandbox, { harness: builder }), id, named)
+
+    expect(sandbox.restored).toEqual(['snap-1'])
+    const rows = await getDb().select().from(question).where(eq(question.taskId, id))
+    const resumed = Object.fromEntries(rows.map((r) => [r.id, r.resumedAt !== null]))
+    expect(resumed).toEqual({ [named]: true, [other.id]: false })
   })
 
   it('fails, saying why, when the provider cannot save a sandbox or the agent left no session', async () => {
