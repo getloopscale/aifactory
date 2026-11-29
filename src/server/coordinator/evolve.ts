@@ -1,4 +1,5 @@
 import { isFactoryRepository } from '../evals/cases'
+import { HELD_FOR_A_PERSON } from '../factory/failure-reasons'
 import { repoItemRef } from '../factory/item-ref'
 import { redactSecrets } from '../factory/transcript'
 import { FACTORY_SIGNATURE } from '../../shared/personas'
@@ -36,7 +37,7 @@ export const EVOLVE = {
 } as const
 
 /** The waits the factory was designed to have: a signature that starts with one, or that names a provider limit, is never filed. */
-export const DESIGNED_WAITS = ['blocked by', 'waiting for an answer'] as const
+export const DESIGNED_WAITS = ['blocked by', 'waiting for an answer', HELD_FOR_A_PERSON] as const
 
 /** The provider refusing to serve the account (spend or usage limit, matched on the signature, where numbers are already `<n>`): a state of the account, not a defect to fix here. */
 const PROVIDER_LIMIT = /spend_limit|usage limit exceeded/i
