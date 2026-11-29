@@ -455,6 +455,8 @@ export async function completeRelease(
   const tagged = created && (await publishesFromTag(deps.db, row.repository)) ? created : undefined
   const publishing = tagged ? ('tag' as const) : published.publishing
   if (tagged) await waitForTagWorkflow(deps, { row, target, mergeSha, actor, tag: tagged })
+  if (releaseError && !isResolvedAnchor(row))
+    await recordUntagged(deps, { row, target, mergeSha, actor, releaseError })
 
   // The merge is on the default branch now, so its checks are watched from here on.
   await deps.db.insert(watch).values({
@@ -624,6 +626,36 @@ async function waitForTagWorkflow(
     tagUrl: input.tag.url,
     detail: `waiting for the workflow run of ${input.tag.tag} to start`,
   })
+}
+
+/**
+ * Records the factory's own release that the merge landed and that could not be tagged, as a failed `own_tag`
+ * publication: nothing was published, so the next release that contains the task's merge releases it and closes
+ * its issue (`failedUnreleased` in `ship.ts`). A resolved anchor needs none: it stays `done`.
+ */
+async function recordUntagged(
+  deps: Pick<DeliverDeps, 'db'>,
+  input: {
+    row: typeof task.$inferSelect
+    target: string
+    mergeSha: string
+    actor: string
+    releaseError: string
+  },
+) {
+  await deps.db
+    .insert(publication)
+    .values({
+      taskId: input.row.id,
+      repository: input.row.repository,
+      releaseBranch: input.target,
+      promotedSha: input.mergeSha,
+      actor: input.actor,
+      kind: 'own_tag',
+      status: 'failed',
+      detail: `the release of ${input.mergeSha} could not be created: ${input.releaseError}`,
+    })
+    .onConflictDoNothing({ target: publication.taskId })
 }
 
 /**

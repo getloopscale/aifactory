@@ -424,8 +424,10 @@ export const publication = pgTable('publication', {
   /**
    * `changesets`: the repository's workflow versions and publishes. `tag`: the factory pushed `tag` and
    * the workflow that tag starts publishes it; the tasks are released once that workflow succeeded.
+   * `own_tag`: always `failed`, the factory's own release merged and its tag could not be created, so the
+   * next release that contains the task's merge carries it.
    */
-  kind: text('kind', { enum: ['changesets', 'tag'] })
+  kind: text('kind', { enum: ['changesets', 'tag', 'own_tag'] })
     .notNull()
     .default('changesets'),
   /** The tag a `tag` publication waits for, and the page of its release. */
