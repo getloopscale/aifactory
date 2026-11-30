@@ -1,3 +1,5 @@
+import { NO_TIME_LEFT } from './failure-reasons'
+
 /** The least an agent pass is worth starting with. Under it, the pass would be cut before it got anywhere. */
 export const MIN_AGENT_MS = 5 * 60_000
 
@@ -12,7 +14,7 @@ export const DEFAULT_REVIEW_MS = 10 * 60_000
 type Limits = { sandboxMs: number; agentMs: number; checkMs?: number; reviewMs?: number }
 
 /** How the reason of a run stopped by `NoTimeForAgent` starts. */
-export const NO_TIME_FOR_AGENT = 'no time left for another agent pass: '
+export const NO_TIME_FOR_AGENT = `${NO_TIME_LEFT}another agent pass: `
 
 /** A run whose sandbox has too little time left for another agent pass and the checks and review after it. */
 export class NoTimeForAgent extends Error {
@@ -82,4 +84,40 @@ export function planAgentPass(
     agentTimeLeft(inSession, 0)
     return { kind: 'renew' }
   }
+}
+
+/** A step that may take longer than the sandbox has left: it is not started, so the sandbox never stops under it. */
+export class NoTimeForStep extends Error {
+  constructor(step: string, neededMs: number, elapsedMs: number, sandboxMs: number) {
+    super(
+      `${NO_TIME_LEFT}${step}: ${Math.floor(elapsedMs / 60_000)} of the sandbox's ` +
+        `${Math.floor(sandboxMs / 60_000)} minutes are gone, and it may take ${Math.ceil(neededMs / 60_000)}`,
+    )
+    this.name = 'NoTimeForStep'
+  }
+}
+
+/**
+ * Whether a step that may take `neededMs` (the checks, a review) starts now or after a new session, on the two
+ * clocks `planAgentPass` reads. Throws `NoTimeForStep` when the run has less than that left, or the session has
+ * and no new one would help: a step that started anyway would die with the sandbox, and a provider's own words
+ * for that are never read as a run out of time (#873).
+ */
+export function planStep(
+  step: string,
+  neededMs: number,
+  limits: { sandboxMs: number },
+  clock: { runElapsedMs: number; sessionElapsedMs: number },
+  session?: SessionCap,
+): 'start' | 'renew' {
+  if (limits.sandboxMs - clock.runElapsedMs < neededMs) {
+    throw new NoTimeForStep(step, neededMs, clock.runElapsedMs, limits.sandboxMs)
+  }
+  if (session === undefined || session.maxSessionMs - clock.sessionElapsedMs >= neededMs) {
+    return 'start'
+  }
+  if (!session.renewable || session.maxSessionMs < neededMs) {
+    throw new NoTimeForStep(step, neededMs, clock.sessionElapsedMs, session.maxSessionMs)
+  }
+  return 'renew'
 }

@@ -399,6 +399,15 @@ describe('the cause of a failure', () => {
     }
   })
 
+  it('is out_of_time for a step that was not started because the sandbox had too little time left', () => {
+    for (const error of [
+      "no time left for the checks: 50 of the sandbox's 60 minutes are gone, and it may take 15",
+      "no time left for the docs lens: 85 of the sandbox's 90 minutes are gone, and it may take 10",
+    ]) {
+      expect(failureCause(error)).toBe('out_of_time')
+    }
+  })
+
   it('is no_change for an agent that left the repository as it was', () => {
     for (const error of [
       'the agent made no change to the repository, and the reviewer did not confirm the issue is resolved: it is not. The agent said: done',

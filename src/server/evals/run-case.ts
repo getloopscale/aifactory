@@ -6,8 +6,10 @@ import {
   DEFAULT_CHECK_MS,
   DEFAULT_REVIEW_MS,
   NoTimeForAgent,
+  NoTimeForStep,
   agentTimeLeft,
   fitToSession,
+  planStep,
 } from '../factory/agent-time'
 import {
   changePlanPrompt,
@@ -306,6 +308,22 @@ class CaseRun {
     return result
   }
 
+  /**
+   * As `Run.roomFor`: a step that may take `neededMs` is not started when the sandbox has less left. A case has
+   * one sandbox session, so there is no new one to move to, and the case ends unmeasured like a pass with no time.
+   * A lens catches it and the case goes on without that lens, as in `Run.lensed`.
+   */
+  private roomFor(step: string, neededMs: number): void {
+    const elapsed = Date.now() - this.started
+    planStep(step, neededMs, this.limits, { runElapsedMs: elapsed, sessionElapsedMs: elapsed })
+  }
+  private get checkMs(): number {
+    return this.limits.checkMs ?? DEFAULT_CHECK_MS
+  }
+  private get reviewMs(): number {
+    return this.limits.reviewMs ?? DEFAULT_REVIEW_MS
+  }
+
   private agentInput(prompt: string, longest = Infinity, role?: CodingRole): HarnessInput {
     return {
       ...(role ? { role } : {}),
@@ -547,7 +565,8 @@ class CaseRun {
   }
 
   /** Runs the checks on the commit and keeps every result, as the factory keeps its evidence. */
-  private check(sha: string): Promise<CheckResult[]> {
+  private async check(sha: string): Promise<CheckResult[]> {
+    this.roomFor('the checks', this.checkMs)
     return this.clock.time('checks', () => this.checkOnce(sha))
   }
 
@@ -558,7 +577,7 @@ class CaseRun {
       this.backend,
       this.repoDir,
       this.c.checks,
-      this.limits.checkMs ?? DEFAULT_CHECK_MS,
+      this.checkMs,
     ).finally(async () => {
       // As `Run.verify`: what a check wrote never reaches the next commit (#868).
       await must(this.backend, `git -C ${this.repoDir} reset -q --hard ${sha}`)
@@ -575,11 +594,12 @@ class CaseRun {
     unplanned: string[],
     required: RequiredByCheck[],
   ): Promise<ReviewVerdict> {
+    this.roomFor('the review', this.reviewMs)
     this.reviewRounds++
     const { c } = this
     const input: HarnessInput = {
       cwd: this.repoDir,
-      timeoutMs: this.limits.reviewMs ?? DEFAULT_REVIEW_MS,
+      timeoutMs: this.reviewMs,
       role: 'reviewer',
       prompt: reviewPrompt({
         repo: c.repository,
@@ -642,11 +662,12 @@ class CaseRun {
         findings: [],
       }
     } else {
+      this.roomFor('the security review', this.reviewMs)
       const diff = await securityDiff(this.backend, this.repoDir, this.c.baseSha)
       const result = await this.agentCall('security', 'security', () =>
         security.run(this.backend, {
           cwd: this.repoDir,
-          timeoutMs: this.limits.reviewMs ?? DEFAULT_REVIEW_MS,
+          timeoutMs: this.reviewMs,
           prompt: securityPrompt({
             repo: this.c.repository,
             issueNumber: this.c.issueNumber,
@@ -719,12 +740,13 @@ class CaseRun {
       try {
         const documents = await documentPaths(this.backend, this.repoDir)
         if (documents.length === 0) continue
+        this.roomFor(`the ${lens.name} lens`, this.reviewMs)
         const diff = await securityDiff(this.backend, this.repoDir, this.c.baseSha)
         const agent = this.deps.lens ?? this.deps.reviewer
         const result = await this.agentCall('lens', 'reviewer', () =>
           agent.run(this.backend, {
             cwd: this.repoDir,
-            timeoutMs: this.limits.reviewMs ?? DEFAULT_REVIEW_MS,
+            timeoutMs: this.reviewMs,
             role: 'reviewer',
             prompt: lens.prompt({
               repo: this.c.repository,
@@ -788,8 +810,9 @@ class CaseRun {
   private async integrationGate(sha: string): Promise<CaseEnd | undefined> {
     const checks = this.c.integrationChecks ?? []
     if (checks.length === 0) return undefined
+    this.roomFor('the integration checks', this.checkMs)
     const results = await this.clock.time('integration_checks', () =>
-      runChecks(this.backend, this.repoDir, checks, this.limits.checkMs ?? DEFAULT_CHECK_MS),
+      runChecks(this.backend, this.repoDir, checks, this.checkMs),
     )
     this.checkRuns.push(...results.map((result) => ({ ...result, sha })))
     const failed = failingChecks(results)
@@ -1083,7 +1106,8 @@ export async function runCase(
       await run.build()
       return run.result(await run.loop())
     } catch (error) {
-      if (!(error instanceof Stopped || error instanceof NoTimeForAgent)) throw error
+      const outOfTime = error instanceof NoTimeForAgent || error instanceof NoTimeForStep
+      if (!(error instanceof Stopped || outOfTime)) throw error
       const cause = error instanceof Stopped ? error.failureCause : undefined
       return run.result({ stopped: error.message, ...(cause ? { cause } : {}) })
     }

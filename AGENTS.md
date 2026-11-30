@@ -297,7 +297,7 @@ reads that file, not a convention.
   second handoff on the same head is decided again. Every decision is a `coordinator_action` row, unique on task, exception kind and head except for a `trial` one, which leaves the head free for `auto`; a
   task gets at most two applied actions of each family (`MAX_APPLIED`, `FAMILY` in `decide.ts`: reworking the checks,
   or unblocking the review), then the next one of that family is escalated. A failure of the work is
-  told by how the run starts its reason (`factory/failure-reasons.ts`, `NO_TIME_FOR_AGENT`, `AGENT_OUT_OF_TIME`):
+  told by how the run starts its reason (`factory/failure-reasons.ts`, `NO_TIME_LEFT`, `AGENT_OUT_OF_TIME`):
   `checks_red` is sent back on its branch with what the failing checks printed on the head (`evidence`, through
   `failingOutput`, escalated when nothing was kept), `out_of_time` is sent back to continue from the branch, and
   `no_change` is sent back once with what the run recorded, then escalated; each is told apart by its failure
@@ -440,7 +440,12 @@ reads that file, not a convention.
   agent's last words, its session) and a method for each step; `run-task.ts` is only the public entry
   points. A new step is a new method, not a branch inside another. The same step goes into
   `src/server/evals/run-case.ts`, which runs evaluation cases along the factory's path without pushing:
-  without it, the suite measures a factory that no longer exists.
+  without it, the suite measures a factory that no longer exists. A step with a time limit (the checks, a
+  review, the security review, a lens, the integration checks) calls `roomFor` before it starts: when the sandbox
+  has less than that limit left the step is not started and the run fails with a reason that starts with
+  `NO_TIME_LEFT`, which the coordinator reads as `out_of_time`, instead of dying with the sandbox in the provider's
+  words. A lens is the exception, since it never fails a task: it is recorded as `invalid` with that reason and
+  the run goes on.
 - **A check that fails on the base is not the task's.** When a rework after failing checks changes nothing, or
   the same checks fail again on the next commit (`sameChecks`), `Run.refuseRedBase` runs those checks on the
   commit the work started from (`BaseProbe` in `factory/base-checks.ts`, in a checkout of its own, each check at

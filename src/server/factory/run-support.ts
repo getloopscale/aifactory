@@ -25,6 +25,12 @@ export const MAX_CHECK_REWORKS = MAX_ATTEMPTS - 1
 /** Thrown inside a stage so the run can report which stage failed. */
 export class StageFailure extends Error {}
 
+/**
+ * The sandbox has too little time left for what the run would start next, so the run stops before starting it.
+ * The reason starts with `NO_TIME_LEFT`, which the coordinator reads as a run out of time.
+ */
+export class OutOfSandboxTime extends StageFailure {}
+
 /** The agent asked a person something and the run is parked: not a failure, and not done. */
 export class Asked extends Error {
   constructor(readonly result: RunResult) {

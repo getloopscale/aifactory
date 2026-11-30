@@ -69,6 +69,7 @@ import {
 } from './run-task'
 import { mergeTask } from './merge-task'
 import { queuedMerges, thenMerge } from '../../test/merge-job'
+import { failureCause } from '../coordinator/exceptions'
 import { runContinuation } from './run-support'
 import { fixedBaseNote } from './ci-wait'
 import {
@@ -8443,6 +8444,7 @@ describe('runTask agent time', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
   })
 
   it('cuts the first build so the checks and the review still fit in the sandbox', async () => {
@@ -8492,6 +8494,81 @@ describe('runTask agent time', () => {
     expect((failed.detail as { error: string }).error).toMatch(
       /no time left for another agent pass: 31 of the sandbox's 60 minutes/,
     )
+  })
+
+  /** The last failure the task recorded, as the coordinator reads it. */
+  const lastError = async (id: number) => {
+    const [failed] = await getDb()
+      .select()
+      .from(stageEvent)
+      .where(eq(stageEvent.taskId, id))
+      .orderBy(desc(stageEvent.id))
+      .limit(1)
+    return (failed.detail as { error: string }).error
+  }
+
+  /** A reviewer that approves once the checks and its own reading took the run to `minutes` of the sandbox's 60. */
+  const approvingAt = (start: number, minutes: number) => {
+    const reviewer = approving()
+    const read = reviewer.run
+    reviewer.run = async (backend, input) => {
+      vi.spyOn(Date, 'now').mockReturnValue(start + minutes * MIN)
+      return read(backend, input)
+    }
+    return reviewer
+  }
+
+  it('fails approved work whose integration checks could outlive the sandbox, instead of starting them', async () => {
+    await getDb()
+      .insert(repository)
+      .values({
+        fullName: 'paulo/app',
+        enabled: true,
+        checks: [{ name: 'unit', command: 'run-unit' }],
+        integrationChecks: [{ name: 'integration', command: 'run-integration' }],
+      })
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(changed())
+    // 10 minutes are left after the approval, and a check may take 15.
+    const reviewer = approvingAt(Date.now(), 50.5)
+
+    const result = await runTask(deps(sandbox, { reviewer, timeouts }), id)
+
+    expect(result).toMatchObject({ status: 'failed' })
+    expect(sandbox.backend.commands.some((c) => c.includes('run-unit'))).toBe(true)
+    expect(sandbox.backend.commands.some((c) => c.includes('run-integration'))).toBe(false)
+    const error = await lastError(id)
+    expect(error).toMatch(
+      /^no time left for the integration checks: 50 of the sandbox's 60 minutes are gone, and it may take 15/,
+    )
+    expect(failureCause(error)).toBe('out_of_time')
+  })
+
+  it('goes on without a lens the sandbox has no time left for, and records why it did not run', async () => {
+    vi.stubEnv('FACTORY_LENS_MODE', 'trial')
+    const id = await seedTask()
+    const sandbox = new FakeSandbox(
+      changed((command) =>
+        command.includes('ls-files -z') ? { stdout: 'AGENTS.md\0src/truncate.js\0' } : undefined,
+      ),
+    )
+    // 7 minutes are left after the approval, and a lens may take 10.
+    const reviewer = approvingAt(Date.now(), 52.5)
+
+    const result = await runTask(deps(sandbox, { reviewer, timeouts }), id)
+
+    expect(result).toMatchObject({ status: 'done' })
+    expect(reviewer.prompts).toHaveLength(1)
+    const rows = await getDb().select().from(review).where(eq(review.taskId, id))
+    const lenses = rows.filter((r) => r.reviewer.startsWith('lens:'))
+    expect(lenses).toHaveLength(1)
+    expect(lenses[0]).toMatchObject({
+      reviewer: 'lens:docs (fake-reviewer)',
+      verdict: 'invalid',
+      summary:
+        "the docs lens could not run: no time left for the docs lens: 52 of the sandbox's 60 minutes are gone, and it may take 10",
+      findings: [],
+    })
   })
 
   it('refuses as before when the provider has a session cap but cannot save a sandbox', async () => {
