@@ -552,26 +552,27 @@ describe('releases', () => {
 })
 
 describe('what changed between two branches, and the files of a branch', () => {
-  /** A compare that answers one page of files per request, then none. */
-  function comparePages(
-    pages: { filename: string; status?: string; previous_filename?: string }[][],
-  ) {
+  /**
+   * A compare that answers as GitHub does: every file it lists is on the first page, whatever `per_page` says, and
+   * a later page has none (measured on nodejs/node v20.0.0...v20.1.0 on 2026-11-29: 300 files on page 1, 0 on page 2).
+   */
+  function compare(files: { filename: string; status?: string; previous_filename?: string }[]) {
     const urls: string[] = []
     const fetch = async (url: string) => {
       urls.push(url.replace('https://api.github.com/repos/o/r', ''))
       const page = Number(new URL(url).searchParams.get('page'))
-      return new Response(JSON.stringify({ files: pages[page - 1] ?? [] }), { status: 200 })
+      return new Response(JSON.stringify({ files: page === 1 ? files : [] }), { status: 200 })
     }
     return { fetch, urls }
   }
+  const added = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ filename: `f${i}`, status: 'added' }))
 
-  it('lists every file the head changed since the base, page by page, with its status and the old name of a rename', async () => {
-    const { fetch, urls } = comparePages([
-      [
-        { filename: 'apps/loopbot/a.ts', status: 'modified' },
-        { filename: 'b.md', status: 'renamed', previous_filename: 'old/b.md' },
-      ],
-      [{ filename: '.changeset/brave-fox.md', status: 'added' }],
+  it('lists every file the head changed since the base, in one request, with its status and the old name of a rename', async () => {
+    const { fetch, urls } = compare([
+      { filename: 'apps/loopbot/a.ts', status: 'modified' },
+      { filename: 'b.md', status: 'renamed', previous_filename: 'old/b.md' },
+      { filename: '.changeset/brave-fox.md', status: 'added' },
     ])
 
     expect(await createGithubApi(fetch).changedFiles('o/r', 't', 'main', 'develop')).toEqual([
@@ -579,19 +580,21 @@ describe('what changed between two branches, and the files of a branch', () => {
       { path: 'b.md', status: 'renamed', previousPath: 'old/b.md' },
       { path: '.changeset/brave-fox.md', status: 'added' },
     ])
-    expect(urls).toEqual([
-      '/compare/main...develop?per_page=100&page=1',
-      '/compare/main...develop?per_page=100&page=2',
-      '/compare/main...develop?per_page=100&page=3',
-    ])
+    expect(urls).toEqual(['/compare/main...develop?per_page=100&page=1'])
   })
 
-  it('refuses to answer for a change larger than GitHub lists, rather than leave files out', async () => {
-    const page = Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}`, status: 'added' }))
-    const { fetch } = comparePages(Array.from({ length: 10 }, () => page))
+  it('lists every file of a comparison one file short of what GitHub lists', async () => {
+    const { fetch } = compare(added(299))
+    expect(await createGithubApi(fetch).changedFiles('o/r', 't', 'main', 'develop')).toHaveLength(
+      299,
+    )
+  })
+
+  it('refuses a comparison whose first page is full, since GitHub lists the files only there (#821)', async () => {
+    const { fetch } = compare(added(300))
     await expect(
       createGithubApi(fetch).changedFiles('o/r', 't', 'main', 'develop'),
-    ).rejects.toThrow(/main\.\.\.develop on o\/r changes 3000 files or more/)
+    ).rejects.toThrow(/main\.\.\.develop on o\/r changes 300 files or more/)
   })
 
   it('throws when GitHub will not compare the branches', async () => {

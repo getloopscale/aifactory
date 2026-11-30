@@ -3,6 +3,7 @@ import { and, desc, eq } from 'drizzle-orm'
 import type { Database } from '../db'
 import { question, task, type TaskStage } from '../db/schema'
 
+import { heldByAnother, type Holder } from './job-holder'
 import { mergeDetailOf } from './merge-task'
 import { enterStage } from './stages'
 import { outcome, type Facts } from './transitions'
@@ -28,6 +29,8 @@ export type StoppedJob = {
   event: 'run_stopped' | 'merge_stopped'
   /** The commit a `merge-task` was queued to merge: a merge of another commit is not this job's. */
   sha?: string
+  /** The job this delivery is of (`deliveredJob`): a run another job holds, or that this one ended, is not failed. */
+  jobId?: string | null
 }
 
 export type Stopped = { status: 'failed'; stage: TaskStage } | { status: 'skipped'; reason: string }
@@ -35,10 +38,19 @@ export type Stopped = { status: 'failed'; stage: TaskStage } | { status: 'skippe
 /**
  * Whether the task is still where the stopped job left it. `transitions.ts` says which stages are the job's,
  * and a merge job owns only the merge of its own commit (`waiting`, the sha of the task's last `merge` stage).
+ * A run whose recorded `holder` is another job, or a delivery of this one that ended on its own, is not this
+ * job's either (#948).
  */
-export function decideStopped(row: Facts, job: StoppedJob, waiting?: string): Stopped {
+export function decideStopped(
+  row: Facts,
+  job: StoppedJob,
+  waiting?: string,
+  holder: Holder = { jobId: null },
+): Stopped {
   const allowed = outcome(row, job.event)
   if (allowed.kind !== 'action') return { status: 'skipped', reason: allowed.reason }
+  const another = heldByAnother(holder, job.jobId)
+  if (another) return { status: 'skipped', reason: another }
   if (job.sha && waiting !== job.sha) {
     return {
       status: 'skipped',
@@ -63,7 +75,10 @@ export async function failStoppedTask(
     const [row] = await tx.select().from(task).where(eq(task.id, taskId)).for('update')
     if (!row) return { status: 'skipped', reason: `task ${taskId} does not exist` }
     const waiting = job.sha ? (await mergeDetailOf(tx, taskId))?.sha : undefined
-    const decided = decideStopped(row, job, waiting)
+    const decided = decideStopped(row, job, waiting, {
+      jobId: row.runJobId,
+      ended: row.runJobEndedAt !== null,
+    })
     if (decided.status === 'failed') {
       await enterStage(tx, taskId, 'failed', {
         failedAt: row.stage,

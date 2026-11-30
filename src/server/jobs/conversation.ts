@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { deliverPending, failStoppedDeliveries } from '../factory/conversation'
 import { getDb } from '../db'
 import { jobDeps } from '../factory/job-deps'
+import { deliveredJob } from '../factory/job-holder'
 import { logStopped, redelivered, WORKER_STOPPED } from '../factory/job-redelivery'
 import { withLeaseHeartbeat } from '../factory/lease'
 import { deferJobWhileTerminal } from '../factory/task-writer'
@@ -15,8 +16,10 @@ export default defineJob('conversation', {
   maxAttempts: 1,
   async handler({ input, signal, extendLease, attempt }) {
     // The worker that ran this job stopped: the message it had taken fails with that reason, and is not asked twice.
+    // Only the message this job's own delivery claimed: one that another delivery holds stays pending.
+    const jobId = await deliveredJob(getDb(), 'conversation', input, attempt)
     if (redelivered(attempt)) {
-      const failed = await failStoppedDeliveries(getDb(), input.taskId, WORKER_STOPPED)
+      const failed = await failStoppedDeliveries(getDb(), input.taskId, WORKER_STOPPED, jobId)
       logStopped('conversation', attempt, { taskId: input.taskId }, { failed })
       return
     }
@@ -27,7 +30,7 @@ export default defineJob('conversation', {
       return
     const deps = await jobDeps(input.taskId)
     await withLeaseHeartbeat(extendLease, async () => {
-      const delivered = await deliverPending(deps, input.taskId, signal)
+      const delivered = await deliverPending(deps, input.taskId, signal, jobId)
       console.log(
         JSON.stringify({
           event: 'conversation_delivered',

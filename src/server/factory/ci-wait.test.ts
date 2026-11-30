@@ -4,6 +4,7 @@ import type { CheckReport, PullRequestDetail } from '../github/pulls'
 
 import { AUTOMATIC_RETRIES } from './transitions'
 import {
+  BLAMED_SILENCE_MS,
   CI_SILENCE_MS,
   checksFeedback,
   decideWaitingIntegration,
@@ -166,6 +167,44 @@ describe('decideWaitingIntegration after the base was blamed', () => {
   ])('keeps waiting while the blamed check is %s on the base', (_name, baseReports, step) => {
     expect(decide({ reports: failing, baseReports, blamedOnBase: ['CI'] })).toEqual(step)
   })
+
+  it('tells a person when the base still has no run of the blamed check after a week (#885)', () => {
+    const step = decide({
+      reports: failing,
+      baseReports: [report('Lint', 'success')],
+      blamedOnBase: ['CI'],
+      waitedMs: 7 * 24 * 60 * 60_000,
+    })
+    expect(step).toMatchObject({
+      kind: 'person',
+      reason: expect.stringContaining('CI'),
+      stopAutoMerge: true,
+    })
+  })
+
+  it('keeps waiting for a blamed check with no run on the base up to the limit, and not one millisecond more', () => {
+    const at = (waitedMs: number) =>
+      decide({ reports: failing, baseReports: [], blamedOnBase: ['CI'], waitedMs }).kind
+    expect(at(BLAMED_SILENCE_MS)).toBe('wait')
+    expect(at(BLAMED_SILENCE_MS + 1)).toBe('person')
+  })
+
+  it.each([
+    ['red', [report('CI', 'failure')], { kind: 'wait', baseRed: ['CI'] }],
+    ['running', [report('CI', 'pending')], { kind: 'wait' }],
+  ])(
+    'keeps waiting past the limit while the blamed check is %s on the base',
+    (_name, baseReports, step) => {
+      expect(
+        decide({
+          reports: failing,
+          baseReports,
+          blamedOnBase: ['CI'],
+          waitedMs: 365 * 24 * 60 * 60_000,
+        }),
+      ).toEqual(step)
+    },
+  )
 
   it('does not merge the base while another blamed check is still red there', () => {
     const step = decide({

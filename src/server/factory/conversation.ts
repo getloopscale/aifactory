@@ -1,5 +1,5 @@
 import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
-import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm'
 
 import type { Database } from '../db'
 import { agentMessage, agentRun, task } from '../db/schema'
@@ -411,12 +411,14 @@ async function attempt(
  * Fails the message a worker that stopped had claimed, when its `conversation` job is delivered again: it ends
  * `failed` with `reason` instead of being asked a second time. Only while the agent is stopped (`ask_agent`), since
  * a working pass claims the messages it is given itself; the messages nobody claimed stay pending for the job
- * `stuckConversations` queues. Under the task's row lock. Answers how many messages it failed.
+ * `stuckConversations` queues. Under the task's row lock. Answers how many messages it failed. With `jobId`, the
+ * job delivered again, a message another job claimed stays pending (#948).
  */
 export async function failStoppedDeliveries(
   db: Database,
   taskId: number,
   reason: string,
+  jobId: string | null = null,
 ): Promise<number> {
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(task).where(eq(task.id, taskId)).for('update')
@@ -431,6 +433,10 @@ export async function failStoppedDeliveries(
           eq(agentMessage.taskId, taskId),
           eq(agentMessage.delivery, 'pending'),
           isNotNull(agentMessage.claimedAt),
+          // A claim with no recorded job is failed as it always was.
+          jobId
+            ? or(isNull(agentMessage.claimedByJob), eq(agentMessage.claimedByJob, jobId))
+            : undefined,
         ),
       )
       .returning({ id: agentMessage.id })
@@ -443,11 +449,13 @@ export async function deliverPending(
   deps: RunTaskDeps,
   taskId: number,
   signal?: AbortSignal,
+  /** The `conversation` job this delivery is of, recorded on each message it claims. */
+  jobId: string | null = null,
 ): Promise<Ended[]> {
   const done: Ended[] = []
   for (;;) {
     if (signal?.aborted) return done
-    const claimed = await claimNext(deps.db, taskId)
+    const claimed = await claimNext(deps.db, taskId, new Date(), undefined, jobId)
     if (!claimed) return done
     done.push(await deliverMessage(deps, claimed, signal))
   }

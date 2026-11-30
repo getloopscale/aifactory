@@ -30,6 +30,7 @@ import { getDb, getPool, type Database } from '../db'
 import * as schema from '../db/schema'
 import { codeEvent, codeSession } from '../db/schema'
 import { jobBackend } from '../factory/job-backend'
+import { heldByAnother } from '../factory/job-holder'
 import { toStored } from '../factory/transcript'
 
 import { acceptedPlanMessage } from '../agents/prompts/code-plan'
@@ -599,8 +600,13 @@ export function claimStep(state: CodeState, idleMs: number, hasMessage: boolean)
  * `starting` through `transitions.ts`. The state is the writer claim, so two jobs never both get it. A claim
  * nothing touched for `CLAIM_STALE_MS` belongs to a worker that is gone: it is given back first, and when its
  * message was already marked, the turn is failed with an `error` event saying why, in the same transaction.
+ * `jobId` is the `code-turn` job that takes the turn, kept so that only its own redelivery fails it.
  */
-export async function claimTurn(sessionId: string, now = new Date()): Promise<Claim> {
+export async function claimTurn(
+  sessionId: string,
+  now = new Date(),
+  jobId: string | null = null,
+): Promise<Claim> {
   return getDb().transaction(async (tx) => {
     const [session] = await tx
       .select()
@@ -616,7 +622,12 @@ export async function claimTurn(sessionId: string, now = new Date()): Promise<Cl
     if (step.kind === 'busy' || step.kind === 'nothing') return { kind: step.kind }
     const [moved] = await tx
       .update(codeSession)
-      .set({ state: step.state, stopRequestedAt: null, updatedAt: sql`now()` })
+      .set({
+        state: step.state,
+        turnJobId: step.kind === 'claim' ? jobId : null,
+        stopRequestedAt: null,
+        updatedAt: sql`now()`,
+      })
       .where(eq(codeSession.id, sessionId))
       .returning()
     if (step.kind === 'claim') return { kind: 'claimed', session: moved!, message: message! }
@@ -671,16 +682,21 @@ async function markUnanswered(tx: Tx, sessionId: string) {
  * `running` as `failed` with `reason` as its error, instead of the message being run a second time. A turn still in
  * `starting` had not marked its message yet, so the marker is written here and the next message is not held behind
  * it; a `running` one wrote it when it started. Answers whether the session moved. Under the row's lock.
+ * A turn that another job claimed is left alone: `jobId` is the job delivered again (#948).
  */
-export async function failStoppedTurn(sessionId: string, reason: string): Promise<boolean> {
+export async function failStoppedTurn(
+  sessionId: string,
+  reason: string,
+  jobId: string | null = null,
+): Promise<boolean> {
   return getDb().transaction(async (tx) => {
     const [session] = await tx
-      .select({ state: codeSession.state })
+      .select({ state: codeSession.state, turnJobId: codeSession.turnJobId })
       .from(codeSession)
       .where(eq(codeSession.id, sessionId))
       .for('update')
     const failed = session && failedState(session.state)
-    if (!failed) return false
+    if (!failed || heldByAnother({ jobId: session.turnJobId }, jobId)) return false
     if (session.state === 'starting') await markUnanswered(tx, sessionId)
     await insertEvent(tx, sessionId, { kind: 'error', content: reason })
     await tx

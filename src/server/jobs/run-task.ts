@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm'
 import { getDb } from '../db'
 import { decision } from '../db/schema'
 import { jobDeps } from '../factory/job-deps'
+import { deliveredJob, whileHoldingRun } from '../factory/job-holder'
 import { failStoppedTask, logStopped, redelivered } from '../factory/job-redelivery'
 import { withLeaseHeartbeat } from '../factory/lease'
 import { deferJobWhileTerminal, holdJobForTerminal } from '../factory/task-writer'
@@ -40,53 +41,76 @@ export default defineJob('run-task', {
       console.log(JSON.stringify({ event: 'task_skipped', taskId: input.taskId, why: 'withdrawn' }))
       return
     }
+    const jobId = await deliveredJob(getDb(), 'run-task', input, attempt)
     // The worker that ran this job stopped and its lease lapsed: the task fails for a person instead of running twice.
+    // Only a run this job still holds: one it queued again, or that a newer job took, is left alone.
     if (redelivered(attempt)) {
       const ended = await failStoppedTask(getDb(), input.taskId, {
         job: 'run-task',
         attempt,
         event: 'run_stopped',
+        jobId,
       })
       logStopped('run-task', attempt, { taskId: input.taskId }, ended)
       return
     }
-    // While the sandbox provider refuses for credit, the run waits in the queue instead of failing.
-    if (await deferJobWhilePaused({ name: 'run-task', input, taskId: input.taskId })) return
-    // A terminal is the task's one writer: the job waits in the queue until it closes.
-    if (await deferJobWhileTerminal(getDb(), { name: 'run-task', input, taskId: input.taskId }))
-      return
-    const deps = await jobDeps(input.taskId)
-
-    // The lease is two minutes and a run up to half an hour: renew it while the run is alive.
-    await withLeaseHeartbeat(extendLease, async () => {
-      // A first run's issue is judged before any sandbox starts, even when no pass of the scheduler saw it queued;
-      // in `auto` a task that is not ready is held back here and this job ends.
-      if (await startReadiness(input.taskId, input)) {
-        console.log(JSON.stringify({ event: 'task_held', taskId: input.taskId, why: 'readiness' }))
-        return
-      }
-      const [decided] = input.decisionId
-        ? await getDb().select().from(decision).where(eq(decision.id, input.decisionId))
-        : []
-      const continuation = runContinuation(
-        decided,
-        input.feedback,
-        input.resume,
-        input.mergeBase,
-        input.fromReview,
-        input.conversation,
-      )
-      const result = await runTask(deps, input.taskId, signal, continuation)
-      // The provider refused the sandbox for credit: the same input runs again after the pause.
-      if (result.status === 'held') {
-        await holdJobForTerminal({ name: 'run-task', input, taskId: input.taskId })
-        return
-      }
-      if (result.status === 'deferred') {
-        await deferJobAfterRefusal({ name: 'run-task', input, taskId: input.taskId })
-        return
-      }
-      console.log(JSON.stringify({ event: 'task_finished', taskId: input.taskId, ...result }))
-    })
+    // This delivery holds the run until it ends, whether it runs the task or queues it again.
+    await whileHoldingRun(getDb(), input.taskId, jobId, () => deliver(input, signal, extendLease))
   },
 })
+
+type RunTaskInput = {
+  taskId: number
+  decisionId?: number
+  feedback?: string
+  resume?: boolean
+  mergeBase?: boolean
+  fromReview?: boolean
+  conversation?: boolean
+}
+
+/** One delivery of the job: the run waits in the queue while it cannot start, and runs the task otherwise. */
+async function deliver(
+  input: RunTaskInput,
+  signal: AbortSignal,
+  extendLease: (seconds?: number) => Promise<void>,
+): Promise<void> {
+  // While the sandbox provider refuses for credit, the run waits in the queue instead of failing.
+  if (await deferJobWhilePaused({ name: 'run-task', input, taskId: input.taskId })) return
+  // A terminal is the task's one writer: the job waits in the queue until it closes.
+  if (await deferJobWhileTerminal(getDb(), { name: 'run-task', input, taskId: input.taskId }))
+    return
+  const deps = await jobDeps(input.taskId)
+
+  // The lease is two minutes and a run up to half an hour: renew it while the run is alive.
+  await withLeaseHeartbeat(extendLease, async () => {
+    // A first run's issue is judged before any sandbox starts, even when no pass of the scheduler saw it queued;
+    // in `auto` a task that is not ready is held back here and this job ends.
+    if (await startReadiness(input.taskId, input)) {
+      console.log(JSON.stringify({ event: 'task_held', taskId: input.taskId, why: 'readiness' }))
+      return
+    }
+    const [decided] = input.decisionId
+      ? await getDb().select().from(decision).where(eq(decision.id, input.decisionId))
+      : []
+    const continuation = runContinuation(
+      decided,
+      input.feedback,
+      input.resume,
+      input.mergeBase,
+      input.fromReview,
+      input.conversation,
+    )
+    const result = await runTask(deps, input.taskId, signal, continuation)
+    // The provider refused the sandbox for credit: the same input runs again after the pause.
+    if (result.status === 'held') {
+      await holdJobForTerminal({ name: 'run-task', input, taskId: input.taskId })
+      return
+    }
+    if (result.status === 'deferred') {
+      await deferJobAfterRefusal({ name: 'run-task', input, taskId: input.taskId })
+      return
+    }
+    console.log(JSON.stringify({ event: 'task_finished', taskId: input.taskId, ...result }))
+  })
+}

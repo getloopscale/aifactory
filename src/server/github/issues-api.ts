@@ -27,6 +27,8 @@ export type IssuesApi = {
   addLabels(repo: string, token: string, issueNumber: number, labels: string[]): Promise<void>
   /** Replaces the body of an issue with `body`. */
   updateIssueBody(repo: string, token: string, issueNumber: number, body: string): Promise<void>
+  /** Opens a closed issue again. One that is open stays open. */
+  reopenIssue(repo: string, token: string, issueNumber: number): Promise<void>
 }
 
 import { refuseTracked } from '../work-source/tracker'
@@ -99,6 +101,15 @@ export function createIssuesApi(
       await expect(
         await call(repo, token, `/issues/${issueNumber}`, { body }, 'PATCH'),
         `updating the body of ${repo}#${issueNumber}`,
+        [200],
+      )
+    },
+
+    async reopenIssue(repo, token, issueNumber) {
+      refuseTracked(repo, issueNumber, 'reopening')
+      await expect(
+        await call(repo, token, `/issues/${issueNumber}`, { state: 'open' }, 'PATCH'),
+        `reopening ${repo}#${issueNumber}`,
         [200],
       )
     },

@@ -22,3 +22,9 @@ export const NO_CHANGE = 'the agent made no change to the repository'
  * have, never a failure: the coordinator reads it from here.
  */
 export const HELD_FOR_A_PERSON = 'it changes what the factory never integrates on its own'
+
+/**
+ * A run that refused to start an agent pass or a step because the sandbox would stop before it ended
+ * (`agent-time.ts` writes the rest). The work is on the branch, so the coordinator continues from it.
+ */
+export const NO_TIME_LEFT = 'no time left for '

@@ -694,6 +694,22 @@ describe('samePatch', () => {
     expect(same).toBe(true)
   })
 
+  it('finds the task patch changed when the merge changed only the indentation of what the task wrote (#872)', async () => {
+    const repo = branchThatMergedAMovedBase((dir) => {
+      gitIn(dir, 'merge', '-q', '--no-edit', '--no-commit', 'origin/workspace')
+      commit(dir, { 'src/truncate.js': '    export const truncate = (t) => t\n' }, 'merge')
+    })
+
+    const same = await samePatch(gitBackend(repo.dir), repo.dir, {
+      integration: 'workspace',
+      url: repo.origin,
+      approved: repo.approved,
+      head: repo.head,
+    })
+
+    expect(same).toBe(false)
+  })
+
   it('finds the task patch changed when the merge also changed what the task wrote', async () => {
     const repo = branchThatMergedAMovedBase((dir) => {
       gitIn(dir, 'merge', '-q', '--no-edit', '--no-commit', 'origin/workspace')

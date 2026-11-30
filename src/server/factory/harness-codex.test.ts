@@ -195,10 +195,26 @@ describe('a refusal of the provider, from the error event Codex prints (#1045)',
     '{"level":"error","msg":"GET https://registry.npmjs.org failed","status":401}',
     'request failed: fetch of https://example.com: HTTP 429',
     'HTTP 429 from https://example.com mirror',
-  ])('reads no refusal from the stderr line %s, about something else (#1074)', (stderr) => {
+    'request failed: fetch of example.com: HTTP 429',
+    'request failed: fetch of registry.npmjs.org (401)',
+    'HTTP 429 from https://chatgpt.com.example.io',
+    'HTTP 429 from notchatgpt.com',
+    'HTTP 429 from https://openai.com.evil.io/v1',
+  ])('reads no refusal from the stderr line %s, about something else (#1074, #1091)', (stderr) => {
     const result = parseCodexResult(1, '', `${stderr}\n`)
     expect(result.ok).toBe(false)
     expect(providerRefusal(result)).toBeUndefined()
+  })
+
+  it.each([
+    ['Error: unexpected status 401 Unauthorized, url: https://chatgpt.com.', 'unauthorized'],
+    ['Error: unexpected status 401 Unauthorized, url: https://chatgpt.com, again', 'unauthorized'],
+    ['request failed: https://api.openai.com/v1/responses.json: HTTP 429', 'quota'],
+    ['request failed: https://API.OpenAI.com, HTTP 429', 'quota'],
+    ['HTTP 401 from chatgpt.com.', 'unauthorized'],
+    ['unexpected status 401 from model gpt-5.1 at 15:32:00.441Z', 'unauthorized'],
+  ] as const)('reads %s, which names only the provider, as %s (#1091)', (stderr, refusal) => {
+    expect(providerRefusal(parseCodexResult(1, '', `${stderr}\n`))).toBe(refusal)
   })
 
   it.each([

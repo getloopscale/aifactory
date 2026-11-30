@@ -10,6 +10,11 @@ import { AUTOMATIC_RETRIES, automaticRunsLeft } from './transitions'
  * the pull request would wait forever.
  */
 export const CI_SILENCE_MS = 6 * 60 * 60_000
+/**
+ * How long a check blamed on the base may have no run on the head of the integration branch before a person is
+ * told: a check that was renamed, or that no longer runs on a push there, never reports again (#885).
+ */
+export const BLAMED_SILENCE_MS = 24 * 60 * 60_000
 
 /** The longest note a run takes as feedback, the same as a person's request for changes. */
 const NOTE_MAX = 4_000
@@ -264,6 +269,14 @@ function decideOnChecks(input: WaitingIntegration, runsLeft: boolean, runs: stri
       stopAutoMerge: true,
     }
   }
+  if (blame.gone.length > 0) {
+    const one = blame.gone.length === 1
+    return {
+      kind: 'person',
+      reason: `the required check${one ? '' : 's'} ${blame.gone.join(', ')} failed on ${short(input.verifiedSha)} and ${one ? 'was' : 'were'} blamed on the integration branch, which has had no run of ${one ? 'it' : 'them'} since, so nothing will say when ${one ? 'it passes' : 'they pass'} there`,
+      stopAutoMerge: true,
+    }
+  }
   if (blame.red.length > 0) return { kind: 'wait', baseRed: blame.red }
   if (blame.fixed.length === 0 || blame.unsettled.length > 0) return { kind: 'wait' }
   return runsLeft
@@ -280,14 +293,15 @@ function decideOnChecks(input: WaitingIntegration, runsLeft: boolean, runs: stri
  * Whose a failed required check is, by what the head of the integration branch says of the same check:
  * `red` when a run of it failed there too, `unsettled` while it runs there, while the base has no run of it
  * yet (or, once blamed, until it reports again), `fixed` when the base passes a check blamed on it before,
- * and `own` otherwise: the change's.
+ * `gone` when a blamed check has had no run there for `BLAMED_SILENCE_MS` of the pull request's wait, and `own`
+ * otherwise: the change's.
  *
  * A base with no run of the check says nothing about whose failure it is: a repository whose CI runs on a
  * pull request, and not on a push to the integration branch, has no run on its head until a promotion opens
  * from it. Such a check waits, up to `CI_SILENCE_MS` of the pull request's wait; after that the base will not
  * say, and the failure is the change's.
  */
-type Blame = Record<'own' | 'red' | 'unsettled' | 'fixed', string[]>
+type Blame = Record<'own' | 'red' | 'unsettled' | 'fixed' | 'gone', string[]>
 
 function blameFailures(
   failed: string[],
@@ -295,7 +309,7 @@ function blameFailures(
   blamed: string[],
   waitedMs: number,
 ): Blame {
-  const blame: Blame = { own: [], red: [], unsettled: [], fixed: [] }
+  const blame: Blame = { own: [], red: [], unsettled: [], fixed: [], gone: [] }
   for (const name of failed) blame[blameOf(base, blamed.includes(name), waitedMs, name)].push(name)
   return blame
 }
@@ -310,7 +324,8 @@ function blameOf(
   if (runs.some((r) => r.state === 'failure')) return 'red'
   if (runs.some((r) => r.state === 'pending')) return 'unsettled'
   if (runs.length > 0) return blamedBefore ? 'fixed' : 'own'
-  return blamedBefore || waitedMs <= CI_SILENCE_MS ? 'unsettled' : 'own'
+  if (blamedBefore) return waitedMs <= BLAMED_SILENCE_MS ? 'unsettled' : 'gone'
+  return waitedMs <= CI_SILENCE_MS ? 'unsettled' : 'own'
 }
 
 /**
