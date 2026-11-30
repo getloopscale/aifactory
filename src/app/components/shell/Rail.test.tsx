@@ -61,6 +61,7 @@ describe('the folded menu', () => {
       [t.places.repositories, '/repositories'],
       [t.places.agents, '/agents'],
       [t.places.health, '/health'],
+      [t.places.dogfood, '/dogfood'],
       [t.places.history, '/history'],
       [t.places.setup, '/setup'],
     ]
