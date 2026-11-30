@@ -99,6 +99,13 @@ reads that file, not a convention.
   (`factory/provider-pause.ts` decides, `provider-pause-store.ts` keeps it in `setting`): `run-task` and
   `resume-task` queue their job again for after it, one run probes the provider once it ends, and a sandbox that
   starts ends it. The supervisor reports a repository whose queued runs nobody starts (`factory/queue-stall.ts`).
+- **A job delivered again fails only the work its own delivery still holds.** A job of one attempt that comes back
+  (`redelivered` in `factory/job-redelivery.ts`) knows only its task or session, so the work records the job that
+  took it: `task.run_job_id` with `run_job_ended_at` (`whileHoldingRun`), `code_session.turn_job_id` (`claimTurn`) and
+  `agent_message.claimed_by_job` (`claimNext`). The handler reads its own job with `deliveredJob`
+  (`factory/job-holder.ts`), since LoopZero gives it only `attempt`, and `heldByAnother` decides; work with no recorded
+  job, or a job that could not be told apart, is failed as stopped. A new job that fails stopped work records its
+  holder the same way.
 - **GitHub tokens are repository-scoped.** The App is installed on every repository of the account,
   so `installationToken(repo)` is the only way to get one, and it always names the repository.
 - **Every call to the GitHub API goes through `gated` (`github/rate-limit.ts`).** It counts the call for the

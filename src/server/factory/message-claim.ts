@@ -21,6 +21,8 @@ export async function claimNext(
   now = new Date(),
   /** Only a message written at or after this time: what a running pass may be given. */
   since?: Date,
+  /** The `conversation` job that takes the message, kept so that only its own redelivery fails it. */
+  jobId: string | null = null,
 ): Promise<Message | undefined> {
   const from = since ? sql` and created_at >= ${since}` : sql``
   const oldest = sql`(select id from agent_message where task_id = ${taskId} and delivery = 'pending'${from} order by id limit 1)`
@@ -30,7 +32,7 @@ export async function claimNext(
     if (await openTerminalOf(tx, taskId, now)) return undefined
     const [claimed] = await tx
       .update(agentMessage)
-      .set({ claimedAt: now })
+      .set({ claimedAt: now, claimedByJob: jobId })
       .where(
         and(
           eq(agentMessage.id, oldest as never),
@@ -49,6 +51,6 @@ export async function claimNext(
 export async function releaseClaim(db: Database, id: number): Promise<void> {
   await db
     .update(agentMessage)
-    .set({ claimedAt: null })
+    .set({ claimedAt: null, claimedByJob: null })
     .where(and(eq(agentMessage.id, id), eq(agentMessage.delivery, 'pending')))
 }

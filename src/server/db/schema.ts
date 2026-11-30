@@ -119,6 +119,13 @@ export const task = pgTable(
     integrationHeld: boolean('integration_held').notNull().default(false),
     /** The run that holds the task's sandbox, written before it starts one: the sandbox's metadata names it. */
     sandboxRun: text('sandbox_run'),
+    /**
+     * The `run-task` job whose delivery took the task's run last (`factory/job-holder.ts`): the same job delivered
+     * again fails only a run that is still its own. Null when no delivery recorded itself.
+     */
+    runJobId: text('run_job_id'),
+    /** When that delivery ended on its own: what it left, queued again or finished, is no longer its to fail. */
+    runJobEndedAt: timestamp('run_job_ended_at', { withTimezone: true }),
     /** What the run has spent so far, agents included. It grows while the run is going. */
     costUsd: real('cost_usd').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -636,6 +643,8 @@ export const agentMessage = pgTable(
     answer: text('answer'),
     answeredAt: timestamp('answered_at', { withTimezone: true }),
     claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    /** The `conversation` job whose delivery holds the claim. Null for a working pass, or when none was recorded. */
+    claimedByJob: text('claimed_by_job'),
     costUsd: real('cost_usd'),
   },
   (t) => [index('agent_message_task_delivery').on(t.taskId, t.delivery, t.id)],
@@ -683,6 +692,8 @@ export const codeSession = pgTable('code_session', {
   lastDiffAt: timestamp('last_diff_at', { withTimezone: true }),
   /** The harness that produced `agentSessionId`: another harness cannot resume it. */
   agentSessionHarness: text('agent_session_harness'),
+  /** The `code-turn` job whose delivery claimed the turn the session holds. Null when none was recorded. */
+  turnJobId: text('turn_job_id'),
   /** When the owner asked the running turn to stop; the process that holds the pass ends it and clears this. */
   stopRequestedAt: timestamp('stop_requested_at', { withTimezone: true }),
   /** The draft pull request opened from the work branch, once there is one. */
