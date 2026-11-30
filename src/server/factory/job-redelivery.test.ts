@@ -2,6 +2,7 @@
 // records the failure of what it ran and does not run it again (#796).
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { heldByAnother } from './job-holder'
 import {
   decideGiveBack,
   decideStopped,
@@ -37,6 +38,12 @@ vi.mock('./job-redelivery', async (original) => ({
   ...(await original<typeof import('./job-redelivery')>()),
   failStoppedTask: m.failStoppedTask,
   giveBackStoppedResume: m.giveBackStoppedResume,
+}))
+// The job a handler is a delivery of is read from the queue: here it is always `job-1`, and its hold runs the work.
+vi.mock('./job-holder', async (original) => ({
+  ...(await original<typeof import('./job-holder')>()),
+  deliveredJob: async () => 'job-1',
+  whileHoldingRun: (_db: unknown, _taskId: number, _jobId: string, work: () => unknown) => work(),
 }))
 vi.mock('./resume-queue', () => ({ inTransactionForResume: m.inTransactionForResume }))
 vi.mock('./merge-task', () => ({ mergeTask: m.mergeTask, mergeDetailOf: vi.fn() }))
@@ -91,6 +98,7 @@ describe('a second delivery of a job of one attempt', () => {
       job: 'run-task',
       attempt: 2,
       event: 'run_stopped',
+      jobId: 'job-1',
     })
     expect(m.deferJobWhilePaused).not.toHaveBeenCalled()
     expect(m.jobDeps).not.toHaveBeenCalled()
@@ -134,7 +142,7 @@ describe('a second delivery of a job of one attempt', () => {
   it('fails the claimed message of conversation instead of asking the agent again', async () => {
     await deliver('../jobs/conversation', { taskId: 7 }, 2)
 
-    expect(m.failStoppedDeliveries).toHaveBeenCalledWith(m.db, 7, WORKER_STOPPED)
+    expect(m.failStoppedDeliveries).toHaveBeenCalledWith(m.db, 7, WORKER_STOPPED, 'job-1')
     expect(m.deliverPending).not.toHaveBeenCalled()
   })
 
@@ -156,7 +164,7 @@ describe('a second delivery of a job of one attempt', () => {
   it('fails the turn of code-turn instead of running the message again', async () => {
     await deliver('../jobs/code-turn', { sessionId: 's-1' }, 2)
 
-    expect(m.failStoppedTurn).toHaveBeenCalledWith('s-1', WORKER_STOPPED)
+    expect(m.failStoppedTurn).toHaveBeenCalledWith('s-1', WORKER_STOPPED, 'job-1')
     expect(m.runTurn).not.toHaveBeenCalled()
   })
 })
@@ -207,6 +215,55 @@ describe('decideStopped', () => {
       reason: 'the merge the task waits for is of def5678, not abc1234',
     })
     expect(decideStopped({ stage: 'done' }, merge, 'abc1234').status).toBe('skipped')
+  })
+
+  it('leaves a run that another job holds, or that this job ended on its own (#948)', () => {
+    const mine = { ...run, jobId: 'job-1' }
+    expect(decideStopped({ stage: 'build' }, mine, undefined, { jobId: 'job-2' })).toEqual({
+      status: 'skipped',
+      reason: 'the work is held by job job-2, not job-1',
+    })
+    expect(
+      decideStopped({ stage: 'intake' }, mine, undefined, { jobId: 'job-1', ended: true }),
+    ).toEqual({
+      status: 'skipped',
+      reason: 'the delivery of job job-1 that held the work ended on its own',
+    })
+  })
+
+  it('fails the run this job still holds, and one with no recorded holder as before', () => {
+    const failed = { status: 'failed', stage: 'build' }
+    const mine = { ...run, jobId: 'job-1' }
+    expect(decideStopped({ stage: 'build' }, mine, undefined, { jobId: 'job-1' })).toEqual(failed)
+    expect(decideStopped({ stage: 'build' }, mine, undefined, { jobId: null })).toEqual(failed)
+    expect(decideStopped({ stage: 'build' }, run, undefined, { jobId: 'job-2' })).toEqual(failed)
+  })
+
+  it('asks transitions first: a run that ended is skipped for its stage, whoever holds it', () => {
+    const mine = { ...run, jobId: 'job-1' }
+    expect(decideStopped({ stage: 'done' }, mine, undefined, { jobId: 'job-2' })).toMatchObject({
+      status: 'skipped',
+      reason: expect.not.stringContaining('job-2'),
+    })
+  })
+})
+
+describe('heldByAnother', () => {
+  it('is undefined for the job that holds the work', () => {
+    expect(heldByAnother({ jobId: 'job-1' }, 'job-1')).toBeUndefined()
+    expect(heldByAnother({ jobId: 'job-1', ended: false }, 'job-1')).toBeUndefined()
+  })
+
+  it('is undefined when the holder or the job is not known', () => {
+    expect(heldByAnother({ jobId: null, ended: true }, 'job-1')).toBeUndefined()
+    expect(heldByAnother({ jobId: 'job-2', ended: true }, null)).toBeUndefined()
+    expect(heldByAnother({ jobId: 'job-2' }, undefined)).toBeUndefined()
+  })
+
+  it('names the job that holds the work', () => {
+    expect(heldByAnother({ jobId: 'job-2' }, 'job-1')).toBe(
+      'the work is held by job job-2, not job-1',
+    )
   })
 })
 

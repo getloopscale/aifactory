@@ -23,6 +23,11 @@ const runTask = vi.fn()
 const resumeTask = vi.fn()
 const deliverPending = vi.fn(async () => [])
 vi.mock('./job-backend', () => ({ jobBackend: () => ({ enqueue }) }))
+// The queue is mocked away, so no row says which job a handler is a delivery of.
+vi.mock('./job-holder', async (original) => ({
+  ...(await original<typeof import('./job-holder')>()),
+  deliveredJob: async () => null,
+}))
 vi.mock('./job-deps', () => ({ jobDeps: async () => ({}) }))
 vi.mock('./lease', () => ({ withLeaseHeartbeat: async (_e: unknown, run: () => unknown) => run() }))
 vi.mock('./run-task', () => ({ runTask, resumeTask }))
@@ -31,7 +36,7 @@ vi.mock('./conversation', () => ({ deliverPending }))
 
 const handler = async (module: string, input: Record<string, unknown>) => {
   const job = (await import(module)).default
-  await job.handler({ input, signal: undefined, extendLease: async () => {} })
+  await job.handler({ input, signal: undefined, extendLease: async () => {}, attempt: 1 })
 }
 
 beforeAll(async () => {

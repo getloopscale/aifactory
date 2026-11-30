@@ -7,15 +7,20 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
-import { ingress, question, stageEvent, task, type TaskStage } from '../db/schema'
+import { agentMessage, ingress, question, stageEvent, task, type TaskStage } from '../db/schema'
+import { claimTurn, createSession, eventsAfter, getSession, sendMessage } from '../code/store'
 
 import { jobBackend } from './job-backend'
+import { deliveredJob, holdRun } from './job-holder'
 import { failStoppedTask, replacementKey, WORKER_STOPPED } from './job-redelivery'
+import { claimNext } from './message-claim'
 
 const runTask = vi.fn()
 const jobDeps = vi.fn(async () => ({}))
 vi.mock('./job-deps', () => ({ jobDeps }))
 vi.mock('./run-task', () => ({ runTask, resumeTask: vi.fn() }))
+// The readiness judge is an assistant: a first delivery in these tests goes straight to the run.
+vi.mock('../scheduler/start-readiness', () => ({ startReadiness: vi.fn(async () => false) }))
 
 beforeAll(async () => {
   getStorageManager().configure(storageFromUrl(readDatabaseUrl()))
@@ -24,9 +29,10 @@ beforeAll(async () => {
 })
 beforeEach(async () => {
   await getPool().query(
-    'truncate table loopzero_jobs, question, stage_event, task, ingress restart identity cascade',
+    'truncate table loopzero_jobs, code_event, code_session, agent_message, question, stage_event, task, ingress restart identity cascade',
   )
-  vi.clearAllMocks()
+  vi.resetAllMocks()
+  jobDeps.mockResolvedValue({})
   vi.spyOn(console, 'log').mockImplementation(() => {})
 })
 afterAll(() => getStorageManager().dispose())
@@ -214,5 +220,216 @@ describe('a resume-task delivered a second time (#947)', () => {
     expect((await lastEvent(taskId))?.detail).toMatchObject({ error: WORKER_STOPPED })
     expect(await resumedAtOf(questionId)).toEqual(claimedAt)
     expect(await resumeJobs()).toEqual([])
+  })
+})
+
+/** Queues a job the way the factory does and answers its id. */
+const aJob = async (name: string, input: Record<string, unknown>) =>
+  (await jobBackend().enqueue({ name, input })).jobId
+
+/** What `dequeue` does to the job a worker takes: one more attempt, under a lease. Answers the attempt. */
+async function delivered(jobId: string): Promise<number> {
+  const taken = await getPool().query<{ attempts: number }>(
+    `update loopzero_jobs set attempts = attempts + 1, locked_until = now() + interval '120 seconds'
+     where id = $1 returning attempts`,
+    [jobId],
+  )
+  return taken.rows[0]!.attempts
+}
+
+const jobsNamed = async (name: string) =>
+  (await getPool().query<{ id: string }>('select id from loopzero_jobs where name = $1', [name]))
+    .rows
+
+describe('the job a handler is a delivery of', () => {
+  it('is the leased job of that name and attempt whose input holds the handler input', async () => {
+    const taskId = await aTask('intake')
+    // The queue keeps keys the handler's schema drops, and another task's job is not this one.
+    const job = await aJob('run-task', { taskId, askingFrom: '2026-11-30T10:00:00.000Z' })
+    await delivered(await aJob('run-task', { taskId: taskId + 1 }))
+    await aJob('conversation', { taskId })
+
+    expect(await deliveredJob(getDb(), 'run-task', { taskId }, 1)).toBeNull()
+    await delivered(job)
+
+    expect(await deliveredJob(getDb(), 'run-task', { taskId }, 1)).toBe(job)
+    expect(await deliveredJob(getDb(), 'run-task', { taskId }, 2)).toBeNull()
+    expect(await deliveredJob(getDb(), 'conversation', { taskId }, 1)).toBeNull()
+  })
+
+  it('is unknown when two leased jobs match', async () => {
+    const taskId = await aTask('intake')
+    await delivered(await aJob('run-task', { taskId }))
+    await delivered(await aJob('run-task', { taskId, resume: true }))
+
+    expect(await deliveredJob(getDb(), 'run-task', { taskId }, 1)).toBeNull()
+  })
+
+  it('is unknown for a job whose lease lapsed or that failed', async () => {
+    const taskId = await aTask('intake')
+    const job = await aJob('run-task', { taskId })
+    await delivered(job)
+    await getPool().query(`update loopzero_jobs set locked_until = now() - interval '1 second'`)
+    expect(await deliveredJob(getDb(), 'run-task', { taskId }, 1)).toBeNull()
+
+    await delivered(job)
+    await getPool().query('update loopzero_jobs set failed_at = now()')
+    expect(await deliveredJob(getDb(), 'run-task', { taskId }, 2)).toBeNull()
+  })
+})
+
+describe('a run-task delivered again when the work is not its own (#948)', () => {
+  it('records no failure for a task its first delivery queued again', async () => {
+    const taskId = await aTask('intake')
+    const first = await aJob('run-task', { taskId })
+    // The first delivery ended held and queued the run again; its acknowledgement was lost.
+    runTask.mockResolvedValueOnce({ status: 'held' })
+    await handler('../jobs/run-task', { taskId }, await delivered(first))
+
+    await handler('../jobs/run-task', { taskId }, await delivered(first))
+
+    expect(await jobsNamed('run-task')).toHaveLength(2)
+    expect(await stageOf(taskId)).toBe('intake')
+    expect(await lastEvent(taskId)).toBeUndefined()
+  })
+
+  it('records the end of a delivery whose run threw, so its job fails nothing later', async () => {
+    const taskId = await aTask('intake')
+    const first = await aJob('run-task', { taskId })
+    runTask.mockRejectedValueOnce(new Error('the sandbox is gone'))
+
+    await expect(handler('../jobs/run-task', { taskId }, await delivered(first))).rejects.toThrow(
+      'the sandbox is gone',
+    )
+    await handler('../jobs/run-task', { taskId }, await delivered(first))
+
+    expect(await stageOf(taskId)).toBe('intake')
+    expect(await lastEvent(taskId)).toBeUndefined()
+  })
+
+  it('records no failure for a task a newer job is running', async () => {
+    const taskId = await aTask('intake')
+    const first = await aJob('run-task', { taskId })
+    runTask.mockResolvedValueOnce({ status: 'held' })
+    await handler('../jobs/run-task', { taskId }, await delivered(first))
+    const newer = (await jobsNamed('run-task')).find((job) => job.id !== first)!.id
+    const again = await delivered(first)
+    // The newer job's run is in `build` when the first job comes back.
+    runTask.mockImplementationOnce(async () => {
+      await getDb().update(task).set({ stage: 'build' }).where(eq(task.id, taskId))
+      await handler('../jobs/run-task', { taskId }, again)
+      return { status: 'done' }
+    })
+
+    await handler('../jobs/run-task', { taskId }, await delivered(newer))
+
+    expect(again).toBe(2)
+    expect(await stageOf(taskId)).toBe('build')
+    expect(await lastEvent(taskId)).toBeUndefined()
+  })
+
+  it('fails the task its own delivery still holds, as before', async () => {
+    const taskId = await aTask('build')
+    const first = await aJob('run-task', { taskId })
+    await delivered(first)
+    // The worker took the run and stopped before it ended.
+    await holdRun(getDb(), taskId, first)
+
+    await handler('../jobs/run-task', { taskId }, await delivered(first))
+
+    expect(await stageOf(taskId)).toBe('failed')
+    expect((await lastEvent(taskId))?.detail).toMatchObject({
+      failedAt: 'build',
+      error: WORKER_STOPPED,
+      job: 'run-task',
+      attempt: 2,
+    })
+  })
+})
+
+describe('a code-turn delivered again when the turn is not its own (#948)', () => {
+  const aTurn = async () => {
+    const session = await createSession({
+      title: 'Fix it',
+      repository: 'paulo/app',
+      baseBranch: 'workspace',
+      workBranch: 'code/1',
+      harness: 'claude-code',
+      mode: 'code',
+    })
+    // The message queues the session's `code-turn` job.
+    await sendMessage(session.id, 'first')
+    return { sessionId: session.id, first: (await jobsNamed('code-turn'))[0]!.id }
+  }
+  const running = (sessionId: string) =>
+    getPool().query(`update code_session set state = 'running' where id = $1`, [sessionId])
+
+  it('leaves the session running when another job claimed the turn, with no error event', async () => {
+    const { sessionId, first } = await aTurn()
+    await delivered(first)
+    const newer = await aJob('code-turn', { sessionId })
+    expect((await claimTurn(sessionId, new Date(), newer)).kind).toBe('claimed')
+    await running(sessionId)
+
+    await handler('../jobs/code-turn', { sessionId }, await delivered(first))
+
+    expect((await getSession(sessionId))?.state).toBe('running')
+    const kinds = (await eventsAfter(sessionId, 0, 10)).map((event) => event.kind)
+    expect(kinds).not.toContain('error')
+  })
+
+  it('fails the turn its own first delivery claimed, as before', async () => {
+    const { sessionId, first } = await aTurn()
+    await delivered(first)
+    expect((await claimTurn(sessionId, new Date(), first)).kind).toBe('claimed')
+    await running(sessionId)
+
+    await handler('../jobs/code-turn', { sessionId }, await delivered(first))
+
+    expect((await getSession(sessionId))?.state).toBe('failed')
+    const events = await eventsAfter(sessionId, 0, 10)
+    expect(events.filter((event) => event.kind === 'error').map((e) => e.content)).toEqual([
+      WORKER_STOPPED,
+    ])
+  })
+})
+
+describe('a conversation delivered again when a message is not its own (#948)', () => {
+  const aMessage = async (taskId: number) => {
+    const [message] = await getDb()
+      .insert(agentMessage)
+      .values({ taskId, author: 'paulo', text: 'Why this approach?', mode: 'ask' })
+      .returning({ id: agentMessage.id })
+    return message!.id
+  }
+  const deliveryOf = async (id: number) =>
+    (await getDb().select().from(agentMessage).where(eq(agentMessage.id, id)))[0]
+
+  it('leaves a message another delivery claimed pending', async () => {
+    const taskId = await aTask('done')
+    const first = await aJob('conversation', { taskId })
+    await delivered(first)
+    const messageId = await aMessage(taskId)
+    const newer = await aJob('conversation', { taskId })
+    expect((await claimNext(getDb(), taskId, new Date(), undefined, newer))?.id).toBe(messageId)
+
+    await handler('../jobs/conversation', { taskId }, await delivered(first))
+
+    expect(await deliveryOf(messageId)).toMatchObject({ delivery: 'pending', reason: null })
+  })
+
+  it('fails the message its own first delivery claimed, as before', async () => {
+    const taskId = await aTask('done')
+    const first = await aJob('conversation', { taskId })
+    await delivered(first)
+    const messageId = await aMessage(taskId)
+    expect((await claimNext(getDb(), taskId, new Date(), undefined, first))?.id).toBe(messageId)
+
+    await handler('../jobs/conversation', { taskId }, await delivered(first))
+
+    expect(await deliveryOf(messageId)).toMatchObject({
+      delivery: 'failed',
+      reason: WORKER_STOPPED,
+    })
   })
 })
