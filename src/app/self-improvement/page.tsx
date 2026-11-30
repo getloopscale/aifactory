@@ -1,176 +1,235 @@
-import { Link } from 'react-router'
+import { useState } from 'react'
 
 import type { SelfImprovementBoard } from '../../shared/panel'
 import {
   PageHeader,
   Pane,
   Quiet,
-  Row,
-  Rows,
+  Stats,
   Surface,
-  TABLE,
-  TONE_DOT,
   Workbench,
   type Tone,
 } from '../components/ui/Surface'
 import { useCopy } from '../lib/copy'
 import { ago } from '../lib/format'
 import { useResource } from '../lib/live'
+import { percent, smallMoney, totalsOf } from '../lib/self-improvement'
 
-const OUTCOME_TONE: Record<SelfImprovementBoard['proposals'][number]['outcome'], Tone> = {
-  proposed: 'success',
-  skipped: 'neutral',
-  error: 'destructive',
+import {
+  Cycle,
+  Dot,
+  Proposals,
+  Rules,
+  ScorerCard,
+  VERDICT_FILTERS,
+  Verdicts,
+  matches,
+  type VerdictFilter,
+} from './parts'
+
+const MODE_TONE: Record<SelfImprovementBoard['mode'], Tone> = {
+  off: 'neutral',
+  trial: 'info',
+  auto: 'success',
 }
 
-const Dot = ({ tone }: { tone: Tone }) => (
-  <span aria-hidden className={`size-2 shrink-0 rounded-full ${TONE_DOT[tone]}`} />
-)
+const TABS = ['verdicts', 'proposals', 'rules'] as const
+type Tab = (typeof TABS)[number]
 
-const issueUrl = (repository: string, number: number) =>
-  `https://github.com/${repository}/issues/${number}`
+const SEGMENT = (on: boolean) =>
+  `h-8 shrink-0 px-3 text-sm ${on ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`
 
-/** The share that passed as a whole percentage, or nothing when none was judged. */
-export const percent = (passed: number, judged: number): string | undefined =>
-  judged === 0 ? undefined : `${Math.round((passed / judged) * 100)}%`
-
-/** The self-improvement page: what the scorers judged, the verdicts that failed and what was proposed. */
+/** The self-improvement page: how the agents were judged, verdict by verdict, and what the factory proposed. */
 export default function SelfImprovementPage() {
   const { t } = useCopy()
   const c = t.selfImprovement
-  const board = useResource<SelfImprovementBoard>('/api/panel/self-improvement', {
-    stream: false,
-    everyMs: 60_000,
-  })
+  const board = useResource<SelfImprovementBoard>('/api/panel/self-improvement', { stream: false })
+  const [picked, setPicked] = useState<string>()
+  const [tab, setTab] = useState<Tab>('verdicts')
+  const [filter, setFilter] = useState<VerdictFilter>('all')
   const data = board.data
-  const now = Date.now()
-  /** A scorer's name in the owner's language, or the one the server gave for a scorer this build does not know. */
-  const named = (scorer: string, title: string) => c.scorers[scorer] ?? title
+
+  if (!data) {
+    return (
+      <>
+        <PageHeader title={c.heading} lede={c.intro} />
+        {board.error ? <p className="mb-3 text-sm text-destructive">{board.error}</p> : null}
+        <Surface>
+          <Quiet>{t.layout.loading}</Quiet>
+        </Surface>
+      </>
+    )
+  }
+
+  const total = totalsOf(data.rates)
+  const verdictCount = total.judged + total.unclear
+  const filed = data.proposals.filter((p) => p.issueNumber !== null).length
+  const ofScorer = data.verdicts.filter((v) => picked === undefined || v.scorer === picked)
+  const shown = ofScorer.filter((v) => matches(v, filter))
+  const proposals = data.proposals.filter((p) => picked === undefined || p.scorer === picked)
+  const count: Record<Tab, number | undefined> = {
+    verdicts: ofScorer.length,
+    proposals: proposals.length,
+    rules: undefined,
+  }
+
   return (
     <Workbench
-      columns="grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+      columns="grid-cols-[minmax(340px,2fr)_minmax(0,5fr)]"
       header={
         <>
           <PageHeader
             title={c.heading}
-            lede={
-              data
-                ? c.summary({
-                    mode: c.modes[data.mode],
-                    sample: data.sample,
-                    model: data.judgeModel,
-                  })
-                : c.intro
+            lede={c.intro}
+            actions={
+              <div
+                title={c.modeAbout[data.mode]}
+                className="flex items-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm"
+              >
+                <Dot tone={MODE_TONE[data.mode]} />
+                <span className="font-medium text-foreground">{c.modes[data.mode]}</span>
+                <span className="hidden font-mono text-xs text-muted-foreground md:inline">
+                  {c.setLine({ sample: data.sample, model: data.judgeModel })}
+                </span>
+              </div>
             }
           />
           {board.error ? <p className="mb-3 text-sm text-destructive">{board.error}</p> : null}
+          <div className="mb-4 space-y-4">
+            <Stats
+              label={c.heading}
+              items={[
+                {
+                  label: c.stats.judged,
+                  value: verdictCount,
+                  note: verdictCount === 0 ? c.stats.none : c.stats.judgedNote(total.unclear),
+                },
+                {
+                  label: c.stats.rate,
+                  value: percent(total.passed, total.judged) ?? '–',
+                  note:
+                    total.judged === 0
+                      ? c.stats.none
+                      : c.stats.rateNote(total.passed, total.judged),
+                },
+                {
+                  label: c.stats.waiting,
+                  value: total.waiting,
+                  note: c.stats.waitingNote(data.limits.due),
+                },
+                {
+                  label: c.stats.proposals,
+                  value: data.proposals.length,
+                  note: c.stats.proposalsNote(filed),
+                },
+                {
+                  label: c.stats.cost,
+                  value: smallMoney(total.costUsd),
+                  note:
+                    verdictCount === 0
+                      ? c.stats.none
+                      : c.stats.costNote(smallMoney(total.costUsd / verdictCount)),
+                },
+                {
+                  label: c.stats.last,
+                  value: data.lastVerdictAt
+                    ? ago(data.lastVerdictAt, Date.now(), t.time)
+                    : c.stats.never,
+                  note: c.modes[data.mode],
+                },
+              ]}
+            />
+            <Cycle board={data} />
+          </div>
         </>
       }
     >
-      <Pane label={c.rates}>
-        <Surface title={c.rates}>
-          {data ? (
-            <div className="overflow-x-auto">
-              <table className={TABLE.table}>
-                <thead className={TABLE.head}>
-                  <tr>
-                    <th className={TABLE.th}>{c.scorer}</th>
-                    <th className={TABLE.th}>{c.agent}</th>
-                    <th className={`${TABLE.th} text-right`}>{c.judged}</th>
-                    <th className={`${TABLE.th} text-right`}>{c.passed}</th>
-                    <th className={`${TABLE.th} text-right`}>{c.waiting}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.rates.map((rate) => (
-                    <tr key={`${rate.scorer}:${rate.role}`} className={TABLE.row}>
-                      <td className={TABLE.td}>{named(rate.scorer, rate.title)}</td>
-                      <td className={`${TABLE.td} font-mono text-xs`}>{rate.role}</td>
-                      <td
-                        className={TABLE.number}
-                        title={rate.unclear ? c.unclear(rate.unclear) : undefined}
-                      >
-                        {rate.judged}
-                      </td>
-                      <td className={TABLE.number}>
-                        {percent(rate.passed, rate.judged) ?? (
-                          <span className="font-sans text-muted-foreground">{c.noneJudged}</span>
-                        )}
-                      </td>
-                      <td className={TABLE.number}>{c.waitingOf(rate.waiting, data.due)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Quiet>{t.layout.loading}</Quiet>
-          )}
-        </Surface>
-        <Surface title={c.proposals} count={data?.proposals.length}>
-          {data?.proposals.length ? (
-            <Rows label={c.proposals}>
-              {data.proposals.map((p) => (
-                <Row
-                  key={p.id}
-                  href={p.issueNumber ? issueUrl(data.repository, p.issueNumber) : undefined}
-                  lead={<Dot tone={OUTCOME_TONE[p.outcome]} />}
-                  title={
-                    p.issueNumber
-                      ? `${c.issue(p.issueNumber)} · ${c.outcomes[p.outcome]}`
-                      : p.mode === 'trial' && p.outcome === 'proposed'
-                        ? c.trialOnly
-                        : c.outcomes[p.outcome]
-                  }
-                  meta={c.proposalLine({
-                    scorer: named(p.scorer, p.title),
-                    role: p.role,
-                    verdicts: p.verdicts,
-                    when: ago(p.createdAt, now, t.time),
-                  })}
-                  detail={p.reason}
-                />
-              ))}
-            </Rows>
-          ) : (
-            <Quiet>{data ? c.noProposals : t.layout.loading}</Quiet>
-          )}
-        </Surface>
+      <Pane label={c.scorersTitle}>
+        <ScorerCard
+          title={c.all}
+          about={c.allAbout}
+          rates={data.rates}
+          byRole={false}
+          current={picked === undefined}
+          onPick={() => setPicked(undefined)}
+          due={data.limits.due}
+          passing={data.limits.passingScore}
+        />
+        {data.rules.map((rule) => (
+          <ScorerCard
+            key={rule.scorer}
+            title={c.scorers[rule.scorer] ?? rule.title}
+            about={c.about[rule.scorer] ?? ''}
+            rates={data.rates.filter((rate) => rate.scorer === rule.scorer)}
+            current={picked === rule.scorer}
+            onPick={() => setPicked(rule.scorer)}
+            due={data.limits.due}
+            passing={data.limits.passingScore}
+          />
+        ))}
       </Pane>
-      <Pane label={c.failures}>
-        <Surface title={c.failures} count={data?.failures.length}>
-          {data?.failures.length ? (
-            <Rows label={c.failures}>
-              {data.failures.map((v) => (
-                <Row
-                  key={v.id}
-                  lead={<Dot tone={v.proposalIssue ? 'info' : 'warning'} />}
-                  title={`${named(v.scorer, v.title)} · ${v.label}`}
-                  meta={c.verdictLine({ role: v.role, when: ago(v.createdAt, now, t.time) })}
-                  detail={v.cause ? `${v.reason}\n${c.cause}: ${v.cause}` : v.reason}
-                  below={
-                    <span className="flex flex-wrap gap-x-3 px-4 pb-2.5 pl-9 text-xs">
-                      <Link to={`/tasks/${v.taskId}`} className="text-primary hover:underline">
-                        {c.task(v.repository, v.issueNumber)}
-                      </Link>
-                      {v.proposalIssue ? (
-                        <a
-                          href={issueUrl(data.repository, v.proposalIssue)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-primary hover:underline"
-                        >
-                          {c.covered(v.proposalIssue)}
-                        </a>
-                      ) : null}
+      <Pane>
+        <Surface padded={false}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+            <div
+              role="tablist"
+              aria-label={c.tabs.label}
+              className="flex overflow-hidden rounded-md border border-border"
+            >
+              {TABS.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === name}
+                  onClick={() => setTab(name)}
+                  className={SEGMENT(tab === name)}
+                >
+                  {c.tabs[name]}
+                  {count[name] === undefined ? null : (
+                    <span className="ml-1.5 font-mono text-xs tabular-nums text-muted-foreground">
+                      {count[name]}
                     </span>
-                  }
-                />
+                  )}
+                </button>
               ))}
-            </Rows>
-          ) : (
-            <Quiet>{data ? c.noFailures : t.layout.loading}</Quiet>
-          )}
+            </div>
+            {tab === 'verdicts' ? (
+              <div
+                role="group"
+                aria-label={c.filters.label}
+                className="flex overflow-hidden rounded-md border border-border"
+              >
+                {VERDICT_FILTERS.map((name) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-pressed={filter === name}
+                    onClick={() => setFilter(name)}
+                    className={SEGMENT(filter === name)}
+                  >
+                    {c.filters[name]}
+                    <span className="ml-1.5 font-mono text-xs tabular-nums text-muted-foreground">
+                      {ofScorer.filter((v) => matches(v, name)).length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <div role="tabpanel" aria-label={c.tabs[tab]}>
+            {tab === 'verdicts' ? (
+              <Verdicts
+                verdicts={shown}
+                repository={data.repository}
+                filtered={filter !== 'all' || picked !== undefined}
+              />
+            ) : tab === 'proposals' ? (
+              <Proposals proposals={proposals} repository={data.repository} />
+            ) : (
+              <Rules rule={data.rules.find((rule) => rule.scorer === picked)} board={data} />
+            )}
+          </div>
         </Surface>
       </Pane>
     </Workbench>

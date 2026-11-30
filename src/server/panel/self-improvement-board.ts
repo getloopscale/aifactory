@@ -2,53 +2,131 @@ import { desc, eq, gte } from 'drizzle-orm'
 
 import type {
   ImprovementProposalView,
+  ScorerDay,
   ScorerRateView,
+  ScorerRuleView,
   ScorerVerdictView,
+  ScoringFunnel,
   SelfImprovementBoard,
 } from '../../shared/panel'
 import type { Database } from '../db'
-import { improvementProposal, scorerVerdict, task } from '../db/schema'
-import { FAILURES_DUE } from '../scoring/decide'
-import { RATE_WINDOW_MS } from '../scoring/facts'
-import { SCORERS, scorerOf } from '../scoring/scorers'
+import { agentRun, improvementProposal, scorerVerdict, task } from '../db/schema'
+import {
+  FAILURES_AGE_MS,
+  FAILURES_DUE,
+  FAILURES_MIN,
+  JUDGE_WINDOW_MS,
+  PER_PASS,
+  SETTLE_MS,
+  pairKey,
+  pairsToJudge,
+  type JudgeablePass,
+} from '../scoring/decide'
+import { RATE_WINDOW_MS, judgeable } from '../scoring/facts'
+import { PASSING_SCORE, SCORERS, failed, scorerOf } from '../scoring/scorers'
+
+const DAY_MS = 24 * 60 * 60_000
+/** How many days the trend of a scorer shows. */
+export const TREND_DAYS = 14
 
 const titleOf = (scorer: string) => scorerOf(scorer)?.title ?? scorer
 
 type Counted = Pick<
   typeof scorerVerdict.$inferSelect,
-  'scorer' | 'role' | 'judged' | 'failed' | 'proposalId'
+  'scorer' | 'role' | 'judged' | 'failed' | 'proposalId' | 'label' | 'costUsd' | 'createdAt'
 >
 
+const dayOf = (at: Date) => at.toISOString().slice(0, 10)
+
+/** The last `TREND_DAYS` days up to `now`, oldest first, each with what was judged on it. */
+function daysOf(verdicts: readonly Counted[], now: Date): ScorerDay[] {
+  const days = Array.from({ length: TREND_DAYS }, (_, i) =>
+    dayOf(new Date(now.getTime() - (TREND_DAYS - 1 - i) * DAY_MS)),
+  )
+  return days.map((day) => {
+    const judged = verdicts.filter((v) => v.judged && dayOf(v.createdAt) === day)
+    return { day, judged: judged.length, passed: judged.filter((v) => !v.failed).length }
+  })
+}
+
 /** One row per scorer and role it judges, in the scorers' own order, with zeros where nothing was judged. */
-export function ratesOf(verdicts: readonly Counted[]): ScorerRateView[] {
+export function ratesOf(verdicts: readonly Counted[], now: Date): ScorerRateView[] {
   return SCORERS.flatMap((scorer) =>
     scorer.roles.map((role): ScorerRateView => {
       const own = verdicts.filter((v) => v.scorer === scorer.key && v.role === role)
       const judged = own.filter((v) => v.judged)
-      const failed = judged.filter((v) => v.failed)
+      const failures = judged.filter((v) => v.failed)
       return {
         scorer: scorer.key,
         title: scorer.title,
         role,
         judged: judged.length,
-        passed: judged.length - failed.length,
-        failed: failed.length,
+        passed: judged.length - failures.length,
+        failed: failures.length,
         unclear: own.length - judged.length,
-        waiting: failed.filter((v) => v.proposalId === null).length,
+        waiting: failures.filter((v) => v.proposalId === null).length,
+        costUsd: own.reduce((sum, v) => sum + (v.costUsd ?? 0), 0),
+        labels: scorer.labels.map((label) => ({
+          label: label.value,
+          score: label.score,
+          judged: label.judged,
+          count: own.filter((v) => v.label === label.value).length,
+        })),
+        days: daysOf(own, now),
       }
     }),
   )
 }
 
+/** The scorers as the page explains them. */
+export const rulesOf = (): ScorerRuleView[] =>
+  SCORERS.map((scorer) => ({
+    scorer: scorer.key,
+    title: scorer.title,
+    roles: [...scorer.roles],
+    needsIssue: scorer.needsIssue,
+    labels: scorer.labels.map((label) => ({
+      label: label.value,
+      score: label.score,
+      judged: label.judged,
+      passes: label.judged && !failed(label),
+    })),
+  }))
+
+/** How far the passes of the judging window got: every pair, the sampled ones, and the ones with a verdict. */
+export function funnelOf(
+  passes: readonly JudgeablePass[],
+  judged: ReadonlySet<string>,
+  rate: number,
+): ScoringFunnel {
+  const none = new Set<string>()
+  const sampled = pairsToJudge(passes, SCORERS, none, rate)
+  const done = sampled.filter((pair) => judged.has(pairKey(pair.runId, pair.scorer))).length
+  return {
+    passes: passes.length,
+    pairs: pairsToJudge(passes, SCORERS, none, 100).length,
+    sampled: sampled.length,
+    judged: done,
+    pending: sampled.length - done,
+  }
+}
+
+const resultOf = (row: {
+  outcome: 'judged' | 'error'
+  judged: boolean
+  failed: boolean
+}): ScorerVerdictView['result'] =>
+  row.outcome === 'error' ? 'error' : !row.judged ? 'unclear' : row.failed ? 'failed' : 'passed'
+
 /**
- * The self-improvement page (#1098, #1100): the verdicts of the last 30 days counted by scorer and role, the
- * newest failed ones and the newest proposals. It reads and changes nothing.
+ * The self-improvement page (#1098, #1100): the verdicts of the last 30 days counted by scorer and role, how far
+ * the passes of the judging window got, the newest verdicts and the newest proposals. It reads and changes nothing.
  */
 export async function selfImprovementBoard(
   db: Database,
   set: Pick<SelfImprovementBoard, 'mode' | 'sample' | 'judgeModel' | 'repository'>,
   now: Date = new Date(),
-  limit = 60,
+  limit = 200,
 ): Promise<SelfImprovementBoard> {
   const recent = await db
     .select({
@@ -57,6 +135,9 @@ export async function selfImprovementBoard(
       judged: scorerVerdict.judged,
       failed: scorerVerdict.failed,
       proposalId: scorerVerdict.proposalId,
+      label: scorerVerdict.label,
+      costUsd: scorerVerdict.costUsd,
+      createdAt: scorerVerdict.createdAt,
     })
     .from(scorerVerdict)
     .where(gte(scorerVerdict.createdAt, new Date(now.getTime() - RATE_WINDOW_MS)))
@@ -66,36 +147,68 @@ export async function selfImprovementBoard(
     .orderBy(desc(improvementProposal.id))
     .limit(limit)
   const issueOf = new Map(proposals.map((p) => [p.id, p.issueNumber]))
-  const failed = await db
+  const newest = await db
     .select({
       id: scorerVerdict.id,
       scorer: scorerVerdict.scorer,
       role: scorerVerdict.role,
+      outcome: scorerVerdict.outcome,
+      judged: scorerVerdict.judged,
+      failed: scorerVerdict.failed,
       label: scorerVerdict.label,
+      score: scorerVerdict.score,
       reason: scorerVerdict.reason,
       cause: scorerVerdict.cause,
       taskId: scorerVerdict.taskId,
       proposalId: scorerVerdict.proposalId,
+      costUsd: scorerVerdict.costUsd,
       createdAt: scorerVerdict.createdAt,
       repository: task.repository,
       issueNumber: task.issueNumber,
+      harness: agentRun.harness,
+      model: agentRun.model,
+      durationMs: agentRun.durationMs,
+      passCostUsd: agentRun.costUsd,
     })
     .from(scorerVerdict)
     .innerJoin(task, eq(task.id, scorerVerdict.taskId))
-    .where(eq(scorerVerdict.failed, true))
+    .innerJoin(agentRun, eq(agentRun.id, scorerVerdict.runId))
     .orderBy(desc(scorerVerdict.id))
     .limit(limit)
+  const window = await judgeable(db, now)
   return {
     ...set,
-    due: FAILURES_DUE,
-    rates: ratesOf(recent),
-    failures: failed.map(({ proposalId, createdAt, label, ...row }): ScorerVerdictView => ({
-      ...row,
-      title: titleOf(row.scorer),
-      label: label ?? '',
-      createdAt: createdAt.toISOString(),
-      proposalIssue: proposalId === null ? null : (issueOf.get(proposalId) ?? null),
-    })),
+    limits: {
+      due: FAILURES_DUE,
+      min: FAILURES_MIN,
+      ageDays: FAILURES_AGE_MS / DAY_MS,
+      settleMinutes: SETTLE_MS / 60_000,
+      windowDays: JUDGE_WINDOW_MS / DAY_MS,
+      passingScore: PASSING_SCORE,
+      perPass: PER_PASS,
+    },
+    funnel: funnelOf(window.passes, window.judged, set.sample),
+    lastVerdictAt: newest[0]?.createdAt.toISOString() ?? null,
+    rules: rulesOf(),
+    rates: ratesOf(recent, now),
+    verdicts: newest.map(
+      ({
+        proposalId,
+        createdAt,
+        label,
+        outcome,
+        judged,
+        failed: bad,
+        ...row
+      }): ScorerVerdictView => ({
+        ...row,
+        title: titleOf(row.scorer),
+        result: resultOf({ outcome, judged, failed: bad }),
+        label: label ?? '',
+        createdAt: createdAt.toISOString(),
+        proposalIssue: proposalId === null ? null : (issueOf.get(proposalId) ?? null),
+      }),
+    ),
     proposals: proposals.map((p): ImprovementProposalView => ({
       id: p.id,
       scorer: p.scorer,

@@ -1,24 +1,34 @@
 import { describe, expect, it } from 'vitest'
 
-import { ratesOf } from './self-improvement-board'
+import { SCORERS } from '../scoring/scorers'
+
+import { TREND_DAYS, funnelOf, ratesOf, rulesOf } from './self-improvement-board'
+
+const NOW = new Date('2026-11-30T12:00:00Z')
 
 const verdict = (
   scorer: string,
   role: string,
-  judged: boolean,
-  failed: boolean,
-  proposalId: number | null = null,
-) => ({
-  scorer,
-  role,
-  judged,
-  failed,
-  proposalId,
-})
+  label: string,
+  over: { proposalId?: number | null; costUsd?: number | null; createdAt?: Date } = {},
+) => {
+  const found = SCORERS.find((s) => s.key === scorer)?.labels.find((l) => l.value === label)
+  if (!found) throw new Error(`no label ${label} in scorer ${scorer}`)
+  return {
+    scorer,
+    role,
+    label,
+    judged: found.judged,
+    failed: found.judged && found.score < 0.5,
+    proposalId: over.proposalId ?? null,
+    costUsd: over.costUsd === undefined ? 0.002 : over.costUsd,
+    createdAt: over.createdAt ?? NOW,
+  }
+}
 
 describe('ratesOf', () => {
   it('has one row per scorer and role it judges, with zeros where nothing was judged', () => {
-    const rates = ratesOf([])
+    const rates = ratesOf([], NOW)
     expect(rates.map((r) => `${r.scorer}:${r.role}`)).toEqual([
       'efficiency:builder',
       'efficiency:merger',
@@ -26,7 +36,7 @@ describe('ratesOf', () => {
       'verbosity:builder',
       'verbosity:reviewer',
     ])
-    expect(rates[0]).toEqual({
+    expect(rates[0]).toMatchObject({
       scorer: 'efficiency',
       title: 'Efficiency',
       role: 'builder',
@@ -35,19 +45,100 @@ describe('ratesOf', () => {
       failed: 0,
       unclear: 0,
       waiting: 0,
+      costUsd: 0,
     })
+    expect(rates[0]?.labels.map((l) => [l.label, l.count])).toEqual([
+      ['efficient', 0],
+      ['minor_waste', 0],
+      ['significant_waste', 0],
+      ['severely_wasteful', 0],
+      ['insufficient_evidence', 0],
+    ])
   })
 
   it('counts what was judged, what the judge could not tell and the failures no proposal covers', () => {
-    const [builder, merger] = ratesOf([
-      verdict('efficiency', 'builder', true, false),
-      verdict('efficiency', 'builder', true, true),
-      verdict('efficiency', 'builder', true, true, 3),
-      verdict('efficiency', 'builder', false, false),
-      verdict('efficiency', 'merger', true, false),
-      verdict('verbosity', 'builder', true, true),
-    ])
+    const [builder, merger] = ratesOf(
+      [
+        verdict('efficiency', 'builder', 'efficient'),
+        verdict('efficiency', 'builder', 'significant_waste'),
+        verdict('efficiency', 'builder', 'severely_wasteful', { proposalId: 3 }),
+        verdict('efficiency', 'builder', 'insufficient_evidence', { costUsd: null }),
+        verdict('efficiency', 'merger', 'minor_waste'),
+        verdict('verbosity', 'builder', 'severely_verbose'),
+      ],
+      NOW,
+    )
     expect(builder).toMatchObject({ judged: 3, passed: 1, failed: 2, unclear: 1, waiting: 1 })
+    expect(builder?.costUsd).toBeCloseTo(0.006)
+    expect(builder?.labels.map((l) => l.count)).toEqual([1, 0, 1, 1, 1])
     expect(merger).toMatchObject({ judged: 1, passed: 1, failed: 0, unclear: 0, waiting: 0 })
+  })
+
+  it('gives every one of the last days a point, oldest first, with what was judged on it', () => {
+    const yesterday = new Date('2026-11-29T23:59:00Z')
+    const [builder] = ratesOf(
+      [
+        verdict('efficiency', 'builder', 'efficient'),
+        verdict('efficiency', 'builder', 'severely_wasteful', { createdAt: yesterday }),
+        verdict('efficiency', 'builder', 'efficient', { createdAt: yesterday }),
+        verdict('efficiency', 'builder', 'insufficient_evidence', { createdAt: yesterday }),
+        verdict('efficiency', 'builder', 'efficient', {
+          createdAt: new Date('2026-11-01T00:00:00Z'),
+        }),
+      ],
+      NOW,
+    )
+    const days = builder?.days ?? []
+    expect(days).toHaveLength(TREND_DAYS)
+    expect(days[0]).toEqual({ day: '2026-11-17', judged: 0, passed: 0 })
+    expect(days.slice(-2)).toEqual([
+      { day: '2026-11-29', judged: 2, passed: 1 },
+      { day: '2026-11-30', judged: 1, passed: 1 },
+    ])
+  })
+})
+
+describe('rulesOf', () => {
+  it('says who each scorer judges and which labels pass, fail or count for nothing', () => {
+    const rules = rulesOf()
+    expect(rules.map((r) => r.scorer)).toEqual(['efficiency', 'task_compliance', 'verbosity'])
+    const compliance = rules[1]
+    expect(compliance).toMatchObject({ roles: ['builder'], needsIssue: true })
+    expect(compliance?.labels.map((l) => [l.label, l.judged, l.passes])).toEqual([
+      ['fully_compliant', true, true],
+      ['minor_deviation', true, true],
+      ['partial', true, false],
+      ['non_compliant', true, false],
+      ['insufficient_evidence', false, false],
+    ])
+  })
+})
+
+describe('funnelOf', () => {
+  const passes = [
+    { runId: 1, role: 'builder' as const },
+    { runId: 2, role: 'reviewer' as const },
+    { runId: 3, role: 'merger' as const },
+  ]
+
+  it('counts every pair a scorer may judge, and at a full sample the ones that have a verdict', () => {
+    // builder: three scorers; reviewer: verbosity; merger: efficiency.
+    expect(funnelOf(passes, new Set(['1:efficiency', '2:verbosity']), 100)).toEqual({
+      passes: 3,
+      pairs: 5,
+      sampled: 5,
+      judged: 2,
+      pending: 3,
+    })
+  })
+
+  it('leaves out of the sample what the rate does not take, verdict or not', () => {
+    expect(funnelOf(passes, new Set(['1:efficiency']), 0)).toEqual({
+      passes: 3,
+      pairs: 5,
+      sampled: 0,
+      judged: 0,
+      pending: 0,
+    })
   })
 })
