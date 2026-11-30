@@ -108,6 +108,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A comparison of two branches that changes 300 files or more is refused by name instead of being read as its first 300 files: GitHub lists the files of a comparison only on its first page, so the factory read a larger change as a smaller one (#821)
+- A merge of the integration branch that changes only the whitespace of what the task wrote no longer keeps the earlier approval: the task's patch is compared with `git patch-id --verbatim`, and the reviewer reads the merge (#872)
+- A task waiting on a required check that was blamed on the integration branch is handed to a person when that branch gets no run of the check for a day, instead of waiting for it without end (#885)
 - Approved work handed over for an evaluation or for the owner's reading no longer counts as a failing test: the coordinator held every queued run of a repository behind one task whose issue mentioned `pnpm evals:check`, and Evolve could file the handover as a repeated failure (#925)
 - A deploy and the check of an agent change are no longer refused for what the cases cost. Five cases of five passed and the deploy stopped because the builder ran on a dearer model than the one the baseline was recorded with. The cost against the baseline is now a note the check prints (`costNotes`), and only the pass rate, the regressions and the cases the environment failed refuse a run
 - A conversation opens at its end after a refresh, in the chat, the guide and a task. While the page loaded, the box grew and was moved to the end in steps, and a scroll event of one of those steps was read as the owner scrolling away, so the conversation sometimes stayed in the middle. Only the owner moving up stops it from following now.

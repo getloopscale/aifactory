@@ -195,7 +195,7 @@ reads that file, not a convention.
   to the verified commit (`task.awaiting_ci_sha`), and the `integrate-after-ci` cron finishes the integration
   after GitHub merges, or sends the work back when a required check fails. A required check that fails on the head of
   the integration branch too is the base's, not the task's (`decideWaitingIntegration` in `factory/ci-wait.ts`), and
-  one the head of the integration branch has no run of yet is nobody's until it has, for up to `CI_SILENCE_MS`: the
+  one the head of the integration branch has no run of yet is nobody's until it has, for up to `CI_SILENCE_MS` (a check already blamed on the base that gets no run there for `BLAMED_SILENCE_MS` goes to a person): the
   task keeps waiting, the checks blamed on the base are kept on its `done` event (`baseBlame`, for the verified commit),
   and once the base passes all of them the task runs again only to merge the base (`mergeFixedBase`, the job's
   `mergeBase`): `Run.mergeBase` merges the head of the integration branch into the work branch itself, with no agent,
