@@ -47,7 +47,8 @@ export async function stagingCookie(
 ): Promise<string> {
   const response = await fetchImpl(new URL('/api/panel/login', access.url), {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    // LoopZero refuses a write without this header (its CSRF check), as the panel's own client sends it.
+    headers: { 'content-type': 'application/json', 'x-loopzero-action': '1' },
     body: JSON.stringify({ token: access.token }),
     signal: AbortSignal.timeout(LOGIN_MS),
   })

@@ -62,6 +62,15 @@ describe('signing in to the staging panel', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ token: 'the-owner-token' })
   })
 
+  it('sends the action header the panel requires of every write, without which it answers 403', async () => {
+    const { fetchImpl } = world()
+
+    await stagingCookie(ACCESS, fetchImpl)
+
+    const headers = new Headers(vi.mocked(fetchImpl).mock.calls[0][1]?.headers)
+    expect(headers.get('x-loopzero-action')).toBe('1')
+  })
+
   it('says what the panel answered when it refuses, and never the token', async () => {
     const { fetchImpl } = world({}, () => new Response('no', { status: 401 }))
 
