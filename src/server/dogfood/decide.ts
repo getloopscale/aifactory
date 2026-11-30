@@ -135,7 +135,6 @@ export type Filing =
   | { id: number; action: 'file'; labels: string[] }
   | { id: number; action: 'duplicate'; issueNumber: number }
   | { id: number; action: 'hold' }
-  | { id: number; action: 'trial' }
 
 /** The labels of an issue dogfooding files. Only `auto` hands it to the factory. */
 export const filedLabels = (mode: DogfoodMode): string[] =>
@@ -143,8 +142,9 @@ export const filedLabels = (mode: DogfoodMode): string[] =>
 
 /**
  * What becomes of each reproduced finding of a round: the worst first, at most `MAX_ISSUES_PER_ROUND` issues
- * counting the ones the round already filed, a duplicate named and never filed, and nothing filed in `trial`.
- * Two findings with one signature are one problem: the first is filed and the others wait.
+ * counting the ones the round already filed, and a duplicate named and never filed. In `trial` nothing is
+ * filed: every finding that is no duplicate is held on the board, where the owner may file it. Two findings
+ * with one signature are one problem: the first is filed and the others wait.
  */
 export function decideFilings(
   mode: DogfoodMode,
@@ -160,8 +160,9 @@ export function decideFilings(
     if (finding.openIssue !== undefined) {
       return { id: finding.id, action: 'duplicate', issueNumber: finding.openIssue }
     }
-    if (mode !== 'auto') return { id: finding.id, action: 'trial' }
-    if (room === 0 || claimed.has(finding.signature)) return { id: finding.id, action: 'hold' }
+    if (mode !== 'auto' || room === 0 || claimed.has(finding.signature)) {
+      return { id: finding.id, action: 'hold' }
+    }
     room -= 1
     claimed.add(finding.signature)
     return { id: finding.id, action: 'file', labels: filedLabels(mode) }
@@ -176,4 +177,39 @@ export function findingSignature(source: string, title: string): string {
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
   return `dogfood:${slug(source)}:${slug(title).slice(0, 80).replace(/-+$/, '')}`
+}
+
+/** A finding an earlier round filed, and what GitHub says of its issue now. */
+export type FiledBefore = {
+  id: number
+  signature: string
+  /** The journey or role it was seen in. */
+  source: string
+  state: 'filed' | 'verified' | 'reopened'
+  issueClosed: boolean
+}
+
+export type Verification = { id: number; event: 'gone' | 'still_there' }
+
+/**
+ * What a round says of the findings earlier rounds filed. One the round reproduced again is still there. One
+ * whose issue is closed is gone only when the round went through its source to the end and saw nothing wrong
+ * (`clean`: the journeys that passed and the roles that finished exploring): a journey that failed earlier may
+ * never have reached it. Anything else stays as it is.
+ */
+export function decideVerifications(
+  before: readonly FiledBefore[],
+  round: { reproduced: readonly string[]; clean: readonly string[] },
+): Verification[] {
+  const verdicts: Verification[] = []
+  for (const finding of before) {
+    const seen = round.reproduced.includes(finding.signature)
+    const event = seen
+      ? 'still_there'
+      : finding.issueClosed && round.clean.includes(finding.source)
+        ? 'gone'
+        : undefined
+    if (event && nextFindingState(finding.state, event)) verdicts.push({ id: finding.id, event })
+  }
+  return verdicts
 }

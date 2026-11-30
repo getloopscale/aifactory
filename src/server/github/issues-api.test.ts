@@ -109,6 +109,28 @@ describe('rewriting the body of an issue', () => {
   })
 })
 
+describe('reopening an issue', () => {
+  it('patches its state to open, with the repository token', async () => {
+    const { api, calls } = serve(200, { number: 9 })
+
+    await api.reopenIssue('o/r', 'tok', 9)
+
+    expect(calls[0]).toEqual({
+      url: 'https://api.github.com/repos/o/r/issues/9',
+      method: 'PATCH',
+      auth: 'Bearer tok',
+      body: { state: 'open' },
+    })
+  })
+
+  it('says what GitHub answered when it refuses', async () => {
+    const { api } = serve(404, { message: 'Not Found' })
+    await expect(api.reopenIssue('o/r', 't', 9)).rejects.toThrow(
+      /GitHub answered 404 reopening o\/r#9/,
+    )
+  })
+})
+
 describe('opening an issue as the App', () => {
   it('asks for a token of the repository it opens the issue on, and uses it', async () => {
     const { api, calls } = serve(201, { number: 9, html_url: 'https://github.com/o/r/issues/9' })

@@ -372,10 +372,14 @@ reads that file, not a convention.
   and one running (two unique indexes of `dogfood_round`); the releases delivered meanwhile are named in
   `skipped_tags`. A round starts with every entry of `JOURNEYS` (`dogfood/journeys.ts`) `planned`, its oracle copied:
   a journey says what a user does and must see, never how the code does it. A finding (`dogfood_finding`) moves only
-  as `nextFindingState` allows, and only a `reproduced` one may become an issue: `decideFilings` files the worst
-  first, at most `MAX_ISSUES_PER_ROUND` (5) a round, names an open issue instead of filing a second, and files nothing
-  in `trial`; the `factory` label goes on only in `auto`. No file under `dogfood/` merges or opens a pull request
-  (`merges-nothing.test.ts`). Nothing runs a round's journeys yet: that needs the staging instance.
+  as `nextFindingState` allows, and only a `reproduced` one may become an issue: `settleRound` asks `decideFilings`,
+  which files the worst first, at most `MAX_ISSUES_PER_ROUND` (5) a round, through `fileOnce` as
+  `dogfood:<source>:<what broke>`, labelled `dogfood`, `bug` and `factory`, and names the issue a signature already
+  has instead of filing a second. A `trial` round writes nothing to GitHub: what it reproduced is `held` on the board.
+  In `auto` the round also reads the findings earlier rounds filed (`decideVerifications`): one whose issue is closed
+  is `verified` only when its journey passed in this round, and one reproduced again is `reopened`, its issue opened
+  again with a comment. What an agent wrote is stored through `redactSecrets`. No file under `dogfood/` merges or opens
+  a pull request (`merges-nothing.test.ts`). Nothing runs a round's journeys yet: that needs the staging instance.
 - **A fix for a test that fails the repository's tasks goes ahead of them.** When one test fails on two tasks of a
   repository within six hours and a queued task's issue names it, `queue_blocked` decides `prioritise`:
   `queue-facts.ts` reads, `queue-order.ts` decides, and `queue-apply.ts` moves only that task's pending

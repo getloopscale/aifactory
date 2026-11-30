@@ -103,6 +103,9 @@ const issues: IssuesApi = {
   async updateIssueBody() {
     throw new Error('the panel does not rewrite an issue body')
   },
+  async reopenIssue() {
+    throw new Error('the panel does not reopen an issue')
+  },
 }
 
 let api = new FakeGithub()
