@@ -3,12 +3,14 @@ import { describe, expect, it } from 'vitest'
 import {
   FINDING_STATES,
   MAX_ISSUES_PER_ROUND,
+  ROUND_LIMIT_MS,
   decideFilings,
   decideRound,
   decideVerifications,
   filedLabels,
   findingSignature,
   nextFindingState,
+  roundExpired,
   roundState,
   type FiledBefore,
   type ReproducedFinding,
@@ -274,5 +276,14 @@ describe('what a round says of the findings filed before it', () => {
   it('says nothing twice of one that is already reopened and still there', () => {
     const round = { reproduced: [SIGNATURE], clean: [] }
     expect(decideVerifications([before({ state: 'reopened' })], round)).toEqual([])
+  })
+})
+
+describe('a round past its limit', () => {
+  const started = new Date(Date.UTC(2026, 10, 29, 12))
+
+  it('is not expired at the limit, and is right after it', () => {
+    expect(roundExpired(started, new Date(started.getTime() + ROUND_LIMIT_MS))).toBe(false)
+    expect(roundExpired(started, new Date(started.getTime() + ROUND_LIMIT_MS + 1))).toBe(true)
   })
 })

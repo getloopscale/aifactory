@@ -7,6 +7,7 @@ import { storageFromUrl } from '../db/config'
 import { delivery, dogfoodJourney, dogfoodRound, ingress, task } from '../db/schema'
 
 import { dogfoodPass } from './apply'
+import { ROUND_LIMIT_MS } from './decide'
 import { JOURNEYS } from './journeys'
 
 beforeAll(async () => {
@@ -125,6 +126,22 @@ describe('a dogfooding pass', () => {
     expect((await rounds()).map((r) => [r.tag, r.mode])).toEqual([
       ['v1.1.0', 'trial'],
       ['v1.3.0', 'auto'],
+    ])
+  })
+
+  it('ends a round past its limit as incomplete, and opens the next release in the same pass', async () => {
+    await delivered('v1.1.0', 5)
+    await dogfoodPass(getDb(), REPO, STAGING)
+    await delivered('v1.2.0', 9)
+    const [{ startedAt }] = await rounds()
+    const late = new Date(startedAt.getTime() + ROUND_LIMIT_MS + 1000)
+
+    const result = await dogfoodPass(getDb(), REPO, { ...STAGING, now: late })
+
+    expect(result).toMatchObject({ started: { tag: 'v1.2.0' } })
+    expect((await rounds()).map((r) => [r.tag, r.state])).toEqual([
+      ['v1.1.0', 'incomplete'],
+      ['v1.2.0', 'running'],
     ])
   })
 

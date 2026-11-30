@@ -59,7 +59,7 @@ src/server/         backend — never leaves the machine
                     `merge-task` opens and integrates the pull request of approved work, `conversation` delivers the
                     owner's messages to a stopped task's agent, `plan-run` splits a goal into issues,
                     `review-pull-request` reviews a pull request the factory did not open, `prove-checks` proves
-                    proposed checks
+                    proposed checks, `dogfood-round` runs a dogfooding round on staging
   line/             a stopped line: the decision over a red promotion and the `line_incident` reads and writes
   work-source/      what the factory asks of a tracker that is not GitHub (`contract.ts`), and which one a task uses
   linear/           Linear as a work source: signed webhook, GraphQL client, a rate-limit gate of its own
@@ -367,7 +367,8 @@ reads that file, not a convention.
   (`merges-nothing.test.ts`). The prompts are under `agents/prompts/`, so the work on them is handed over for `pnpm evals:check`.
 - **A release opens a dogfooding round, and a round merges nothing.** The `dogfood` cron (`FACTORY_DOGFOOD_MODE`: `off`,
   `trial` by default, `auto`) opens one round for the newest release of the factory's own repository that has none
-  (ADR 0015), only when `FACTORY_DOGFOOD_STAGING_URL` names a staging panel. `dogfood/facts.ts` reads and decides
+  (ADR 0015), only when `FACTORY_DOGFOOD_STAGING_URL` and `FACTORY_DOGFOOD_STAGING_TOKEN` name a staging panel and
+  its owner token. `dogfood/facts.ts` reads and decides
   nothing, `decide.ts` is pure and `apply.ts` is the only module with side effects. A repository has one round per tag
   and one running (two unique indexes of `dogfood_round`); the releases delivered meanwhile are named in
   `skipped_tags`. A round starts with every entry of `JOURNEYS` (`dogfood/journeys.ts`) `planned`, its oracle copied:
@@ -380,7 +381,16 @@ reads that file, not a convention.
   is `verified` only when its journey passed in this round, and one reproduced again is `reopened`, its issue opened
   again with a comment. What an agent wrote is stored through `redactSecrets`. No file under `dogfood/` merges or opens
   a pull request (`merges-nothing.test.ts`). The panel's Dogfooding page reads `panel/dogfood-board.ts` and changes
-  nothing. Nothing runs a round's journeys yet: that needs the staging instance.
+  nothing. The cron queues the `dogfood-round` job, and `runRound` (`dogfood/runner.ts`) gives each journey that has
+  not ended to one agent, lets one agent explore, has another repeat the steps of every finding, and settles the
+  round; `answer.ts` reads what an agent ended with, and an agent that did not answer leaves its journey `unknown` and
+  its finding not reproduced, so a round that found nothing without seeing every journey end is `incomplete`. A round
+  still running after `ROUND_LIMIT_MS` (six hours) is ended as `incomplete` by the next pass. A pass
+  (`dogfood/session.ts`) is a sandbox of the `browser` image with nothing cloned and no knowledge feed, since the
+  agent is an end user and its findings become public issues (`END_USER` in `every-agent.test.ts`): the firewall signs
+  the staging host with the session `stagingCookie` got for `FACTORY_DOGFOOD_STAGING_TOKEN`, and GitHub is never
+  signed. `FACTORY_DOGFOOD_REPOSITORIES` names the test repositories the agents are told to stay on. The prompts are
+  under `agents/prompts/dogfood.ts`.
 - **A fix for a test that fails the repository's tasks goes ahead of them.** When one test fails on two tasks of a
   repository within six hours and a queued task's issue names it, `queue_blocked` decides `prioritise`:
   `queue-facts.ts` reads, `queue-order.ts` decides, and `queue-apply.ts` moves only that task's pending

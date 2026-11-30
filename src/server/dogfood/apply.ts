@@ -13,6 +13,7 @@ import {
   decideVerifications,
   findingSignature,
   nextFindingState,
+  roundExpired,
   roundState,
   type DogfoodMode,
   type Filing,
@@ -66,12 +67,32 @@ export type DogfoodPass =
   | { started: StartedRound }
   | { started: null; reason: Extract<RoundDecision, { action: 'none' }>['reason'] | 'lost_race' }
 
-/** One pass: read, decide, and open the round when the newest release has none. */
+/**
+ * Ends as `incomplete` the running rounds of the repository that are past `ROUND_LIMIT_MS`: the job that ran
+ * them stopped for good. Returns their ids.
+ */
+export async function endExpiredRounds(db: Database, repository: string, now = new Date()) {
+  const running = await db
+    .select({ id: dogfoodRound.id, startedAt: dogfoodRound.startedAt })
+    .from(dogfoodRound)
+    .where(and(eq(dogfoodRound.repository, repository), eq(dogfoodRound.state, 'running')))
+  const expired = running.filter((round) => roundExpired(round.startedAt, now)).map((r) => r.id)
+  if (expired.length === 0) return []
+  const ended = await db
+    .update(dogfoodRound)
+    .set({ state: 'incomplete', endedAt: now })
+    .where(and(inArray(dogfoodRound.id, expired), eq(dogfoodRound.state, 'running')))
+    .returning({ id: dogfoodRound.id })
+  return ended.map((round) => round.id)
+}
+
+/** One pass: end a round past its limit, then read, decide, and open the round when the newest release has none. */
 export async function dogfoodPass(
   db: Database,
   repository: string,
-  env: { mode: DogfoodMode; stagingUrl: string | undefined },
+  env: { mode: DogfoodMode; stagingUrl: string | undefined; now?: Date },
 ): Promise<DogfoodPass> {
+  if (env.mode !== 'off') await endExpiredRounds(db, repository, env.now)
   const decision = decideRound(await roundFacts(db, repository, env))
   if (decision.action === 'none' || env.mode === 'off') {
     return { started: null, reason: decision.action === 'none' ? decision.reason : 'off' }

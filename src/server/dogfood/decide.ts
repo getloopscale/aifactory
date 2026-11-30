@@ -10,6 +10,16 @@ export type DogfoodMode = CoordinatorMode
 /** The most issues one round files; what else it reproduced waits on the board for the owner. */
 export const MAX_ISSUES_PER_ROUND = 5
 
+/**
+ * How long a round may run. One older than this was left by a job that stopped for good: it ends as
+ * `incomplete`, so the next release is not held behind it.
+ */
+export const ROUND_LIMIT_MS = 6 * 60 * 60_000
+
+/** Whether a running round that started at `startedAt` is past its limit at `now`. */
+export const roundExpired = (startedAt: Date, now: Date): boolean =>
+  now.getTime() - startedAt.getTime() > ROUND_LIMIT_MS
+
 /** How bad a finding is for the person using the product, worst first. */
 export const SEVERITIES = ['blocker', 'high', 'medium', 'low'] as const
 export type Severity = (typeof SEVERITIES)[number]

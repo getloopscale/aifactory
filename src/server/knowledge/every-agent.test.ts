@@ -47,6 +47,13 @@ const NO_AGENT = ['src/server/factory/prove-checks.ts']
 const PUBLIC_UNTRUSTED = ['src/server/factory/external-review.ts']
 
 /**
+ * Agents that use the product the way a person outside the factory does (the dogfooding team, ADR 0015): what
+ * they write becomes a public issue, and an end user has no clone of any repository and none of the owner's
+ * private notes. These files open no feed, clone nothing and never sign GitHub on the firewall.
+ */
+const END_USER = ['src/server/dogfood/session.ts']
+
+/**
  * Runs whose input may be a stranger's and whose output is public on some issues only: a task's run reads the
  * issue, and its builder's question and pull request are public. When the issue's author cannot write to a public
  * repository (`publicUntrusted`, #843), `run-task.ts` says so and the run opens no feed, at the start or at a
@@ -157,6 +164,7 @@ describe('every agent of the factory reads the knowledge base', () => {
         !f.path.endsWith('factory/sandbox.ts') &&
         !NO_AGENT.includes(f.path) &&
         !PUBLIC_UNTRUSTED.includes(f.path) &&
+        !END_USER.includes(f.path) &&
         /\b(createIsolatedSandbox|restoreIsolatedSandbox)\(/.test(f.text),
     )
     expect(starters.length).toBeGreaterThan(0)
@@ -199,6 +207,27 @@ describe('every agent of the factory reads the knowledge base', () => {
       expect(
         /knowledge/i.test(file.text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')),
       ).toBe(false)
+    }
+  })
+
+  it('in a sandbox: an agent that uses the product as an end user gets no base, no clone and no GitHub credential', () => {
+    const listed = sources().filter((f) => END_USER.includes(f.path))
+    expect(listed.map((f) => f.path)).toEqual(END_USER)
+    for (const file of listed) {
+      const code = file.text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
+      expect({
+        file: file.path,
+        knowledge: /knowledge/i.test(code),
+        clones: /cloneRepository|git clone/.test(code),
+        signsGithub: /githubEgress|installationToken/.test(code),
+        browser: code.includes("image: 'browser'"),
+      }).toEqual({
+        file: file.path,
+        knowledge: false,
+        clones: false,
+        signsGithub: false,
+        browser: true,
+      })
     }
   })
 
@@ -319,6 +348,10 @@ const CREDENTIAL_BOUNDARY: Record<string, { how: string; calls: string[] }> = {
   },
   'src/server/evals/run-case.ts': {
     how: 'never attached: the case clones over GitHub without a credential',
+    calls: ["{ domain: 'github.com' }"],
+  },
+  'src/server/dogfood/session.ts': {
+    how: 'never attached: the pass clones nothing and reaches GitHub unsigned, as a reader',
     calls: ["{ domain: 'github.com' }"],
   },
   'src/server/factory/prove-checks.ts': {
