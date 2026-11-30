@@ -1546,6 +1546,27 @@ export const dogfoodJourney = pgTable(
   (t) => [uniqueIndex('dogfood_journey_round_journey').on(t.roundId, t.journey)],
 )
 
+/**
+ * A screenshot an agent kept of a dogfooding pass, as it was taken. An `evidence` entry of a journey or a finding
+ * names it by id. It is shown only in the panel: nothing redacts an image, so it never goes into an issue.
+ */
+export const dogfoodShot = pgTable(
+  'dogfood_shot',
+  {
+    id: serial('id').primaryKey(),
+    roundId: integer('round_id')
+      .notNull()
+      .references(() => dogfoodRound.id),
+    /** The pass that kept it: `journey:<key>`, `explorer` or `reproduce:<finding id>`. */
+    pass: text('pass').notNull(),
+    /** The file name the agent gave it. */
+    name: text('name').notNull(),
+    png: bytea('png').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('dogfood_shot_round').on(t.roundId, t.id)],
+)
+
 /** Something a dogfooding agent saw go wrong, and what became of it (`FINDING_STATES`). */
 export const dogfoodFinding = pgTable(
   'dogfood_finding',

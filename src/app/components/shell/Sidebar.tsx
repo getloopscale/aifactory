@@ -284,6 +284,7 @@ export function Sidebar({
             </Link>
             <Place id="board" to="/work" icon={LayoutDashboard} label={t.places.board} />
             <Place id="plans" to="/plans" icon={ListChecks} label={t.places.plans} />
+            <Place id="dogfood" to="/dogfood" icon={FlaskConical} label={t.places.dogfood} />
             <Place id="code" to="/code" icon={Code} label={t.places.code} />
           </Section>
           <Section title={t.menu.groups.factory}>
@@ -302,7 +303,6 @@ export function Sidebar({
               count={wrong}
               tone="wrong"
             />
-            <Place id="dogfood" to="/dogfood" icon={FlaskConical} label={t.places.dogfood} />
             <Place id="history" to="/history" icon={History} label={t.places.history} />
             <Place
               id="setup"

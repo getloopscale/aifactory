@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- Every item of a dogfooding round keeps its evidence. The agents save a screenshot of each step and say what they did, what the screen showed and on which page; the panel stores the screenshots and shows them only to the owner. A card of the Dogfooding page opens the details of its journey or finding beside the board: the steps, what had to be seen, what was seen, and each piece of evidence with its screenshot, from the agent that went through it and from the one that repeated it (ADR 0015)
 - A release of the factory's own repository opens a dogfooding round when `FACTORY_DOGFOOD_STAGING_URL` and `FACTORY_DOGFOOD_STAGING_TOKEN` name a staging panel and its owner token (`FACTORY_DOGFOOD_MODE`: `off`, `trial` by default, `auto`). Agents with a headless browser go through seven journeys on staging as the owner would and one explores, a second agent repeats the steps of every finding, and the releases delivered while an earlier round ran are named on the round. `FACTORY_DOGFOOD_REPOSITORIES` names the test repositories they work on (ADR 0015)
 - A Dogfooding page in the panel (`/dogfood`, `G` then `D`) lists the rounds, the journeys of each with what the user must see and what was seen, and its findings with the issue each one became (ADR 0015)
 - A dogfooding round files what two agents saw: in `auto` the worst five reproduced findings of a round become issues labelled `dogfood`, `bug` and `factory`, a finding whose issue closed is verified when its journey passes in a later round, and one that comes back reopens its issue. A `trial` round writes nothing to GitHub
@@ -65,6 +66,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The Dogfooding page is a board like the task board, listed under Operations in the menu. A round is shown as six columns (planned, running, passed, failed, findings, reproduced) with a card for each journey and finding, and the other rounds are picked beside the title
 - A card on the board shows the risk of the change as a meter of three bars, one, two or three filled, where it wrote the level. The level and each reason are in a tooltip, one reason a line
 - The Activity tab of a task holds the watches, the coordinator's decisions and the deliveries, and counts those; the stages moved to the Timeline tab
 - A task's issue number leads every line that names it, in a label of its own that is never cut short: on a card of the board, in the list, in the head of an open task (where it opens the issue on GitHub), on the floor, in the inbox, in the history and in the coordinator's decisions. The repository after it is what shrinks when there is no room

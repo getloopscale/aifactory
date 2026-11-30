@@ -400,7 +400,13 @@ reads that file, not a convention.
   browser `prepareBrowser` writes (`BROWSER`): Chromium with the staging host mapped to its address, so it asks for no
   Encrypted Client Hello key, and certificate errors ignored; `session.e2e.test.ts` proves it on a real sandbox.
   `FACTORY_DOGFOOD_REPOSITORIES` names the test repositories the agents are told to stay on. The prompts are
-  under `agents/prompts/dogfood.ts`.
+  under `agents/prompts/dogfood.ts`. Every pass keeps its evidence (`dogfood/evidence.ts`): the agent saves a
+  screenshot of each step in `SHOTS_DIR` and names it in the `evidence` of its answer, `collectShots` reads the
+  files back through the provider's file API before the sandbox stops, `keepShots` stores each PNG as a
+  `dogfood_shot` row, and the `evidence` column of the journey or the finding names the row. What an agent wrote is
+  redacted; an image cannot be, so a screenshot is served only to the owner (`/api/panel/dogfood/shots/<id>`) and
+  never goes into an issue. The Dogfooding page is a board of the round under Operations, and a card opens the
+  details of its item with every piece of evidence.
 - **A fix for a test that fails the repository's tasks goes ahead of them.** When one test fails on two tasks of a
   repository within six hours and a queued task's issue names it, `queue_blocked` decides `prioritise`:
   `queue-facts.ts` reads, `queue-order.ts` decides, and `queue-apply.ts` moves only that task's pending

@@ -31,7 +31,8 @@ import { PriorityBadge, ReturnedBadge, StageBadge } from './Badges'
 import { CiSummary } from './Ci'
 import { AgentIcon } from './floor/AgentIcon'
 import { ItemId } from './ui/ItemId'
-import { Surface, TABLE, TONE_DOT, type Tone } from './ui/Surface'
+import { LANE_WIDTH, LaneSheet } from './ui/Lane'
+import { Surface, TABLE, type Tone } from './ui/Surface'
 
 /** The board's address with a task open in the side panel. */
 export const openTask = (id: number) => ({ pathname: '/work', search: `?task=${id}` })
@@ -412,12 +413,6 @@ export function Card({ task, need }: { task: TaskCard; need?: Need }) {
 }
 
 /**
- * Every column is the same width, full or empty, and they share the room equally, so the board looks the
- * same however many tasks there are. None goes below this: under it the board scrolls instead.
- */
-const COLUMN = 'minmax(208px, 1fr)'
-
-/**
  * The queued column in the order the worker serves it, with a line under the first ten so the head of the
  * queue reads at a glance. Every other column keeps the order it was given.
  */
@@ -482,51 +477,29 @@ function Column({
   // Where the lane is in the flow, from 1; a lane beside the flow has no number.
   const step = FLOW_LANES.indexOf(id) + 1
   return (
-    <section
-      aria-label={title}
-      aria-description={t.laneAbout[id]}
-      className={`min-w-0 rounded-xl border border-border bg-card ${fill ? 'flex min-h-0 flex-col overflow-hidden' : ''}`}
+    <LaneSheet
+      title={title}
+      about={t.laneAbout[id]}
+      tone={LANE_TONE[id]}
+      count={tasks.length}
+      step={step}
+      aside={id === 'integrating' ? <MergeCounts tasks={tasks} /> : null}
+      empty={t.board.nothingHere}
+      fill={fill}
     >
-      <h2 className="sticky top-0 z-10 rounded-t-xl border-b border-border bg-card text-sm font-semibold text-foreground">
-        <span className="block rounded-t-xl bg-muted/40 px-3 py-2">
-          <span className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className={`size-2.5 shrink-0 rounded-full ${TONE_DOT[LANE_TONE[id]]}`}
-            />
-            <span className="shrink-0">
-              {title}{' '}
-              <span className="font-mono text-xs font-normal tabular-nums text-muted-foreground">
-                {tasks.length}
-              </span>
-            </span>
-            {id === 'integrating' ? <MergeCounts tasks={tasks} /> : null}
-          </span>
-          <span className="mt-0.5 block truncate pl-[18px] text-[11px] font-normal text-muted-foreground">
-            {step > 0 ? <span className="mr-1 font-mono tabular-nums">{step}</span> : null}
-            {t.laneAbout[id]}
-          </span>
-        </span>
-      </h2>
-      {tasks.length === 0 ? (
-        <p className="px-3 py-3 text-xs text-muted-foreground">{t.board.nothingHere}</p>
-      ) : (
-        <ul className={`flex flex-col gap-2 p-2 ${fill ? 'min-h-0 flex-1 overflow-y-auto' : ''}`}>
-          {tasks.map((task, i) => (
-            <li key={task.id}>
-              {i === head && head > 0 ? (
-                <div className="mb-2 flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
-                  <span className="h-px flex-1 bg-border" />
-                  {t.board.restOfQueue}
-                  <span className="h-px flex-1 bg-border" />
-                </div>
-              ) : null}
-              <Card task={task} need={needs.get(task.id)} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+      {tasks.map((task, i) => (
+        <li key={task.id}>
+          {i === head && head > 0 ? (
+            <div className="mb-2 flex items-center gap-2 px-1 text-[11px] text-muted-foreground">
+              <span className="h-px flex-1 bg-border" />
+              {t.board.restOfQueue}
+              <span className="h-px flex-1 bg-border" />
+            </div>
+          ) : null}
+          <Card task={task} need={needs.get(task.id)} />
+        </li>
+      ))}
+    </LaneSheet>
   )
 }
 
@@ -595,7 +568,7 @@ export function Board({
       {/* The columns are as tall as the tallest: a title sticks only inside its own column, so a short one would let it go. */}
       <div
         className={`grid gap-2.5 ${fill ? 'h-full grid-rows-[minmax(0,1fr)]' : ''}`}
-        style={{ gridTemplateColumns: `repeat(${LANES.length}, ${COLUMN})` }}
+        style={{ gridTemplateColumns: `repeat(${LANES.length}, ${LANE_WIDTH})` }}
       >
         {LANES.map((lane) => (
           <Column

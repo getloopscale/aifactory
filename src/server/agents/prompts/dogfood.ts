@@ -12,8 +12,10 @@ export type Staging = {
   repositories: string[]
 }
 
-const FINDING_SHAPE =
-  '{"title":"short, what is wrong","severity":"blocker|high|medium|low","steps":"numbered steps a person repeats","expected":"what should happen","actual":"what happened instead"}'
+const EVIDENCE_SHAPE =
+  '{"did":"what you did","saw":"what the screen said, quoted","url":"the address of the page","shot":"the file name of the screenshot"}'
+
+const FINDING_SHAPE = `{"title":"short, what is wrong","severity":"blocker|high|medium|low","steps":"numbered steps a person repeats","expected":"what should happen","actual":"what happened instead","evidence":[${EVIDENCE_SHAPE}]}`
 
 const ground = (
   staging: Staging,
@@ -26,6 +28,7 @@ Rules:
 - Use only what a user has: the panel in the browser, and GitHub through the panel or its pages. Do not read the factory's source code, its database or its logs.
 - Change nothing outside the test repositories. Merge nothing by hand and release nothing by hand unless a step says so.
 - Say only what you saw. A guess is not a finding. Quote what the screen said, and keep the address of the page.
+- Keep the evidence. After each step, and whenever the screen shows something you will report, save a screenshot of the page as a PNG in /tmp/dogfood/shots (a 1280 by 800 window, the visible part only), with a short name in order such as 01-repositories.png. Keep at most twelve. Each piece of evidence in your answer says what you did, what the screen said, the address of the page and the file name of its screenshot. A statement with no evidence is not believed.
 - Severity is the harm to the person using it: blocker (cannot go on), high (a main flow is wrong and the way around is ugly), medium (a real nuisance), low (cosmetic).`
 
 /** One fixed journey: the steps, the oracle written before it ran, and the answer asked for. */
@@ -41,7 +44,9 @@ Wait for the factory when a step says to follow something: look again every minu
 
 Finish with one JSON object on its own, and nothing after it:
 
-{"passed":true or false,"observed":"what you saw, against the oracle","findings":[${FINDING_SHAPE}]}
+{"passed":true or false,"observed":"what you saw, against the oracle","evidence":[${EVIDENCE_SHAPE}],"findings":[${FINDING_SHAPE}]}
+
+The evidence of the journey is one piece for each step, in order. The evidence of a finding is what shows that finding.
 `
 }
 
@@ -78,6 +83,6 @@ It is reproduced only when you see what was reported, or the same failure in oth
 
 Finish with one JSON object on its own, and nothing after it:
 
-{"reproduced":true or false,"observed":"what you saw"}
+{"reproduced":true or false,"observed":"what you saw","evidence":[${EVIDENCE_SHAPE}]}
 `
 }
