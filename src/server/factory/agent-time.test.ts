@@ -6,7 +6,9 @@ import {
   fitToSession,
   MIN_AGENT_MS,
   NoTimeForAgent,
+  NoTimeForStep,
   planAgentPass,
+  planStep,
 } from './agent-time'
 
 const MIN = 60_000
@@ -112,5 +114,58 @@ describe('planAgentPass', () => {
     expect(() =>
       planAgentPass(timeouts, at(1 * MIN), { maxSessionMs: 20 * MIN, renewable: true }),
     ).toThrow(NoTimeForAgent)
+  })
+})
+
+describe('planStep', () => {
+  const run = { sandboxMs: 90 * MIN }
+  const hour = { maxSessionMs: 60 * MIN, renewable: true }
+  const at = (runElapsedMs: number, sessionElapsedMs = runElapsedMs) => ({
+    runElapsedMs,
+    sessionElapsedMs,
+  })
+
+  it('starts a step the sandbox has exactly enough time left for', () => {
+    expect(planStep('the review', 10 * MIN, run, at(80 * MIN))).toBe('start')
+  })
+
+  it('refuses a step that may take longer than the run has left, saying how long', () => {
+    const refused = () => planStep('the review', 10 * MIN, run, at(80 * MIN + 1))
+    expect(refused).toThrow(NoTimeForStep)
+    expect(refused).toThrow(
+      "no time left for the review: 80 of the sandbox's 90 minutes are gone, and it may take 10",
+    )
+  })
+
+  it('starts a step that fits exactly in what is left of the session', () => {
+    expect(planStep('the checks', 15 * MIN, run, at(45 * MIN), hour)).toBe('start')
+  })
+
+  it('renews a session too far gone for the step when the run still has the time', () => {
+    expect(planStep('the checks', 15 * MIN, run, at(45 * MIN + 1), hour)).toBe('renew')
+  })
+
+  it('refuses when the run is out of time, however new the session is', () => {
+    expect(() => planStep('the checks', 15 * MIN, run, at(80 * MIN, 0), hour)).toThrow(
+      /80 of the sandbox's 90 minutes/,
+    )
+  })
+
+  it("refuses when the provider cannot save a sandbox, naming the session's minutes", () => {
+    expect(() =>
+      planStep('the checks', 15 * MIN, run, at(50 * MIN), { ...hour, renewable: false }),
+    ).toThrow(/50 of the sandbox's 60 minutes/)
+  })
+
+  it('renews when a whole new session holds the step exactly', () => {
+    const exact = { maxSessionMs: 15 * MIN, renewable: true }
+    expect(planStep('the checks', 15 * MIN, run, at(20 * MIN, 5 * MIN), exact)).toBe('renew')
+  })
+
+  it('refuses rather than renews when a whole session could not hold the step', () => {
+    const short = { maxSessionMs: 10 * MIN, renewable: true }
+    expect(() => planStep('the checks', 15 * MIN, run, at(20 * MIN, 5 * MIN), short)).toThrow(
+      /5 of the sandbox's 10 minutes/,
+    )
   })
 })

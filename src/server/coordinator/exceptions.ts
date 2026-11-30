@@ -2,8 +2,7 @@ import type { EXCEPTION_KINDS, TaskStage } from '../db/schema'
 import type { Read } from '../factory/doctor'
 import type { HandoffCause } from '../factory/run-types'
 import type { BaseHold } from '../factory/await-ci'
-import { NO_TIME_FOR_AGENT } from '../factory/agent-time'
-import { NO_CHANGE, NO_PULL_REQUEST } from '../factory/failure-reasons'
+import { NO_CHANGE, NO_PULL_REQUEST, NO_TIME_LEFT } from '../factory/failure-reasons'
 import { automaticRunsLeft } from '../factory/transitions'
 import type { SecurityJudgement } from './security-judge'
 import { AGENT_OUT_OF_TIME, retryableFailure } from '../../shared/panel'
@@ -242,7 +241,7 @@ const CHECKS_RED = new RegExp(`^${NO_PULL_REQUEST}.*"[^"]*" failed at [0-9a-f]{7
 /** The failures the coordinator has an action for, by how the run starts their reason. */
 const FAILURE_CAUSES: [ExceptionKind, (error: string) => boolean][] = [
   ['checks_red', (error) => CHECKS_RED.test(error)],
-  ['out_of_time', (error) => error.startsWith(NO_TIME_FOR_AGENT) || AGENT_OUT_OF_TIME.test(error)],
+  ['out_of_time', (error) => error.startsWith(NO_TIME_LEFT) || AGENT_OUT_OF_TIME.test(error)],
   ['no_change', (error) => error.startsWith(NO_CHANGE)],
 ]
 
