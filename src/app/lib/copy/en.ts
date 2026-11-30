@@ -10,6 +10,7 @@ export const en = {
   places: {
     history: 'History',
     dogfood: 'Dogfooding',
+    selfImprovement: 'Self-improvement',
     board: 'Board',
     plans: 'Plans',
     repositories: 'Repositories',
@@ -1753,6 +1754,49 @@ export const en = {
       medium: 'Medium',
       low: 'Low',
     } as Record<string, string>,
+  },
+  selfImprovement: {
+    heading: 'Self-improvement',
+    intro:
+      'Judges read a sample of the passes your agents finished. When the failures of one agent pile up, the factory proposes a change to its instructions.',
+    summary: (o: { mode: string; sample: number; model: string }) =>
+      `${o.mode} · each scorer judges ${o.sample}% of the finished passes · judge: ${o.model}`,
+    modes: {
+      off: 'Off (FACTORY_SELF_IMPROVEMENT_MODE): no pass is judged',
+      trial: 'Trial: the judges run and nothing is filed',
+      auto: 'Auto: a proposal becomes an issue',
+    },
+    scorers: {
+      efficiency: 'Efficiency',
+      task_compliance: 'Task compliance',
+      verbosity: 'Verbosity',
+    } as Record<string, string>,
+    rates: 'Pass rate, last 30 days',
+    scorer: 'Scorer',
+    agent: 'Agent',
+    judged: 'Judged',
+    passed: 'Passed',
+    waiting: 'Failures waiting',
+    waitingOf: (n: number, due: number) => `${n} of ${due}`,
+    unclear: (n: number) => `${n} the judge could not tell`,
+    noneJudged: 'none yet',
+    failures: 'Failed verdicts',
+    noFailures: 'No verdict has failed.',
+    cause: 'Likely cause',
+    verdictLine: (o: { role: string; when: string }) => `${o.role} · ${o.when}`,
+    task: (repository: string, number: number) => `${repository}#${number}`,
+    covered: (issue: number) => `In proposal #${issue}`,
+    proposals: 'Proposals',
+    noProposals: 'Nothing was proposed yet.',
+    proposalLine: (o: { scorer: string; role: string; verdicts: number; when: string }) =>
+      `${o.scorer} · ${o.role} · ${o.verdicts} ${o.verdicts === 1 ? 'verdict' : 'verdicts'} · ${o.when}`,
+    outcomes: {
+      proposed: 'Proposed',
+      skipped: 'Skipped',
+      error: 'Could not be filed',
+    },
+    trialOnly: 'Trial: recorded, not filed',
+    issue: (n: number) => `Issue #${n}`,
   },
   history: {
     heading: 'History',

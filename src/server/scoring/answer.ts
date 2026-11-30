@@ -1,0 +1,32 @@
+import { jsonObjects } from '../factory/review'
+
+import { labelOf, type Scorer, type ScorerLabel } from './scorers'
+
+const REASON_MAX = 600
+const CAUSE_MAX = 300
+
+export type JudgeAnswer = { label: ScorerLabel; reason: string; cause: string | null }
+
+const text = (value: unknown, max: number) =>
+  typeof value === 'string' ? value.trim().slice(0, max) : ''
+
+/**
+ * Reads the verdict a judge ended with: `{"label","reason","cause"}`, the label one of the scorer's own. The
+ * last object that reads wins, as in a plan. Anything else is no answer, and the caller records an error: a
+ * label outside the closed list is never rounded to the nearest one.
+ */
+export function parseVerdict(scorer: Scorer, answer: string): JudgeAnswer | undefined {
+  for (const candidate of jsonObjects(answer).reverse()) {
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(candidate)
+    } catch {
+      continue
+    }
+    const label = typeof parsed.label === 'string' ? labelOf(scorer, parsed.label) : undefined
+    const reason = text(parsed.reason, REASON_MAX)
+    if (!label || reason === '') continue
+    return { label, reason, cause: text(parsed.cause, CAUSE_MAX) || null }
+  }
+  return undefined
+}

@@ -1378,3 +1378,64 @@ export type DogfoodBoard = {
   staging: boolean
   rounds: DogfoodRoundView[]
 }
+
+/** How one scorer judged one agent role in the last 30 days. */
+export type ScorerRateView = {
+  scorer: string
+  title: string
+  role: string
+  /** Verdicts whose judge could tell, how many of those passed and failed. */
+  judged: number
+  passed: number
+  failed: number
+  /** Verdicts whose judge could not tell, or whose answer did not read: they count in no rate. */
+  unclear: number
+  /** Failed verdicts no proposal covers yet. */
+  waiting: number
+}
+
+/** One failed verdict: what a judge saw in one pass of an agent. */
+export type ScorerVerdictView = {
+  id: number
+  scorer: string
+  title: string
+  role: string
+  label: string
+  reason: string
+  cause: string | null
+  taskId: number
+  repository: string
+  issueNumber: number
+  createdAt: string
+  /** The issue of the proposal that covers it. */
+  proposalIssue: number | null
+}
+
+export type ImprovementProposalView = {
+  id: number
+  scorer: string
+  title: string
+  role: string
+  mode: 'trial' | 'auto'
+  outcome: 'proposed' | 'skipped' | 'error'
+  reason: string
+  issueNumber: number | null
+  verdicts: number
+  passRate: number | null
+  createdAt: string
+}
+
+/** The self-improvement page: how it is set, the pass rates, the failed verdicts and what was proposed. */
+export type SelfImprovementBoard = {
+  mode: 'off' | 'trial' | 'auto'
+  /** The share of finished passes each scorer judges, a percentage. */
+  sample: number
+  judgeModel: string
+  /** The repository a proposal is filed on. */
+  repository: string
+  /** How many failures of one scorer and role lead to a proposal at once. */
+  due: number
+  rates: ScorerRateView[]
+  failures: ScorerVerdictView[]
+  proposals: ImprovementProposalView[]
+}

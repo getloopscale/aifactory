@@ -43,7 +43,7 @@ src/server/         backend — never leaves the machine
   code/             Code Mode: a session's workspace, its event log and its turns (ADR 0014)
   panel/            what the panel shows and does: queries, actions, owner session, event stream
   crons/            defineCron files (`poll-answers`, `watch-main`, `watch-promotions`, `publish-changesets`, `integrate-after-ci`, `supervise`, `measure`,
-                    `catch-up`, `retry-due`, `knowledge-sync`, `knowledge-curator`, `prune-transcripts`, `prune-ingress`, `coordinate`, `schedule`, `improve`, `dogfood`, `conversation-recover`, `push-attention`)
+                    `catch-up`, `retry-due`, `knowledge-sync`, `knowledge-curator`, `prune-transcripts`, `prune-ingress`, `coordinate`, `schedule`, `improve`, `dogfood`, `conversation-recover`, `push-attention`, `self-improve`)
   metrics/          the factory's own indicators, their daily points and control bands (`config.ts`)
   push/             Web Push to the owner's devices: new inbox items (`notify.ts`, pure), the only network call (`send.ts`), the pass
   knowledge/        the owner's knowledge repository: mirror, sync, the slice each agent gets, notes
@@ -51,6 +51,7 @@ src/server/         backend — never leaves the machine
   ingest/           GitHub delivery: decide, record (ingress + task), signed webhook handler
   coordinator/      the factory's exceptions: facts, recognition, one decision, applying it (ADR 0011)
   improver/         the daily search for small maintenance work in each enabled repository (`improve` cron)
+  scoring/          the scorers that judge a sample of finished agent passes, and the proposal their failures lead to (ADR 0016)
   scheduler/        the order of the queued runs and the readiness of newly queued issues
   dogfood/          a round of use of each release on staging: its journeys, its findings, what becomes an issue (ADR 0015)
   factory/          one task end to end: sandbox, agent, push, stage history; the repository doctor
@@ -372,6 +373,29 @@ reads that file, not a convention.
   (`failure_signature` is unique per repository and signature, and Evolve never reads an `improve:` one). Every
   repository of every pass is one `improver_decision` row. No file under `improver/` merges or opens a pull request
   (`merges-nothing.test.ts`). The prompts are under `agents/prompts/`, so the work on them is handed over for `pnpm evals:check`.
+- **Judges score a sample of finished passes, and failures that repeat become one issue, never an edit.** The
+  `self-improve` cron (`FACTORY_SELF_IMPROVEMENT_MODE`: `off`, `trial` by default, `auto`) runs once an hour (ADR
+  0016). `scoring/scorers.ts` holds the closed list (`SCORERS`: `efficiency`, `task_compliance`, `verbosity`, each with
+  the roles it judges and its labels); `facts.ts` reads and decides nothing, `decide.ts` is pure and `apply.ts` is the
+  only module with side effects. A scorer judges a pass of a task (never an answer to the owner or a quota stop) when
+  `sampled` picks it at `FACTORY_SCORER_SAMPLE` percent (10 by default, by a hash of the pass and the scorer), once it
+  is `SETTLE_MS` old and inside `JUDGE_WINDOW_MS`, at most `PER_PASS` verdicts a pass. The judge is a one-round
+  assistant with no tools and no knowledge (`SCORER_SPECS` in `scoring/judge.ts`, on `FACTORY_SCORER_MODEL` or the
+  coordinator's model): it reads the numbers of the pass and its stored steps (`evidence.ts`, the start and the end of
+  a long one), and the issue only for a scorer with `needsIssue`. `parseVerdict` reads `{"label","reason","cause"}`
+  with a label of the scorer's own; anything else is an `error` verdict. Every verdict is a `scorer_verdict` row, one
+  per pass and scorer. A label that says the judge could not tell, like an error, has `judged` false and counts in no
+  rate; a judge or an issue read that throws records nothing, so the next pass asks again. Failed verdicts no proposal
+  covers are due for their scorer and role at `FAILURES_DUE` (10), or at `FAILURES_MIN` once the oldest waited
+  `FAILURES_AGE_MS`, and never while the issue of the group's last proposal is open or unread. A proposal is an
+  `improvement_proposal` row and, in `auto`, an issue on the factory's own repository through `fileOnce` as
+  `self-improve:<scorer>:<role>:<oldest verdict>`, labelled `factory`, `self-improvement` and `priority:4`, whose
+  verdicts are then marked covered (`proposal_id`); `trial` files nothing and records one row a week for a group.
+  `proposal.ts` writes the issue: what a judge wrote about a task of another repository is left out, and the rest goes
+  through `plain()` and `redactSecrets`. The issue asks for a change to an agent's instructions, which is agent
+  configuration, so the work is handed over for `pnpm evals:check`. No file under `scoring/` merges or opens a pull
+  request (`merges-nothing.test.ts`). The prompts are under `agents/prompts/scorers.ts`. The panel's Self-improvement
+  page reads `panel/self-improvement-board.ts` and changes nothing.
 - **A release opens a dogfooding round, and a round merges nothing.** The `dogfood` cron (`FACTORY_DOGFOOD_MODE`: `off`,
   `trial` by default, `auto`) opens one round for the newest release of the factory's own repository that has none
   (ADR 0015), only when `FACTORY_DOGFOOD_STAGING_URL` and `FACTORY_DOGFOOD_STAGING_TOKEN` name a staging panel and

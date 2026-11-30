@@ -87,6 +87,7 @@ export const ptBR: Copy = {
   places: {
     history: 'Histórico',
     dogfood: 'Dogfooding',
+    selfImprovement: 'Automelhoria',
     board: 'Quadro',
     plans: 'Planos',
     repositories: 'Repositórios',
@@ -2061,6 +2062,49 @@ export const ptBR: Copy = {
       medium: 'Média',
       low: 'Baixa',
     } as Record<string, string>,
+  },
+  selfImprovement: {
+    heading: 'Automelhoria',
+    intro:
+      'Juízes leem uma amostra das execuções que seus agentes terminaram. Quando as falhas de um agente se acumulam, a fábrica propõe uma mudança nas instruções dele.',
+    summary: (o: { mode: string; sample: number; model: string }) =>
+      `${o.mode} · cada avaliador julga ${o.sample}% das execuções terminadas · juiz: ${o.model}`,
+    modes: {
+      off: 'Desligado (FACTORY_SELF_IMPROVEMENT_MODE): nenhuma execução é julgada',
+      trial: 'Teste: os juízes rodam e nada é aberto',
+      auto: 'Automático: uma proposta vira issue',
+    },
+    scorers: {
+      efficiency: 'Eficiência',
+      task_compliance: 'Conformidade com a tarefa',
+      verbosity: 'Verbosidade',
+    } as Record<string, string>,
+    rates: 'Taxa de aprovação, últimos 30 dias',
+    scorer: 'Avaliador',
+    agent: 'Agente',
+    judged: 'Julgadas',
+    passed: 'Aprovadas',
+    waiting: 'Falhas esperando',
+    waitingOf: (n: number, due: number) => `${n} de ${due}`,
+    unclear: (n: number) => `${n} que o juiz não soube dizer`,
+    noneJudged: 'nenhuma ainda',
+    failures: 'Vereditos reprovados',
+    noFailures: 'Nenhum veredito reprovou.',
+    cause: 'Causa provável',
+    verdictLine: (o: { role: string; when: string }) => `${o.role} · ${o.when}`,
+    task: (repository: string, number: number) => `${repository}#${number}`,
+    covered: (issue: number) => `Na proposta #${issue}`,
+    proposals: 'Propostas',
+    noProposals: 'Nada foi proposto ainda.',
+    proposalLine: (o: { scorer: string; role: string; verdicts: number; when: string }) =>
+      `${o.scorer} · ${o.role} · ${o.verdicts} ${o.verdicts === 1 ? 'veredito' : 'vereditos'} · ${o.when}`,
+    outcomes: {
+      proposed: 'Proposta',
+      skipped: 'Pulada',
+      error: 'Não foi possível abrir',
+    },
+    trialOnly: 'Teste: registrada, não aberta',
+    issue: (n: number) => `Issue #${n}`,
   },
   history: {
     heading: 'Histórico',

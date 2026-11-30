@@ -5,6 +5,7 @@ import {
   Download,
   ChevronsUpDown,
   FlaskConical,
+  Gauge,
   FolderGit2,
   HeartPulse,
   History,
@@ -58,7 +59,7 @@ function Place({
   attention,
   tone = 'waiting',
 }: {
-  id: GuideId | 'onboarding' | 'history' | 'dogfood' | 'code'
+  id: GuideId | 'onboarding' | 'history' | 'dogfood' | 'selfImprovement' | 'code'
   to: string
   icon: Icon
   label: string
@@ -70,7 +71,11 @@ function Place({
   const place = usePlace()
   const { pathname } = useLocation()
   const active =
-    id === 'onboarding' || id === 'history' || id === 'dogfood' || id === 'code'
+    id === 'onboarding' ||
+    id === 'history' ||
+    id === 'dogfood' ||
+    id === 'selfImprovement' ||
+    id === 'code'
       ? pathname.startsWith(to)
       : place === id
   return (
@@ -285,6 +290,12 @@ export function Sidebar({
             <Place id="board" to="/work" icon={LayoutDashboard} label={t.places.board} />
             <Place id="plans" to="/plans" icon={ListChecks} label={t.places.plans} />
             <Place id="dogfood" to="/dogfood" icon={FlaskConical} label={t.places.dogfood} />
+            <Place
+              id="selfImprovement"
+              to="/self-improvement"
+              icon={Gauge}
+              label={t.places.selfImprovement}
+            />
             <Place id="code" to="/code" icon={Code} label={t.places.code} />
           </Section>
           <Section title={t.menu.groups.factory}>
