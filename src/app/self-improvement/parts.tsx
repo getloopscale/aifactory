@@ -152,6 +152,7 @@ export function ScorerCard({
   about,
   rates,
   byRole = true,
+  off = false,
   current,
   onPick,
   due,
@@ -162,6 +163,8 @@ export function ScorerCard({
   rates: readonly ScorerRateView[]
   /** Whether each agent gets a line of its own under the heading. */
   byRole?: boolean
+  /** Whether the owner turned the scorer off. */
+  off?: boolean
   current: boolean
   onPick: () => void
   due: number
@@ -186,7 +189,14 @@ export function ScorerCard({
           <Dot tone={tone} />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm font-semibold text-foreground">{title}</span>
+          <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            {title}
+            {off ? (
+              <span className="rounded border border-border px-1.5 font-mono text-[11px] font-normal text-muted-foreground">
+                {c.scorerOff}
+              </span>
+            ) : null}
+          </span>
           <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">{about}</span>
         </span>
         <span className="shrink-0 text-right">
@@ -220,13 +230,13 @@ export function Cycle({ board }: { board: SelfImprovementBoard }) {
     {
       name: c.sampled,
       value: funnel.sampled,
-      about: c.sampledAbout(funnel.pairs, board.sample),
+      about: c.sampledAbout(funnel.pairs),
       tone: 'neutral',
     },
     {
       name: c.judged,
       value: funnel.judged,
-      about: c.judgedAbout(funnel.pending, limits.perPass),
+      about: c.judgedAbout(funnel.pending, limits.perHour),
       tone: funnel.pending > 0 ? 'info' : 'success',
     },
     {
@@ -479,6 +489,10 @@ export function Rules({
           <dd>{rule.roles.map((role) => c.roles[role] ?? role).join(', ')}</dd>
           <dt className={HEAD}>{r.reads}</dt>
           <dd>{rule.needsIssue ? r.readsIssue : r.readsPass}</dd>
+          <dt className={HEAD}>{r.sampleLine}</dt>
+          <dd>{rule.enabled ? r.sampleText(rule.sample) : c.scorerOff}</dd>
+          <dt className={HEAD}>{r.modelLine}</dt>
+          <dd className="font-mono text-xs">{rule.model}</dd>
         </dl>
       </section>
       <section>

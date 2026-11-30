@@ -15,6 +15,8 @@ import { ago } from '../lib/format'
 import { useResource } from '../lib/live'
 import { percent, smallMoney, totalsOf } from '../lib/self-improvement'
 
+import { Settings } from './settings'
+
 import {
   Cycle,
   Dot,
@@ -33,7 +35,7 @@ const MODE_TONE: Record<SelfImprovementBoard['mode'], Tone> = {
   auto: 'success',
 }
 
-const TABS = ['verdicts', 'proposals', 'rules'] as const
+const TABS = ['verdicts', 'proposals', 'rules', 'settings'] as const
 type Tab = (typeof TABS)[number]
 
 const SEGMENT = (on: boolean) =>
@@ -71,6 +73,7 @@ export default function SelfImprovementPage() {
     verdicts: ofScorer.length,
     proposals: proposals.length,
     rules: undefined,
+    settings: undefined,
   }
 
   return (
@@ -88,9 +91,6 @@ export default function SelfImprovementPage() {
               >
                 <Dot tone={MODE_TONE[data.mode]} />
                 <span className="font-medium text-foreground">{c.modes[data.mode]}</span>
-                <span className="hidden font-mono text-xs text-muted-foreground md:inline">
-                  {c.setLine({ sample: data.sample, model: data.judgeModel })}
-                </span>
               </div>
             }
           />
@@ -160,6 +160,7 @@ export default function SelfImprovementPage() {
             key={rule.scorer}
             title={c.scorers[rule.scorer] ?? rule.title}
             about={c.about[rule.scorer] ?? ''}
+            off={!rule.enabled}
             rates={data.rates.filter((rate) => rate.scorer === rule.scorer)}
             current={picked === rule.scorer}
             onPick={() => setPicked(rule.scorer)}
@@ -226,8 +227,10 @@ export default function SelfImprovementPage() {
               />
             ) : tab === 'proposals' ? (
               <Proposals proposals={proposals} repository={data.repository} />
-            ) : (
+            ) : tab === 'rules' ? (
               <Rules rule={data.rules.find((rule) => rule.scorer === picked)} board={data} />
+            ) : (
+              <Settings board={data} reload={board.reload} />
             )}
           </div>
         </Surface>

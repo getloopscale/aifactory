@@ -3,12 +3,13 @@ import { and, eq, inArray, isNull } from 'drizzle-orm'
 import { fileOnce } from '../coordinator/file-once'
 import type { CoordinatorMode } from '../coordinator/mode'
 import type { Database } from '../db'
-import { agentRun, improvementProposal, scorerVerdict } from '../db/schema'
+import { agentRun, improvementProposal, scorerBackfill, scorerVerdict } from '../db/schema'
 import type { CreatedIssue, NewIssue } from '../github/issues-api'
 import { loadPass } from '../trace/record'
 
 import { parseVerdict } from './answer'
 import {
+  BACKFILL_FIRST,
   PER_PASS,
   decideGroups,
   pairsToJudge,
@@ -20,8 +21,10 @@ import { judgeMessage, type PassIssue } from './evidence'
 import {
   groupFacts,
   judgeable,
+  judgeableBetween,
   listedVerdicts,
   openFailures,
+  pendingBackfills,
   rateOf,
   type IssueState,
 } from './facts'
@@ -41,10 +44,11 @@ export type SelfImprovementMode = CoordinatorMode
 export type ScoringDeps = {
   db: Database
   now?: () => Date
-  /** The sample rate, a percentage. */
-  rate: number
+  /** The share of passes each scorer judges on the hourly sample, a percentage; 0 for one turned off. */
+  rate: (scorer: ScorerKey) => number
   judge: (scorer: ScorerKey) => ScorerJudge
-  judgeModel: string
+  /** The model each scorer's judge runs on, recorded with its verdicts. */
+  modelOf: (scorer: ScorerKey) => string
   /** The issue a task was created from. */
   readIssue: (repository: string, number: number) => Promise<PassIssue>
   /** The factory's own repository, where a proposal is filed. */
@@ -87,7 +91,7 @@ async function judgeOne(deps: ScoringDeps, pair: Pair): Promise<VerdictRow | und
     taskId: pass.task.id,
     scorer: scorer.key,
     role: pair.role,
-    judgeModel: deps.judgeModel,
+    judgeModel: deps.modelOf(scorer.key),
   }
   const issue = scorer.needsIssue
     ? await deps.readIssue(pass.task.repository, pass.task.issueNumber)
@@ -140,24 +144,34 @@ function onceRefused(read: ScoringDeps['readIssue']): ScoringDeps['readIssue'] {
   }
 }
 
+/** How much of a pass of the cron is spent: the verdicts recorded and the judges that threw. */
+type Spent = { recorded: number; thrown: number }
+
+const full = (spent: Spent) => spent.recorded >= PER_PASS || spent.thrown >= PER_PASS
+
 /**
- * Judges until `PER_PASS` verdicts are recorded. A pair whose issue could not be read takes no place, since it
- * asked no judge; a judge that throws does, so a provider that is down ends the pass after `PER_PASS` tries.
+ * Judges `pairs` in order until `limit` verdicts are recorded for them or the pass is full. A pair whose issue
+ * could not be read takes no place, since it asked no judge; a judge that throws does, so a provider that is
+ * down ends the pass after `PER_PASS` tries. It answers how many pairs it left without a verdict.
  */
-async function judgePasses(base: ScoringDeps, now: Date, result: ScoringResult) {
-  const deps = { ...base, readIssue: onceRefused(base.readIssue) }
-  const { passes, judged } = await judgeable(deps.db, now)
-  let recorded = 0
-  let thrown = 0
-  for (const pair of pairsToJudge(passes, SCORERS, judged, deps.rate)) {
-    if (recorded >= PER_PASS || thrown >= PER_PASS) break
+async function judgePairs(
+  deps: ScoringDeps,
+  pairs: readonly Pair[],
+  limit: number,
+  spent: Spent,
+  result: ScoringResult,
+): Promise<number> {
+  let own = 0
+  let left = pairs.length
+  for (const pair of pairs) {
+    if (own >= limit || full(spent)) break
     let row: VerdictRow | undefined
     try {
       row = await judgeOne(deps, pair)
     } catch (error) {
       result.retry++
       if (error instanceof IssueUnread) continue
-      thrown++
+      spent.thrown++
       console.error(
         JSON.stringify({
           event: 'scorer_judge_failed',
@@ -170,24 +184,77 @@ async function judgePasses(base: ScoringDeps, now: Date, result: ScoringResult) 
     if (!row) {
       // The pass kept no steps, so no judge can read it: recorded once, so it is not looked at again.
       const [run] = await loadTask(deps.db, pair.runId)
-      if (!run) continue
+      if (!run) {
+        left--
+        continue
+      }
       row = {
         runId: pair.runId,
         taskId: run.taskId,
         scorer: pair.scorer,
         role: pair.role,
-        judgeModel: deps.judgeModel,
+        judgeModel: deps.modelOf(pair.scorer),
         ...unjudged('the pass kept no steps to read'),
       }
     }
     await deps.db.insert(scorerVerdict).values(row).onConflictDoNothing()
-    recorded++
+    own++
+    left--
+    spent.recorded++
     if (row.outcome === 'error') result.invalid++
     else {
       result.judged++
       if (row.failed) result.failed++
     }
   }
+  return left
+}
+
+type Backfill = Awaited<ReturnType<typeof pendingBackfills>>[number]
+
+/** The pairs a backfill still has to judge: its scorer over the passes of its period, at its own sample. */
+async function backfillPairs(deps: ScoringDeps, backfill: Backfill, now: Date): Promise<Pair[]> {
+  const { passes, judged } = await judgeableBetween(deps.db, backfill.fromAt, backfill.toAt, now)
+  return pairsToJudge(passes, [backfill.scorer], judged, () => backfill.sample)
+}
+
+/**
+ * Judges what the owner asked for, oldest request first, up to `limit` verdicts, and ends a request once none
+ * of its pairs is left. One that still has a pair the judge could not be asked about stays open.
+ */
+async function judgeBackfills(
+  deps: ScoringDeps,
+  now: Date,
+  limit: number,
+  spent: Spent,
+  result: ScoringResult,
+) {
+  let taken = 0
+  for (const backfill of await pendingBackfills(deps.db)) {
+    if (taken >= limit || full(spent)) break
+    const before = spent.recorded
+    const pairs = await backfillPairs(deps, backfill, now)
+    const left = await judgePairs(deps, pairs, limit - taken, spent, result)
+    taken += spent.recorded - before
+    if (left > 0) continue
+    await deps.db
+      .update(scorerBackfill)
+      .set({ doneAt: now })
+      .where(and(eq(scorerBackfill.id, backfill.id), isNull(scorerBackfill.doneAt)))
+  }
+}
+
+/**
+ * One pass of judging, `PER_PASS` verdicts at most: a backfill the owner asked for takes the first
+ * `BACKFILL_FIRST`, the hourly sample what is left, and the backfill again what the sample did not use.
+ */
+async function judgePasses(base: ScoringDeps, now: Date, result: ScoringResult) {
+  const deps = { ...base, readIssue: onceRefused(base.readIssue) }
+  const spent: Spent = { recorded: 0, thrown: 0 }
+  await judgeBackfills(deps, now, BACKFILL_FIRST, spent, result)
+  const { passes, judged } = await judgeable(deps.db, now)
+  await judgePairs(deps, pairsToJudge(passes, SCORERS, judged, deps.rate), PER_PASS, spent, result)
+  await judgeBackfills(deps, now, PER_PASS, spent, result)
 }
 
 async function loadTask(db: Database, runId: number) {

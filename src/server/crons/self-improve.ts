@@ -1,6 +1,5 @@
 import { defineCron } from '@getloopscale/loopzero/server/cron'
 
-import { modeFromEnv } from '../coordinator/mode'
 import { getPool } from '../db'
 import { FACTORY_REPOSITORY } from '../evals/cases'
 import { mainProcessOnly } from '../factory/worker-only'
@@ -9,36 +8,42 @@ import { fetchIssue } from '../github/issues'
 import { createIssuesApi } from '../github/issues-api'
 import { actionDeps } from '../panel/deps'
 import { scorePasses, type ScoringDeps } from '../scoring/apply'
-import { sampleRate } from '../scoring/decide'
-import { modelScorerJudges, scorerModel } from '../scoring/judge'
+import { modelScorerJudges } from '../scoring/judge'
+import { modelOf, rateOf } from '../scoring/settings'
+import { readSettings } from '../scoring/settings-store'
 
 /**
- * The self-improvement pass, once an hour (`scoring/`, #1098, #1100): judges read a sample of the agent passes
- * that finished and, when the failures of one scorer and role are due, a proposal is recorded
- * (`FACTORY_SELF_IMPROVEMENT_MODE`). In `trial`, the default, the judges run and no issue is filed. In `auto`
+ * The self-improvement pass, every ten minutes (`scoring/`, #1098, #1100, #1101): judges read a sample of the
+ * agent passes that finished, and the passes of a period the owner asked to judge, a few verdicts a pass
+ * (`PER_PASS`), and when the failures of one scorer and role are due a proposal is recorded. The mode, and each
+ * scorer's sample and model, are what the owner saved on the page, or `FACTORY_SELF_IMPROVEMENT_MODE`,
+ * `FACTORY_SCORER_SAMPLE` and `FACTORY_SCORER_MODEL` for what nobody saved. An hourly schedule lost a whole
+ * hour to one skipped tick; this one loses ten minutes. In `trial`, the default, the judges run and no issue is filed. In `auto`
  * the proposal is an issue on the factory's own repository. It opens no pull request and merges nothing.
  */
 const LOCK = 'self-improvement-pass'
 
 export default defineCron('self-improve', {
-  schedule: '23 * * * *',
+  schedule: '3-59/10 * * * *',
   concurrency: 'forbid',
   handler: mainProcessOnly(
     githubPass('self-improve', async () => {
-      const mode = modeFromEnv(process.env, 'FACTORY_SELF_IMPROVEMENT_MODE')
-      if (mode === 'off') return
       let deps: ScoringDeps
+      let mode: Awaited<ReturnType<typeof readSettings>>['mode']
       try {
         const { db, github } = actionDeps()
+        const settings = await readSettings(db)
+        mode = settings.mode
+        if (mode === 'off') return
         const issues = createIssuesApi()
         const token = async (repository: string) =>
           (await github.installationToken(repository)).token
-        const model = scorerModel()
+        const model = modelOf(settings, process.env)
         deps = {
           db,
-          rate: sampleRate(process.env),
+          rate: rateOf(settings),
           judge: modelScorerJudges(model),
-          judgeModel: model,
+          modelOf: model,
           repository: FACTORY_REPOSITORY,
           readIssue: async (repository, number) =>
             fetchIssue(repository, number, await token(repository)),

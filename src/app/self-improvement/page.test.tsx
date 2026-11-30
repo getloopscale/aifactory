@@ -67,8 +67,7 @@ const verdict = (over: Partial<ScorerVerdictView> = {}): ScorerVerdictView => ({
 
 const board = (over: Partial<SelfImprovementBoard> = {}): SelfImprovementBoard => ({
   mode: 'trial',
-  sample: 10,
-  judgeModel: 'judge/model',
+  defaultModel: 'judge/model',
   repository: 'getloopscale/aifactory',
   limits: {
     due: 10,
@@ -78,6 +77,7 @@ const board = (over: Partial<SelfImprovementBoard> = {}): SelfImprovementBoard =
     windowDays: 7,
     passingScore: 0.5,
     perPass: 10,
+    perHour: 60,
   },
   funnel: { passes: 120, pairs: 200, sampled: 20, judged: 9, pending: 11 },
   lastVerdictAt: new Date().toISOString(),
@@ -91,6 +91,10 @@ const board = (over: Partial<SelfImprovementBoard> = {}): SelfImprovementBoard =
         ...label,
         passes: label.judged && label.score >= 0.5,
       })),
+      enabled: true,
+      sample: 10,
+      model: 'judge/model',
+      modelChosen: false,
     },
     {
       scorer: 'verbosity',
@@ -98,6 +102,10 @@ const board = (over: Partial<SelfImprovementBoard> = {}): SelfImprovementBoard =
       roles: ['reviewer'],
       needsIssue: false,
       labels: [{ label: 'concise', score: 1, judged: true, passes: true }],
+      enabled: false,
+      sample: 25,
+      model: 'other/judge',
+      modelChosen: true,
     },
   ],
   rates: [
@@ -121,6 +129,7 @@ const board = (over: Partial<SelfImprovementBoard> = {}): SelfImprovementBoard =
   ],
   verdicts: [],
   proposals: [],
+  backfills: [],
   ...over,
 })
 
@@ -148,7 +157,6 @@ describe('the self-improvement page', () => {
     answer(board())
     render(<Page />)
     expect(await screen.findByText(c.modes.trial, { selector: 'span.font-medium' })).toBeDefined()
-    expect(screen.getByText(c.setLine({ sample: 10, model: 'judge/model' }))).toBeDefined()
     const stats = within(screen.getByLabelText(c.heading))
     expect(stats.getByText(c.stats.judgedNote(1))).toBeDefined()
     expect(stats.getByText('75%')).toBeDefined()
@@ -163,8 +171,8 @@ describe('the self-improvement page', () => {
     const cycle = within(await screen.findByRole('list', { name: c.cycle.title(7) }))
     const steps = cycle.getAllByRole('listitem').map((li) => li.textContent)
     expect(steps[0]).toContain('120')
-    expect(steps[1]).toContain(c.cycle.sampledAbout(200, 10))
-    expect(steps[2]).toContain(c.cycle.judgedAbout(11, 10))
+    expect(steps[1]).toContain(c.cycle.sampledAbout(200))
+    expect(steps[2]).toContain(c.cycle.judgedAbout(11, 60))
     expect(steps[3]).toContain(`${c.cycle.failed}2`)
     expect(steps[4]).toContain(`${c.cycle.proposed}0`)
   })
@@ -279,6 +287,10 @@ describe('the self-improvement page', () => {
             roles: ['builder'],
             needsIssue: false,
             labels: [],
+            enabled: true,
+            sample: 10,
+            model: 'judge/model',
+            modelChosen: false,
           },
         ],
         rates: [rate({ scorer: 'later', title: 'Later Scorer' })],
@@ -342,6 +354,17 @@ describe('the self-improvement page', () => {
     ).toBeDefined()
   })
 
+  it('says in the rules what the scorer samples and which model judges, and marks one turned off', async () => {
+    answer(board())
+    render(<Page />)
+    fireEvent.click(await screen.findByRole('tab', { name: c.tabs.rules }))
+    fireEvent.click(card(c.scorers.efficiency ?? '').button)
+    expect(screen.getByText(c.rules.sampleText(10))).toBeDefined()
+    expect(screen.getByText('judge/model')).toBeDefined()
+    expect(card(c.scorers.efficiency ?? '').all.queryByText(c.scorerOff)).toBeNull()
+    expect(card(c.scorers.verbosity ?? '').all.getByText(c.scorerOff)).toBeDefined()
+  })
+
   it('shows the error of a board that could not be read', async () => {
     vi.stubGlobal(
       'fetch',
@@ -349,5 +372,253 @@ describe('the self-improvement page', () => {
     )
     render(<Page />)
     expect(await screen.findByText(/no board|500/)).toBeDefined()
+  })
+})
+
+type Call = { method: string; path: string; body: unknown }
+
+/** A panel that answers the board, and records every write with what it was sent. */
+function panel(data: SelfImprovementBoard, answers: Record<string, unknown> = {}) {
+  const calls: Call[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init: RequestInit = {}) => {
+      const method = init.method ?? 'GET'
+      if (method !== 'GET') {
+        calls.push({ method, path, body: JSON.parse(String(init.body)) })
+      }
+      const body = method === 'GET' ? data : (answers[path] ?? {})
+      return new Response(JSON.stringify(body), { status: 200 })
+    }),
+  )
+  return calls
+}
+
+const s = c.settings
+const openSettings = async () =>
+  fireEvent.click(await screen.findByRole('tab', { name: c.tabs.settings }))
+
+describe('the settings of the self-improvement page', () => {
+  it("saves a scorer's sample, and only once it changed", async () => {
+    const calls = panel(board())
+    render(<Page />)
+    await openSettings()
+    const name = c.scorers.efficiency ?? ''
+    const row = within(screen.getByLabelText(s.sampleOf(name)).closest('tr') as HTMLElement)
+    const save = row.getByRole('button', { name: s.save }) as HTMLButtonElement
+    expect(save.disabled).toBe(true)
+
+    fireEvent.change(screen.getByLabelText(s.sampleOf(name)), { target: { value: '35' } })
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    await row.findByRole('button', { name: s.saving })
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toEqual({
+      method: 'PUT',
+      path: '/api/panel/self-improvement/settings',
+      body: { scorers: { efficiency: { enabled: true, sample: 35, model: null } } },
+    })
+  })
+
+  it('does not save a sample that is not a whole percentage', async () => {
+    const calls = panel(board())
+    render(<Page />)
+    await openSettings()
+    const name = c.scorers.efficiency ?? ''
+    const row = within(screen.getByLabelText(s.sampleOf(name)).closest('tr') as HTMLElement)
+    for (const value of ['101', '-1', '2.5', '']) {
+      fireEvent.change(screen.getByLabelText(s.sampleOf(name)), { target: { value } })
+      expect((row.getByRole('button', { name: s.save }) as HTMLButtonElement).disabled).toBe(true)
+    }
+    expect(calls).toEqual([])
+  })
+
+  it('sends the model the owner typed, and keeps the one already chosen in the field', async () => {
+    const calls = panel(board())
+    render(<Page />)
+    await openSettings()
+    const verbosity = c.scorers.verbosity ?? ''
+    const field = screen.getByLabelText(s.modelOf(verbosity)) as HTMLInputElement
+    expect(field.value).toBe('other/judge')
+    const row = within(field.closest('tr') as HTMLElement)
+    expect((screen.getByLabelText(s.enabledOf(verbosity)) as HTMLInputElement).checked).toBe(false)
+
+    fireEvent.click(screen.getByLabelText(s.enabledOf(verbosity)))
+    fireEvent.change(field, { target: { value: ' vendor/new ' } })
+    fireEvent.click(row.getByRole('button', { name: s.save }))
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]?.body).toEqual({
+      scorers: { verbosity: { enabled: true, sample: 25, model: 'vendor/new' } },
+    })
+    const efficiency = screen.getByLabelText(
+      s.modelOf(c.scorers.efficiency ?? ''),
+    ) as HTMLInputElement
+    expect(efficiency.value).toBe('')
+    expect(efficiency.placeholder).toBe(s.modelDefault('judge/model'))
+  })
+
+  it('saves the mode the owner picks, and asks for nothing when it is the one in force', async () => {
+    const calls = panel(board())
+    render(<Page />)
+    await openSettings()
+    const modes = within(screen.getByRole('group', { name: s.modeTitle }))
+    expect(modes.getByRole('button', { name: c.modes.trial }).getAttribute('aria-pressed')).toBe(
+      'true',
+    )
+    fireEvent.click(modes.getByRole('button', { name: c.modes.trial }))
+    expect(calls).toEqual([])
+    fireEvent.click(modes.getByRole('button', { name: c.modes.auto }))
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0]).toMatchObject({ method: 'PUT', body: { mode: 'auto' } })
+  })
+
+  it('shows what a backfill would do before the button that confirms it can be used', async () => {
+    const preview = { already: 4, adds: 6, remaining: 2, estimatedUsd: 0.012 }
+    const calls = panel(board(), {
+      '/api/panel/self-improvement/backfill/preview': preview,
+      '/api/panel/self-improvement/backfill': { id: 1, ...preview },
+    })
+    render(<Page />)
+    await openSettings()
+    const confirm = screen.getByRole('button', { name: s.confirm }) as HTMLButtonElement
+    expect(confirm.disabled).toBe(true)
+    fireEvent.change(screen.getByLabelText(s.from), { target: { value: '2026-11-01' } })
+    fireEvent.change(screen.getByLabelText(s.to), { target: { value: '2026-11-15' } })
+    fireEvent.change(screen.getByLabelText(s.backfillSample), { target: { value: '50' } })
+    expect(confirm.disabled).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: s.preview }))
+    const numbers = within(await screen.findByLabelText(s.preview, { selector: 'dl' }))
+    expect(numbers.getByText(s.already).nextElementSibling?.textContent).toBe('4')
+    expect(numbers.getByText(s.adds).nextElementSibling?.textContent).toBe('6')
+    expect(numbers.getByText(s.remaining).nextElementSibling?.textContent).toBe('2')
+    expect(numbers.getByText(s.estimated).nextElementSibling?.textContent).toBe('$0.012')
+    expect(calls[0]).toEqual({
+      method: 'POST',
+      path: '/api/panel/self-improvement/backfill/preview',
+      body: {
+        scorer: 'efficiency',
+        from: '2026-11-01T00:00:00.000Z',
+        to: '2026-11-15T23:59:59.999Z',
+        sample: 50,
+      },
+    })
+    expect(confirm.disabled).toBe(false)
+
+    fireEvent.click(confirm)
+    expect(await screen.findByText(s.queued)).toBeDefined()
+    expect(calls[1]).toMatchObject({
+      method: 'POST',
+      path: '/api/panel/self-improvement/backfill',
+      body: calls[0]?.body,
+    })
+  })
+
+  it('asks for a new preview once the request changed', async () => {
+    panel(board(), {
+      '/api/panel/self-improvement/backfill/preview': {
+        already: 0,
+        adds: 3,
+        remaining: 0,
+        estimatedUsd: null,
+      },
+    })
+    render(<Page />)
+    await openSettings()
+    fireEvent.click(screen.getByRole('button', { name: s.preview }))
+    await screen.findByText(s.noEstimate)
+    const confirm = screen.getByRole('button', { name: s.confirm }) as HTMLButtonElement
+    expect(confirm.disabled).toBe(false)
+    fireEvent.change(screen.getByLabelText(s.backfillSample), { target: { value: '20' } })
+    expect(confirm.disabled).toBe(true)
+    expect(screen.queryByText(s.noEstimate)).toBeNull()
+  })
+
+  it('cannot confirm a backfill that adds nothing, or preview a period that ends before it starts', async () => {
+    panel(board(), {
+      '/api/panel/self-improvement/backfill/preview': {
+        already: 5,
+        adds: 0,
+        remaining: 0,
+        estimatedUsd: 0,
+      },
+    })
+    render(<Page />)
+    await openSettings()
+    fireEvent.click(screen.getByRole('button', { name: s.preview }))
+    await screen.findByLabelText(s.preview, { selector: 'dl' })
+    expect((screen.getByRole('button', { name: s.confirm }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+    fireEvent.change(screen.getByLabelText(s.from), { target: { value: '2026-11-20' } })
+    fireEvent.change(screen.getByLabelText(s.to), { target: { value: '2026-11-10' } })
+    expect((screen.getByRole('button', { name: s.preview }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+  })
+
+  it('lists the requests with the one still running, and warns while the mode is off', async () => {
+    panel(
+      board({
+        mode: 'off',
+        backfills: [
+          {
+            id: 2,
+            scorer: 'efficiency',
+            title: 'Efficiency',
+            from: '2026-11-01T00:00:00.000Z',
+            to: '2026-11-15T23:59:59.999Z',
+            sample: 50,
+            createdAt: new Date().toISOString(),
+            doneAt: null,
+          },
+          {
+            id: 1,
+            scorer: 'verbosity',
+            title: 'Verbosity',
+            from: '2026-10-01T00:00:00.000Z',
+            to: '2026-10-31T23:59:59.999Z',
+            sample: 100,
+            createdAt: new Date().toISOString(),
+            doneAt: new Date().toISOString(),
+          },
+        ],
+      }),
+    )
+    render(<Page />)
+    await openSettings()
+    expect(screen.getByText(s.offWarning)).toBeDefined()
+    expect(screen.getByText(s.running)).toBeDefined()
+    expect(
+      screen.getByText(
+        s.requestLine({
+          scorer: c.scorers.efficiency ?? '',
+          from: '2026-11-01',
+          to: '2026-11-15',
+          sample: 50,
+        }),
+      ),
+    ).toBeDefined()
+    expect(screen.getByText(/^Done /)).toBeDefined()
+  })
+
+  it('shows why a save was refused', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_path: string, init: RequestInit = {}) =>
+        (init.method ?? 'GET') === 'GET'
+          ? new Response(JSON.stringify(board()), { status: 200 })
+          : new Response(JSON.stringify({ message: 'a model id holds letters only' }), {
+              status: 400,
+            }),
+      ),
+    )
+    render(<Page />)
+    await openSettings()
+    const name = c.scorers.efficiency ?? ''
+    fireEvent.change(screen.getByLabelText(s.sampleOf(name)), { target: { value: '35' } })
+    const row = within(screen.getByLabelText(s.sampleOf(name)).closest('tr') as HTMLElement)
+    fireEvent.click(row.getByRole('button', { name: s.save }))
+    expect(await row.findByText(/model id|400/)).toBeDefined()
   })
 })

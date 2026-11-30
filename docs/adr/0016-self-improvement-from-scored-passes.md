@@ -74,6 +74,16 @@ agrees with a person, and a proposal that edits the definition directly.
 - A scorer can be gamed by instructions written to please it. The evaluation suite is the counterweight: a
   change that raises a scorer's rate and makes the cases worse does not merge.
 
+## Settings and past passes (#1101)
+
+The owner sets the mode, and each scorer's sample and judge's model, on the page. Those are stored in `setting` and
+go over the environment variables. A rubric stays out of the page on purpose: it is agent configuration and changes
+only with `pnpm evals:check`.
+
+The owner may also ask for the passes of a period to be judged with one scorer. The page shows what the request adds
+and an estimated cost first, and the cron takes it at the same pace as the sample, so a large request cannot spend
+more in an hour than the cron already may.
+
 ## Not decided
 
 - Scorers for code quality and for following a stage's procedure, which need the diff and the stage rules as

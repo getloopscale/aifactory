@@ -1454,6 +1454,35 @@ export type ScorerRuleView = {
   roles: string[]
   needsIssue: boolean
   labels: { label: string; score: number; judged: boolean; passes: boolean }[]
+  /** How the owner set it: whether it judges, the share of finished passes it samples and its judge's model. */
+  enabled: boolean
+  sample: number
+  model: string
+  /** Whether the owner chose the model, or it is the default. */
+  modelChosen: boolean
+}
+
+/** A request to judge the passes of a period with one scorer. */
+export type ScorerBackfillView = {
+  id: number
+  scorer: string
+  title: string
+  from: string
+  to: string
+  sample: number
+  createdAt: string
+  /** When no pass of the period was left for it to judge; null while it runs. */
+  doneAt: string | null
+}
+
+/** What judging the passes of a period would do, shown before the owner confirms. */
+export type ScorerBackfillPreview = {
+  /** Pairs of the period that already have a verdict, the ones this request adds and the ones left unjudged. */
+  already: number
+  adds: number
+  remaining: number
+  /** What the added verdicts would cost, from the average of this scorer's verdicts; null with none to go by. */
+  estimatedUsd: number | null
 }
 
 /** The passes of the judging window, from finished to judged. */
@@ -1471,9 +1500,8 @@ export type ScoringFunnel = {
 /** The self-improvement page: how it is set, the pass rates, the verdicts and what was proposed. */
 export type SelfImprovementBoard = {
   mode: 'off' | 'trial' | 'auto'
-  /** The share of finished passes each scorer judges, a percentage. */
-  sample: number
-  judgeModel: string
+  /** The model a scorer's judge runs on when the owner chose none. */
+  defaultModel: string
   /** The repository a proposal is filed on. */
   repository: string
   /** The limits the cycle runs by. */
@@ -1487,6 +1515,8 @@ export type SelfImprovementBoard = {
     windowDays: number
     passingScore: number
     perPass: number
+    /** Verdicts the cron records in an hour at most. */
+    perHour: number
   }
   funnel: ScoringFunnel
   /** When the newest verdict was recorded. */
@@ -1496,4 +1526,6 @@ export type SelfImprovementBoard = {
   /** The newest verdicts, failed or not. */
   verdicts: ScorerVerdictView[]
   proposals: ImprovementProposalView[]
+  /** What the owner asked to judge again, newest first. */
+  backfills: ScorerBackfillView[]
 }

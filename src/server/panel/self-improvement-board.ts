@@ -10,12 +10,13 @@ import type {
   SelfImprovementBoard,
 } from '../../shared/panel'
 import type { Database } from '../db'
-import { agentRun, improvementProposal, scorerVerdict, task } from '../db/schema'
+import { agentRun, improvementProposal, scorerBackfill, scorerVerdict, task } from '../db/schema'
 import {
   FAILURES_AGE_MS,
   FAILURES_DUE,
   FAILURES_MIN,
   JUDGE_WINDOW_MS,
+  PASSES_PER_HOUR,
   PER_PASS,
   SETTLE_MS,
   pairKey,
@@ -23,11 +24,24 @@ import {
   type JudgeablePass,
 } from '../scoring/decide'
 import { RATE_WINDOW_MS, judgeable } from '../scoring/facts'
-import { PASSING_SCORE, SCORERS, failed, scorerOf } from '../scoring/scorers'
+import { PASSING_SCORE, SCORERS, failed, scorerOf, type ScorerKey } from '../scoring/scorers'
+import { rateOf, type Settings } from '../scoring/settings'
 
 const DAY_MS = 24 * 60 * 60_000
 /** How many days the trend of a scorer shows. */
 export const TREND_DAYS = 14
+
+/** How one scorer is set, as the rule of that scorer carries it. */
+function settingOf(settings: Settings, key: string) {
+  const own = settings.scorers.find((s) => s.scorer === key)
+  if (!own) throw new Error(`no setting for the scorer ${key}`)
+  return {
+    enabled: own.enabled,
+    sample: own.sample,
+    model: own.model,
+    modelChosen: own.modelChosen,
+  }
+}
 
 const titleOf = (scorer: string) => scorerOf(scorer)?.title ?? scorer
 
@@ -78,9 +92,10 @@ export function ratesOf(verdicts: readonly Counted[], now: Date): ScorerRateView
   )
 }
 
-/** The scorers as the page explains them. */
-export const rulesOf = (): ScorerRuleView[] =>
+/** The scorers as the page explains them, each with how the owner set it. */
+export const rulesOf = (settings: Settings): ScorerRuleView[] =>
   SCORERS.map((scorer) => ({
+    ...settingOf(settings, scorer.key),
     scorer: scorer.key,
     title: scorer.title,
     roles: [...scorer.roles],
@@ -97,14 +112,14 @@ export const rulesOf = (): ScorerRuleView[] =>
 export function funnelOf(
   passes: readonly JudgeablePass[],
   judged: ReadonlySet<string>,
-  rate: number,
+  rate: (scorer: ScorerKey) => number,
 ): ScoringFunnel {
   const none = new Set<string>()
   const sampled = pairsToJudge(passes, SCORERS, none, rate)
   const done = sampled.filter((pair) => judged.has(pairKey(pair.runId, pair.scorer))).length
   return {
     passes: passes.length,
-    pairs: pairsToJudge(passes, SCORERS, none, 100).length,
+    pairs: pairsToJudge(passes, SCORERS, none, () => 100).length,
     sampled: sampled.length,
     judged: done,
     pending: sampled.length - done,
@@ -124,7 +139,7 @@ const resultOf = (row: {
  */
 export async function selfImprovementBoard(
   db: Database,
-  set: Pick<SelfImprovementBoard, 'mode' | 'sample' | 'judgeModel' | 'repository'>,
+  set: { settings: Settings; defaultModel: string; repository: string },
   now: Date = new Date(),
   limit = 200,
 ): Promise<SelfImprovementBoard> {
@@ -176,8 +191,15 @@ export async function selfImprovementBoard(
     .orderBy(desc(scorerVerdict.id))
     .limit(limit)
   const window = await judgeable(db, now)
+  const backfills = await db
+    .select()
+    .from(scorerBackfill)
+    .orderBy(desc(scorerBackfill.id))
+    .limit(20)
   return {
-    ...set,
+    mode: set.settings.mode,
+    defaultModel: set.defaultModel,
+    repository: set.repository,
     limits: {
       due: FAILURES_DUE,
       min: FAILURES_MIN,
@@ -186,10 +208,11 @@ export async function selfImprovementBoard(
       windowDays: JUDGE_WINDOW_MS / DAY_MS,
       passingScore: PASSING_SCORE,
       perPass: PER_PASS,
+      perHour: PER_PASS * PASSES_PER_HOUR,
     },
-    funnel: funnelOf(window.passes, window.judged, set.sample),
+    funnel: funnelOf(window.passes, window.judged, rateOf(set.settings)),
     lastVerdictAt: newest[0]?.createdAt.toISOString() ?? null,
-    rules: rulesOf(),
+    rules: rulesOf(set.settings),
     rates: ratesOf(recent, now),
     verdicts: newest.map(
       ({
@@ -221,6 +244,16 @@ export async function selfImprovementBoard(
       verdicts: p.verdictIds.length,
       passRate: p.passRate,
       createdAt: p.createdAt.toISOString(),
+    })),
+    backfills: backfills.map((b) => ({
+      id: b.id,
+      scorer: b.scorer,
+      title: titleOf(b.scorer),
+      from: b.fromAt.toISOString(),
+      to: b.toAt.toISOString(),
+      sample: b.sample,
+      createdAt: b.createdAt.toISOString(),
+      doneAt: b.doneAt?.toISOString() ?? null,
     })),
   }
 }

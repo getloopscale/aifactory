@@ -1637,6 +1637,24 @@ export const scorerVerdict = pgTable(
   ],
 )
 
+/**
+ * A request of the owner to judge the passes of a period with one scorer (#1101), at a sample of its own. The
+ * cron takes it a few verdicts a pass; `done_at` is set once no pass of the period is left for it to judge.
+ */
+export const scorerBackfill = pgTable(
+  'scorer_backfill',
+  {
+    id: serial('id').primaryKey(),
+    scorer: text('scorer').notNull(),
+    fromAt: timestamp('from_at', { withTimezone: true }).notNull(),
+    toAt: timestamp('to_at', { withTimezone: true }).notNull(),
+    sample: integer('sample').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+  },
+  (t) => [index('scorer_backfill_pending').on(t.doneAt, t.id)],
+)
+
 export const PROPOSAL_OUTCOMES = ['proposed', 'skipped', 'error'] as const
 
 /**

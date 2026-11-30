@@ -1,7 +1,7 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, lte } from 'drizzle-orm'
+import { and, asc, avg, desc, eq, gte, inArray, isNotNull, isNull, lte } from 'drizzle-orm'
 
 import type { Database } from '../db'
-import { agentRun, improvementProposal, scorerVerdict, task } from '../db/schema'
+import { agentRun, improvementProposal, scorerBackfill, scorerVerdict, task } from '../db/schema'
 
 import {
   JUDGE_WINDOW_MS,
@@ -24,13 +24,16 @@ const PASSES_READ = 3_000
 export type IssueState = (repository: string, number: number) => Promise<'open' | 'closed'>
 
 /**
- * The finished passes a scorer may judge, newest first: a pass of a task, not an answer to the owner, not one
- * its account's quota stopped, settled and inside the window. With them, the pairs already judged.
+ * The finished passes of a period a scorer may judge, newest first: a pass of a task, not an answer to the
+ * owner, not one its account's quota stopped, and settled. With them, the pairs already judged.
  */
-export async function judgeable(
+export async function judgeableBetween(
   db: Database,
+  from: Date,
+  to: Date,
   now: Date,
 ): Promise<{ passes: JudgeablePass[]; judged: Set<string> }> {
+  const settled = new Date(Math.min(to.getTime(), now.getTime() - SETTLE_MS))
   const rows = await db
     .select({ runId: agentRun.id, role: agentRun.role })
     .from(agentRun)
@@ -40,8 +43,8 @@ export async function judgeable(
         eq(agentRun.conversation, false),
         eq(agentRun.quota, false),
         inArray(agentRun.role, [...SCORED_ROLES]),
-        gte(agentRun.at, new Date(now.getTime() - JUDGE_WINDOW_MS)),
-        lte(agentRun.at, new Date(now.getTime() - SETTLE_MS)),
+        gte(agentRun.at, from),
+        lte(agentRun.at, settled),
       ),
     )
     .orderBy(desc(agentRun.id))
@@ -57,6 +60,32 @@ export async function judgeable(
         .where(inArray(scorerVerdict.runId, ids))
     : []
   return { passes, judged: new Set(done.map((row) => pairKey(row.runId, row.scorer))) }
+}
+
+/** The passes the hourly sample looks at: the ones of the last `JUDGE_WINDOW_MS`. */
+export const judgeable = (db: Database, now: Date) =>
+  judgeableBetween(db, new Date(now.getTime() - JUDGE_WINDOW_MS), now, now)
+
+/** The backfills the owner asked for that are not done, oldest first. A scorer this build does not know is left out. */
+export async function pendingBackfills(db: Database) {
+  const rows = await db
+    .select()
+    .from(scorerBackfill)
+    .where(isNull(scorerBackfill.doneAt))
+    .orderBy(asc(scorerBackfill.id))
+  return rows.flatMap((row) => {
+    const scorer = scorerOf(row.scorer)
+    return scorer ? [{ ...row, scorer }] : []
+  })
+}
+
+/** What a verdict of a scorer cost on average, over the ones that recorded a cost; null with none. */
+export async function averageCost(db: Database, scorer: ScorerKey): Promise<number | null> {
+  const [row] = await db
+    .select({ average: avg(scorerVerdict.costUsd) })
+    .from(scorerVerdict)
+    .where(and(eq(scorerVerdict.scorer, scorer), isNotNull(scorerVerdict.costUsd)))
+  return row?.average === null || row?.average === undefined ? null : Number(row.average)
 }
 
 type Group = { scorer: ScorerKey; role: ScoredRole }

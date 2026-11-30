@@ -374,7 +374,7 @@ reads that file, not a convention.
   repository of every pass is one `improver_decision` row. No file under `improver/` merges or opens a pull request
   (`merges-nothing.test.ts`). The prompts are under `agents/prompts/`, so the work on them is handed over for `pnpm evals:check`.
 - **Judges score a sample of finished passes, and failures that repeat become one issue, never an edit.** The
-  `self-improve` cron (`FACTORY_SELF_IMPROVEMENT_MODE`: `off`, `trial` by default, `auto`) runs once an hour (ADR
+  `self-improve` cron (`FACTORY_SELF_IMPROVEMENT_MODE`: `off`, `trial` by default, `auto`) runs every ten minutes (ADR
   0016). `scoring/scorers.ts` holds the closed list (`SCORERS`: `efficiency`, `task_compliance`, `verbosity`, each with
   the roles it judges and its labels); `facts.ts` reads and decides nothing, `decide.ts` is pure and `apply.ts` is the
   only module with side effects. A scorer judges a pass of a task (never an answer to the owner or a quota stop) when
@@ -395,7 +395,15 @@ reads that file, not a convention.
   through `plain()` and `redactSecrets`. The issue asks for a change to an agent's instructions, which is agent
   configuration, so the work is handed over for `pnpm evals:check`. No file under `scoring/` merges or opens a pull
   request (`merges-nothing.test.ts`). The prompts are under `agents/prompts/scorers.ts`. The panel's Self-improvement
-  page reads `panel/self-improvement-board.ts` and changes nothing.
+  page reads `panel/self-improvement-board.ts`. What the owner sets there never changes what a judge is told (#1101):
+  the mode, and for each scorer whether it judges, its sample and its judge's model, are one row of `setting`
+  (`scoring/settings.ts` pure, `settings-store.ts` reads and writes), put over the three environment variables, which
+  stay the default for what nobody saved; the cron reads them on every pass. A backfill is a `scorer_backfill` row
+  (`scoring/backfill.ts`): one scorer over the passes of a period, at a sample of its own, older than
+  `JUDGE_WINDOW_MS` or not. The page shows `backfillPreview` (pairs already judged, added, left) and an estimated cost
+  before the owner confirms; the cron then gives it the first `BACKFILL_FIRST` verdicts of each pass and what the
+  hourly sample leaves, through the same `judgePairs`, and ends it when no pair of the period is left. A pair is never
+  judged twice (`scorer_verdict` is unique per pass and scorer).
 - **A release opens a dogfooding round, and a round merges nothing.** The `dogfood` cron (`FACTORY_DOGFOOD_MODE`: `off`,
   `trial` by default, `auto`) opens one round for the newest release of the factory's own repository that has none
   (ADR 0015), only when `FACTORY_DOGFOOD_STAGING_URL` and `FACTORY_DOGFOOD_STAGING_TOKEN` name a staging panel and

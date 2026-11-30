@@ -10,8 +10,11 @@ const DAY_MS = 24 * 60 * 60_000
 export const SETTLE_MS = 30 * 60_000
 /** A pass older than this is never judged: its verdict would say nothing about the agent as it is now. */
 export const JUDGE_WINDOW_MS = 7 * DAY_MS
-/** The most verdicts one pass of the cron records. */
+/** The most verdicts one pass of the cron records, and how many passes it makes an hour. */
 export const PER_PASS = 10
+export const PASSES_PER_HOUR = 6
+/** How many of a pass's verdicts a requested backfill takes before the hourly sample gets its turn. */
+export const BACKFILL_FIRST = 5
 /** Failures of one scorer and role that nobody proposed for yet: this many are due a proposal at once. */
 export const FAILURES_DUE = 10
 /** Fewer failures are due only once the oldest waited this long, and never fewer than `FAILURES_MIN`. */
@@ -125,13 +128,13 @@ export function pairsToJudge(
   passes: readonly JudgeablePass[],
   scorers: readonly { key: ScorerKey; roles: readonly ScoredRole[] }[],
   judged: ReadonlySet<string>,
-  rate: number,
+  rate: (scorer: ScorerKey) => number,
 ): Pair[] {
   const pairs: Pair[] = []
   for (const pass of passes) {
     for (const scorer of scorers) {
       if (!scorer.roles.includes(pass.role)) continue
-      if (!sampled(pass.runId, scorer.key, rate)) continue
+      if (!sampled(pass.runId, scorer.key, rate(scorer.key))) continue
       if (judged.has(pairKey(pass.runId, scorer.key))) continue
       pairs.push({ runId: pass.runId, role: pass.role, scorer: scorer.key })
     }
@@ -140,3 +143,29 @@ export function pairsToJudge(
 }
 
 export const pairKey = (runId: number, scorer: string) => `${runId}:${scorer}`
+
+/** What judging the passes of a period again would do, before anything runs. */
+export type BackfillPreview = {
+  /** Pairs of the period that already have a verdict. */
+  already: number
+  /** Pairs this request would judge. */
+  adds: number
+  /** Pairs the sample leaves without a verdict. */
+  remaining: number
+}
+
+/**
+ * What a backfill of one scorer at `sample` percent adds over the passes of a period: every pass of a role the
+ * scorer judges is a pair; one with a verdict is `already`, one the sample takes is added, the rest remain.
+ */
+export function backfillPreview(
+  passes: readonly JudgeablePass[],
+  judged: ReadonlySet<string>,
+  scorer: { key: ScorerKey; roles: readonly ScoredRole[] },
+  sample: number,
+): BackfillPreview {
+  const own = passes.filter((pass) => scorer.roles.includes(pass.role))
+  const already = own.filter((pass) => judged.has(pairKey(pass.runId, scorer.key))).length
+  const adds = pairsToJudge(own, [scorer], judged, () => sample).length
+  return { already, adds, remaining: own.length - already - adds }
+}

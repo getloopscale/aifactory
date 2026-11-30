@@ -5,6 +5,7 @@ import {
   FAILURES_DUE,
   PROPOSAL_MAX,
   TRIAL_REPEAT_MS,
+  backfillPreview,
   decideGroups,
   pairKey,
   pairsToJudge,
@@ -73,7 +74,7 @@ describe('pairsToJudge', () => {
       { runId: 2, role: 'reviewer' as const },
       { runId: 1, role: 'builder' as const },
     ]
-    const pairs = pairsToJudge(passes, SCORERS, new Set([pairKey(1, 'verbosity')]), 100)
+    const pairs = pairsToJudge(passes, SCORERS, new Set([pairKey(1, 'verbosity')]), () => 100)
     expect(pairs).toEqual([
       { runId: 2, role: 'reviewer', scorer: 'verbosity' },
       { runId: 1, role: 'builder', scorer: 'efficiency' },
@@ -83,8 +84,17 @@ describe('pairsToJudge', () => {
 
   it('takes nothing at rate 0', () => {
     const passes = Array.from({ length: 9 }, (_, i) => ({ runId: i, role: 'builder' as const }))
-    expect(pairsToJudge(passes, SCORERS, new Set(), 100)).toHaveLength(27)
-    expect(pairsToJudge(passes, SCORERS, new Set(), 0)).toEqual([])
+    expect(pairsToJudge(passes, SCORERS, new Set(), () => 100)).toHaveLength(27)
+    expect(pairsToJudge(passes, SCORERS, new Set(), () => 0)).toEqual([])
+  })
+
+  it('asks each scorer for its own rate, so one at 0 gets no pair', () => {
+    const passes = Array.from({ length: 4 }, (_, i) => ({ runId: i, role: 'builder' as const }))
+    const pairs = pairsToJudge(passes, SCORERS, new Set(), (key) => (key === 'verbosity' ? 0 : 100))
+    expect(pairs.map((p) => p.scorer).sort()).toEqual([
+      ...Array<string>(4).fill('efficiency'),
+      ...Array<string>(4).fill('task_compliance'),
+    ])
   })
 })
 
@@ -162,5 +172,51 @@ describe('proposalSignature', () => {
     expect(proposalSignature('efficiency', 'builder', [12, 4, 9])).toBe(
       'self-improve:efficiency:builder:4',
     )
+  })
+})
+
+describe('backfillPreview', () => {
+  const verbosity = SCORERS.find((s) => s.key === 'verbosity')!
+  const passes = [
+    ...Array.from({ length: 10 }, (_, i) => ({ runId: i + 1, role: 'reviewer' as const })),
+    { runId: 99, role: 'merger' as const },
+  ]
+  const judged = new Set([1, 2, 3, 4].map((runId) => pairKey(runId, 'verbosity')))
+
+  it('adds every pair without a verdict at a full sample', () => {
+    expect(backfillPreview(passes, judged, verbosity, 100)).toEqual({
+      already: 4,
+      adds: 6,
+      remaining: 0,
+    })
+  })
+
+  it('adds nothing at a sample of 0, and says how many stay unjudged', () => {
+    expect(backfillPreview(passes, judged, verbosity, 0)).toEqual({
+      already: 4,
+      adds: 0,
+      remaining: 6,
+    })
+  })
+
+  it('counts a verdict of another scorer as no verdict of this one', () => {
+    const other = new Set([pairKey(1, 'efficiency')])
+    expect(backfillPreview(passes, other, verbosity, 100)).toMatchObject({ already: 0, adds: 10 })
+  })
+
+  it('adds up to the pairs of the period at any sample', () => {
+    const preview = backfillPreview(passes, judged, verbosity, 50)
+    expect(preview.already + preview.adds + preview.remaining).toBe(10)
+    expect(preview.adds).toBe(
+      [5, 6, 7, 8, 9, 10].filter((runId) => sampled(runId, 'verbosity', 50)).length,
+    )
+  })
+
+  it('is all zeros for a period with no pass of the scorer', () => {
+    expect(backfillPreview([{ runId: 1, role: 'merger' }], new Set(), verbosity, 100)).toEqual({
+      already: 0,
+      adds: 0,
+      remaining: 0,
+    })
   })
 })
