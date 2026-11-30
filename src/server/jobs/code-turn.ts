@@ -19,6 +19,7 @@ import { getDb } from '../db'
 import { factoryDeps } from '../factory/deps'
 import { harnessRegistry } from '../factory/harness-registry'
 import { jobBackend } from '../factory/job-backend'
+import { deliveredJob } from '../factory/job-holder'
 import { logStopped, redelivered, WORKER_STOPPED } from '../factory/job-redelivery'
 import { withLeaseHeartbeat } from '../factory/lease'
 import {
@@ -37,9 +38,11 @@ export default defineJob('code-turn', {
   // A turn spends the agent's budget, so like `run-task` it does not retry on its own.
   maxAttempts: 1,
   async handler({ input, signal, extendLease, attempt }) {
+    const jobId = await deliveredJob(getDb(), 'code-turn', input, attempt)
     // The worker that ran this turn stopped: the turn fails with that reason instead of the message running twice.
+    // Only the turn this job claimed: one that another job holds goes on.
     if (redelivered(attempt)) {
-      const failed = await failStoppedTurn(input.sessionId, WORKER_STOPPED)
+      const failed = await failStoppedTurn(input.sessionId, WORKER_STOPPED, jobId)
       logStopped('code-turn', attempt, { sessionId: input.sessionId }, { failed })
       return
     }
@@ -51,7 +54,7 @@ export default defineJob('code-turn', {
     const registry = harnessRegistry(env)
     const deps: TurnDeps = {
       store: {
-        claim: claimTurn,
+        claim: (sessionId) => claimTurn(sessionId, new Date(), jobId),
         append: appendEvent,
         move: moveSession,
         end: endTurn,

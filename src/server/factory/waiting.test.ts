@@ -6,6 +6,7 @@ import type { IssueComment } from '../github/pulls'
 import {
   answerMarker,
   answerPrompt,
+  dropSnapshot,
   freeSnapshot,
   parseQuestion,
   pickAnswer,
@@ -311,5 +312,37 @@ describe('freeSnapshot', () => {
     await poll(none, remove, expiredFor(120))
     expect(remove).not.toHaveBeenCalled()
     expect(none.updates).toEqual([])
+  })
+})
+
+describe('dropSnapshot', () => {
+  const q = { id: 7, taskId: 42, snapshotId: 'snap' as string | null }
+
+  it('logs a delete that fails with the task, the question, the snapshot and the error, and does not throw', async () => {
+    const log = vi.fn()
+    const remove = vi.fn(async () => {
+      throw new Error('refused')
+    })
+    await expect(dropSnapshot({ deleteSnapshot: remove }, q, log)).resolves.toBeUndefined()
+    expect(remove).toHaveBeenCalledWith('snap')
+    expect(log).toHaveBeenCalledOnce()
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
+      event: 'snapshot_delete_failed',
+      taskId: 42,
+      questionId: 7,
+      snapshotId: 'snap',
+      error: 'Error: refused',
+    })
+  })
+
+  it('logs nothing for a delete that succeeds, and calls nothing without a snapshot or a deleter', async () => {
+    const log = vi.fn()
+    const remove = vi.fn(async () => {})
+    await dropSnapshot({ deleteSnapshot: remove }, q, log)
+    expect(remove).toHaveBeenCalledOnce()
+    await dropSnapshot({ deleteSnapshot: remove }, { ...q, snapshotId: null }, log)
+    await dropSnapshot({}, q, log)
+    expect(remove).toHaveBeenCalledOnce()
+    expect(log).not.toHaveBeenCalled()
   })
 })

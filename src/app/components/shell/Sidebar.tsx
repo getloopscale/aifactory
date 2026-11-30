@@ -4,6 +4,7 @@ import {
   Code,
   Download,
   ChevronsUpDown,
+  FlaskConical,
   FolderGit2,
   HeartPulse,
   History,
@@ -57,7 +58,7 @@ function Place({
   attention,
   tone = 'waiting',
 }: {
-  id: GuideId | 'onboarding' | 'history' | 'code'
+  id: GuideId | 'onboarding' | 'history' | 'dogfood' | 'code'
   to: string
   icon: Icon
   label: string
@@ -69,7 +70,7 @@ function Place({
   const place = usePlace()
   const { pathname } = useLocation()
   const active =
-    id === 'onboarding' || id === 'history' || id === 'code'
+    id === 'onboarding' || id === 'history' || id === 'dogfood' || id === 'code'
       ? pathname.startsWith(to)
       : place === id
   return (
@@ -301,6 +302,7 @@ export function Sidebar({
               count={wrong}
               tone="wrong"
             />
+            <Place id="dogfood" to="/dogfood" icon={FlaskConical} label={t.places.dogfood} />
             <Place id="history" to="/history" icon={History} label={t.places.history} />
             <Place
               id="setup"

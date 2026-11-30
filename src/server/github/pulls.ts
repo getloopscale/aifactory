@@ -510,8 +510,11 @@ const identity = (pull: ListedPull) => ({
   headRepo: pull.head?.repo?.full_name,
 })
 
-/** The most files GitHub's compare lists for one comparison. */
-const MAX_COMPARE_FILES = 3000
+/**
+ * The most files GitHub's compare lists for one comparison, all of them on the first page whatever `per_page`
+ * says: a later page lists commits and no file (#821).
+ */
+const MAX_COMPARE_FILES = 300
 
 export function createGithubApi(
   plainFetch: FetchLike = (url, init) => fetch(url, init),
@@ -752,30 +755,24 @@ export function createGithubApi(
     },
 
     async changedFiles(repo, token, base, head) {
-      const files: ChangedFile[] = []
-      for (let page = 1; ; page += 1) {
-        const body = (await (
-          await ensure(
-            await call(repo, token, `/compare/${base}...${head}?per_page=100&page=${page}`),
-            `comparing ${base} with ${head} on ${repo}`,
-            [200],
-          )
-        ).json()) as { files?: { filename: string; status: string; previous_filename?: string }[] }
-        const listed = body.files ?? []
-        if (listed.length === 0) return files
-        files.push(
-          ...listed.map((f) => ({
-            path: f.filename,
-            status: f.status,
-            ...(f.previous_filename ? { previousPath: f.previous_filename } : {}),
-          })),
+      const body = (await (
+        await ensure(
+          await call(repo, token, `/compare/${base}...${head}?per_page=100&page=1`),
+          `comparing ${base} with ${head} on ${repo}`,
+          [200],
         )
-        if (files.length >= MAX_COMPARE_FILES) {
-          throw new Error(
-            `${base}...${head} on ${repo} changes ${MAX_COMPARE_FILES} files or more, the most GitHub lists, so what it changes cannot be told`,
-          )
-        }
+      ).json()) as { files?: { filename: string; status: string; previous_filename?: string }[] }
+      const listed = body.files ?? []
+      if (listed.length >= MAX_COMPARE_FILES) {
+        throw new Error(
+          `${base}...${head} on ${repo} changes ${MAX_COMPARE_FILES} files or more, the most GitHub lists, so what it changes cannot be told`,
+        )
       }
+      return listed.map((f) => ({
+        path: f.filename,
+        status: f.status,
+        ...(f.previous_filename ? { previousPath: f.previous_filename } : {}),
+      }))
     },
 
     async pullRequestFiles(repo, token, number) {

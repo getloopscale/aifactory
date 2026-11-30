@@ -534,6 +534,32 @@ describe('runCase', () => {
     expect(builder.prompts).toHaveLength(1)
   })
 
+  it('ends a case whose integration checks could outlive the sandbox, instead of starting them', async () => {
+    const MIN = 60_000
+    const provider = sandbox()
+    const builder = agent('builder', planned(built()))
+    const reviewer = agent('reviewer', [{ ok: true, summary: APPROVE }])
+    const read = reviewer.run
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    reviewer.run = async (backend, input) => {
+      // The approval comes 80 minutes into the sandbox's 90, and a check may take 15.
+      now += 80 * MIN
+      return read(backend, input)
+    }
+
+    const result = await runCase(deps(provider, builder, reviewer), {
+      ...evalCase,
+      integrationChecks: [{ name: 'integration', command: 'pnpm test:integration' }],
+    })
+
+    expect(result.passed).toBe(false)
+    expect(result.reason).toContain(
+      "no time left for the integration checks: 80 of the sandbox's 90 minutes are gone, and it may take 15",
+    )
+    expect(provider.backend.commands.some((c) => c.includes('pnpm test:integration'))).toBe(false)
+  })
+
   it('writes the script of the changeset check into the sandbox for a case that runs it', async () => {
     const provider = sandbox()
     const builder = agent('builder', planned(built()))
@@ -1679,6 +1705,28 @@ describe('the lens in a case', () => {
     expect(result.passed).toBe(true)
     expect(reviewer.prompts).toHaveLength(2)
     expect(reviewer.prompts[1]).toContain('AGENTS.md')
+  })
+
+  it('goes on without a lens the sandbox has no time left for', async () => {
+    const MIN = 60_000
+    const builder = agent('builder', planned(built()))
+    const reviewer = agent('reviewer', [
+      { ok: true, summary: APPROVE },
+      { ok: true, summary: MAJOR },
+    ])
+    const read = reviewer.run
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    reviewer.run = async (backend, input) => {
+      // The approval comes 82 minutes into the sandbox's 90, and a lens may take 10.
+      now += 82 * MIN
+      return read(backend, input)
+    }
+
+    const result = await run('auto', reviewer, builder)
+
+    expect(result.passed).toBe(true)
+    expect(reviewer.prompts).toHaveLength(1)
   })
 
   it('sends the work back once in auto, and goes on when the lens blocks again', async () => {

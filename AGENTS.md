@@ -43,7 +43,7 @@ src/server/         backend — never leaves the machine
   code/             Code Mode: a session's workspace, its event log and its turns (ADR 0014)
   panel/            what the panel shows and does: queries, actions, owner session, event stream
   crons/            defineCron files (`poll-answers`, `watch-main`, `watch-promotions`, `publish-changesets`, `integrate-after-ci`, `supervise`, `measure`,
-                    `catch-up`, `retry-due`, `knowledge-sync`, `knowledge-curator`, `prune-transcripts`, `prune-ingress`, `coordinate`, `schedule`, `improve`, `conversation-recover`, `push-attention`)
+                    `catch-up`, `retry-due`, `knowledge-sync`, `knowledge-curator`, `prune-transcripts`, `prune-ingress`, `coordinate`, `schedule`, `improve`, `dogfood`, `conversation-recover`, `push-attention`)
   metrics/          the factory's own indicators, their daily points and control bands (`config.ts`)
   push/             Web Push to the owner's devices: new inbox items (`notify.ts`, pure), the only network call (`send.ts`), the pass
   knowledge/        the owner's knowledge repository: mirror, sync, the slice each agent gets, notes
@@ -52,13 +52,14 @@ src/server/         backend — never leaves the machine
   coordinator/      the factory's exceptions: facts, recognition, one decision, applying it (ADR 0011)
   improver/         the daily search for small maintenance work in each enabled repository (`improve` cron)
   scheduler/        the order of the queued runs and the readiness of newly queued issues
+  dogfood/          a round of use of each release on staging: its journeys, its findings, what becomes an issue (ADR 0015)
   factory/          one task end to end: sandbox, agent, push, stage history; the repository doctor
   github/           GitHub App auth (repository-scoped tokens) and issue reads
   jobs/             defineJob files; `run-task` runs a task, `resume-task` continues one whose question was answered,
                     `merge-task` opens and integrates the pull request of approved work, `conversation` delivers the
                     owner's messages to a stopped task's agent, `plan-run` splits a goal into issues,
                     `review-pull-request` reviews a pull request the factory did not open, `prove-checks` proves
-                    proposed checks
+                    proposed checks, `dogfood-round` runs a dogfooding round on staging
   line/             a stopped line: the decision over a red promotion and the `line_incident` reads and writes
   work-source/      what the factory asks of a tracker that is not GitHub (`contract.ts`), and which one a task uses
   linear/           Linear as a work source: signed webhook, GraphQL client, a rate-limit gate of its own
@@ -99,6 +100,13 @@ reads that file, not a convention.
   (`factory/provider-pause.ts` decides, `provider-pause-store.ts` keeps it in `setting`): `run-task` and
   `resume-task` queue their job again for after it, one run probes the provider once it ends, and a sandbox that
   starts ends it. The supervisor reports a repository whose queued runs nobody starts (`factory/queue-stall.ts`).
+- **A job delivered again fails only the work its own delivery still holds.** A job of one attempt that comes back
+  (`redelivered` in `factory/job-redelivery.ts`) knows only its task or session, so the work records the job that
+  took it: `task.run_job_id` with `run_job_ended_at` (`whileHoldingRun`), `code_session.turn_job_id` (`claimTurn`) and
+  `agent_message.claimed_by_job` (`claimNext`). The handler reads its own job with `deliveredJob`
+  (`factory/job-holder.ts`), since LoopZero gives it only `attempt`, and `heldByAnother` decides; work with no recorded
+  job, or a job that could not be told apart, is failed as stopped. A new job that fails stopped work records its
+  holder the same way.
 - **GitHub tokens are repository-scoped.** The App is installed on every repository of the account,
   so `installationToken(repo)` is the only way to get one, and it always names the repository.
 - **Every call to the GitHub API goes through `gated` (`github/rate-limit.ts`).** It counts the call for the
@@ -195,7 +203,7 @@ reads that file, not a convention.
   to the verified commit (`task.awaiting_ci_sha`), and the `integrate-after-ci` cron finishes the integration
   after GitHub merges, or sends the work back when a required check fails. A required check that fails on the head of
   the integration branch too is the base's, not the task's (`decideWaitingIntegration` in `factory/ci-wait.ts`), and
-  one the head of the integration branch has no run of yet is nobody's until it has, for up to `CI_SILENCE_MS`: the
+  one the head of the integration branch has no run of yet is nobody's until it has, for up to `CI_SILENCE_MS` (a check already blamed on the base that gets no run there for `BLAMED_SILENCE_MS` goes to a person): the
   task keeps waiting, the checks blamed on the base are kept on its `done` event (`baseBlame`, for the verified commit),
   and once the base passes all of them the task runs again only to merge the base (`mergeFixedBase`, the job's
   `mergeBase`): `Run.mergeBase` merges the head of the integration branch into the work branch itself, with no agent,
@@ -297,7 +305,7 @@ reads that file, not a convention.
   second handoff on the same head is decided again. Every decision is a `coordinator_action` row, unique on task, exception kind and head except for a `trial` one, which leaves the head free for `auto`; a
   task gets at most two applied actions of each family (`MAX_APPLIED`, `FAMILY` in `decide.ts`: reworking the checks,
   or unblocking the review), then the next one of that family is escalated. A failure of the work is
-  told by how the run starts its reason (`factory/failure-reasons.ts`, `NO_TIME_FOR_AGENT`, `AGENT_OUT_OF_TIME`):
+  told by how the run starts its reason (`factory/failure-reasons.ts`, `NO_TIME_LEFT`, `AGENT_OUT_OF_TIME`):
   `checks_red` is sent back on its branch with what the failing checks printed on the head (`evidence`, through
   `failingOutput`, escalated when nothing was kept), `out_of_time` is sent back to continue from the branch, and
   `no_change` is sent back once with what the run recorded, then escalated; each is told apart by its failure
@@ -364,6 +372,35 @@ reads that file, not a convention.
   (`failure_signature` is unique per repository and signature, and Evolve never reads an `improve:` one). Every
   repository of every pass is one `improver_decision` row. No file under `improver/` merges or opens a pull request
   (`merges-nothing.test.ts`). The prompts are under `agents/prompts/`, so the work on them is handed over for `pnpm evals:check`.
+- **A release opens a dogfooding round, and a round merges nothing.** The `dogfood` cron (`FACTORY_DOGFOOD_MODE`: `off`,
+  `trial` by default, `auto`) opens one round for the newest release of the factory's own repository that has none
+  (ADR 0015), only when `FACTORY_DOGFOOD_STAGING_URL` and `FACTORY_DOGFOOD_STAGING_TOKEN` name a staging panel and
+  its owner token. `dogfood/facts.ts` reads and decides
+  nothing, `decide.ts` is pure and `apply.ts` is the only module with side effects. A repository has one round per tag
+  and one running (two unique indexes of `dogfood_round`); the releases delivered meanwhile are named in
+  `skipped_tags`. A round starts with every entry of `JOURNEYS` (`dogfood/journeys.ts`) `planned`, its oracle copied:
+  a journey says what a user does and must see, never how the code does it. A finding (`dogfood_finding`) moves only
+  as `nextFindingState` allows, and only a `reproduced` one may become an issue: `settleRound` asks `decideFilings`,
+  which files the worst first, at most `MAX_ISSUES_PER_ROUND` (5) a round, through `fileOnce` as
+  `dogfood:<source>:<what broke>`, labelled `dogfood`, `bug` and `factory`, and names the issue a signature already
+  has instead of filing a second. A `trial` round writes nothing to GitHub: what it reproduced is `held` on the board.
+  In `auto` the round also reads the findings earlier rounds filed (`decideVerifications`): one whose issue is closed
+  is `verified` only when its journey passed in this round, and one reproduced again is `reopened`, its issue opened
+  again with a comment. What an agent wrote is stored through `redactSecrets`. No file under `dogfood/` merges or opens
+  a pull request (`merges-nothing.test.ts`). The panel's Dogfooding page reads `panel/dogfood-board.ts` and changes
+  nothing. The cron queues the `dogfood-round` job, and `runRound` (`dogfood/runner.ts`) gives each journey that has
+  not ended to one agent, lets one agent explore, has another repeat the steps of every finding, and settles the
+  round; `answer.ts` reads what an agent ended with, and an agent that did not answer leaves its journey `unknown` and
+  its finding not reproduced, so a round that found nothing without seeing every journey end is `incomplete`. A round
+  still running after `ROUND_LIMIT_MS` (six hours) is ended as `incomplete` by the next pass. A pass
+  (`dogfood/session.ts`) is a sandbox of the `browser` image with nothing cloned and no knowledge feed, since the
+  agent is an end user and its findings become public issues (`END_USER` in `every-agent.test.ts`): the firewall signs
+  the staging host with the session `stagingCookie` got for `FACTORY_DOGFOOD_STAGING_TOKEN`, and GitHub is never
+  signed. The firewall signs by ending the host's TLS with a certificate of its own, so the pass starts only the
+  browser `prepareBrowser` writes (`BROWSER`): Chromium with the staging host mapped to its address, so it asks for no
+  Encrypted Client Hello key, and certificate errors ignored; `session.e2e.test.ts` proves it on a real sandbox.
+  `FACTORY_DOGFOOD_REPOSITORIES` names the test repositories the agents are told to stay on. The prompts are
+  under `agents/prompts/dogfood.ts`.
 - **A fix for a test that fails the repository's tasks goes ahead of them.** When one test fails on two tasks of a
   repository within six hours and a queued task's issue names it, `queue_blocked` decides `prioritise`:
   `queue-facts.ts` reads, `queue-order.ts` decides, and `queue-apply.ts` moves only that task's pending
@@ -440,7 +477,12 @@ reads that file, not a convention.
   agent's last words, its session) and a method for each step; `run-task.ts` is only the public entry
   points. A new step is a new method, not a branch inside another. The same step goes into
   `src/server/evals/run-case.ts`, which runs evaluation cases along the factory's path without pushing:
-  without it, the suite measures a factory that no longer exists.
+  without it, the suite measures a factory that no longer exists. A step with a time limit (the checks, a
+  review, the security review, a lens, the integration checks) calls `roomFor` before it starts: when the sandbox
+  has less than that limit left the step is not started and the run fails with a reason that starts with
+  `NO_TIME_LEFT`, which the coordinator reads as `out_of_time`, instead of dying with the sandbox in the provider's
+  words. A lens is the exception, since it never fails a task: it is recorded as `invalid` with that reason and
+  the run goes on.
 - **A check that fails on the base is not the task's.** When a rework after failing checks changes nothing, or
   the same checks fail again on the next commit (`sameChecks`), `Run.refuseRedBase` runs those checks on the
   commit the work started from (`BaseProbe` in `factory/base-checks.ts`, in a checkout of its own, each check at

@@ -303,7 +303,7 @@ export async function fetchIntegration(
 
 /**
  * Whether `head` carries the same change as `approved`, each measured from where it meets the head of the
- * integration branch, fetched (`git patch-id --stable`). A merge of the integration branch that conflicted
+ * integration branch, fetched (`git patch-id --verbatim`, which strips no whitespace: #872). A merge of the integration branch that conflicted
  * nowhere and changed nothing the task wrote leaves the patch as it was, so the review of `approved` still
  * reads what `head` changes. A patch that cannot be measured, or an empty one, is never the same.
  */
@@ -319,7 +319,7 @@ export async function samePatch(
   const patchOf = async (sha: string): Promise<string> => {
     const base = (await must(backend, `${git} merge-base FETCH_HEAD ${sha}`)).stdout.trim()
     if (!COMMIT_HASH.test(base)) return ''
-    const id = await must(backend, `${git} diff ${base} ${sha} | ${git} patch-id --stable`)
+    const id = await must(backend, `${git} diff ${base} ${sha} | ${git} patch-id --verbatim`)
     return id.stdout.trim().split(/\s+/)[0] ?? ''
   }
   const before = await patchOf(input.approved)

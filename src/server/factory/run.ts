@@ -162,6 +162,7 @@ import {
   BaseRed,
   QuotaStop,
   StageFailure,
+  OutOfSandboxTime,
   type Continuation,
   type StoredCheck,
   artifactLinks,
@@ -170,6 +171,8 @@ import {
 import {
   fitToSession,
   planAgentPass,
+  planStep,
+  NoTimeForStep,
   DEFAULT_CHECK_MS,
   DEFAULT_REVIEW_MS,
   NoTimeForAgent,
@@ -429,22 +432,53 @@ export class Run {
     throw new StageFailure('a new sandbox session still had no room for an agent pass')
   }
   private planPass() {
+    const { limits, clock, session } = this.clocks()
+    try {
+      return planAgentPass(limits, clock, session)
+    } catch (error) {
+      if (error instanceof NoTimeForAgent) throw new OutOfSandboxTime(error.message)
+      throw error
+    }
+  }
+  /** The run's limits and its two clocks: since the first sandbox started, and since the current session did. */
+  private clocks() {
     const { deps } = this.c
     const now = Date.now()
-    const limits = deps.timeouts ?? DEFAULT_TIMEOUTS
     const cap = deps.sandbox.maxSessionMs
-    try {
-      return planAgentPass(
-        limits,
-        { runElapsedMs: now - this.startedAt, sessionElapsedMs: now - this.sessionStartedAt },
+    return {
+      limits: deps.timeouts ?? DEFAULT_TIMEOUTS,
+      clock: { runElapsedMs: now - this.startedAt, sessionElapsedMs: now - this.sessionStartedAt },
+      session:
         cap === undefined
           ? undefined
           : { maxSessionMs: cap, renewable: !!this.sandbox.snapshot && !!deps.sandbox.restore },
-      )
+    }
+  }
+  /**
+   * Asked before a step that may take `neededMs` (the checks, a review, a lens): the same clocks as an agent
+   * pass. A session too far gone moves to a new one first; with less than that left it throws before the step,
+   * so the run ends as out of time and never with whatever the provider says of a sandbox it stopped (#873).
+   * A lens is advisory and catches it: it is recorded as a lens that could not run, and the run goes on.
+   */
+  private async roomFor(step: string, neededMs: number): Promise<void> {
+    if (this.planStep(step, neededMs) === 'start') return
+    await this.renewSession()
+    this.planStep(step, neededMs)
+  }
+  private planStep(step: string, neededMs: number) {
+    const { limits, clock, session } = this.clocks()
+    try {
+      return planStep(step, neededMs, limits, clock, session)
     } catch (error) {
-      if (error instanceof NoTimeForAgent) throw new StageFailure(error.message)
+      if (error instanceof NoTimeForStep) throw new OutOfSandboxTime(error.message)
       throw error
     }
+  }
+  private get checkMs(): number {
+    return this.timeouts.checkMs ?? DEFAULT_CHECK_MS
+  }
+  private get reviewMs(): number {
+    return this.timeouts.reviewMs ?? DEFAULT_REVIEW_MS
   }
 
   /**
@@ -2196,12 +2230,9 @@ export class Run {
     }
     if (extra.length === 0) return target
     this.c.state.current = 'verify'
-    const results = await runChecks(
-      backend,
-      this.repoDir,
-      extra,
-      this.timeouts.checkMs ?? DEFAULT_CHECK_MS,
-    )
+    await this.roomFor('the integration checks', this.checkMs)
+    // A new session is a new sandbox, so the backend is read again.
+    const results = await runChecks(this.backend, this.repoDir, extra, this.checkMs)
     for (const check of results) {
       await storeEvidence(this.c.deps.db, this.c.taskId, target, check)
     }
@@ -2380,6 +2411,7 @@ export class Run {
     const { deps, taskId, row, api, state } = this.c
     const { db } = deps
     state.current = 'verify'
+    await this.roomFor('the checks', this.checkMs)
     await enterRunStage(
       db,
       taskId,
@@ -2405,12 +2437,9 @@ export class Run {
     await uploadChangesetCheck(this.backend, this.checks)
     // A check that writes (an install that rewrites the lockfile, a formatter, a snapshot) must not leave it for
     // the next commit, which would carry content nobody reviewed under an approval for other content (#868).
-    const results = await runChecks(
-      this.backend,
-      this.repoDir,
-      this.checks,
-      this.timeouts.checkMs ?? DEFAULT_CHECK_MS,
-    ).finally(() => this.restoreVerified(sha))
+    const results = await runChecks(this.backend, this.repoDir, this.checks, this.checkMs).finally(
+      () => this.restoreVerified(sha),
+    )
     for (const check of results) await storeEvidence(db, taskId, sha, check)
     const rows = await this.checkRuns()
     const verdict = gate({ headSha: sha, required: this.checks.map((c) => c.name), evidence: rows })
@@ -2450,6 +2479,7 @@ export class Run {
   private async review(sha: string, attempt: number): Promise<ReviewVerdict> {
     const { deps, taskId, row, issue, branch, state } = this.c
     state.current = 'review'
+    await this.roomFor('the review', this.reviewMs)
     await enterRunStage(deps.db, taskId, 'review', {
       sha,
       attempt,
@@ -2827,6 +2857,7 @@ export class Run {
     } else if (!agent) {
       verdict = stopped('no security agent could start: its highest effort is not known')
     } else {
+      await this.roomFor('the security review', this.reviewMs)
       const diff = await securityDiff(this.backend, this.repoDir, base)
       const result = await this.settle(agent, 'security', attempt, (onEvent) =>
         agent.run(this.backend, {
@@ -2916,6 +2947,7 @@ export class Run {
         documents = await documentPaths(this.backend, this.repoDir)
         if (documents.length === 0) continue
         this.c.state.current = 'review'
+        await this.roomFor(`the ${lens.name} lens`, this.reviewMs)
         await enterRunStage(deps.db, taskId, 'review', {
           step: 'lens',
           lens: lens.name,
@@ -2954,7 +2986,8 @@ export class Run {
               findings: [],
             }
       } catch (error) {
-        // A stop, a quota or a cancelled task is the run's, not the lens's.
+        // A stop, a quota or a cancelled task is the run's, not the lens's. A lens the sandbox has no time left
+        // for is one that could not run: it is not started, and the next step asks the clock for itself.
         if (error instanceof QuotaStop || error instanceof TaskCancelled) throw error
         verdict = {
           verdict: 'invalid',

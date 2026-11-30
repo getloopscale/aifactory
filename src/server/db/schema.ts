@@ -17,6 +17,7 @@ import {
 
 import { CODE_EVENT_KINDS, CODE_MODES, CODE_STATES, type CodeDiff } from '../../shared/code'
 import type { DoctorReport, ProvenCheck, ProviderProofs, StoredProof } from '../../shared/panel'
+import { FINDING_STATES, JOURNEY_STATES, ROUND_STATES, SEVERITIES } from '../dogfood/decide'
 
 /** Raw bytes: a file a check wrote. */
 const bytea = customType<{ data: Buffer }>({
@@ -119,6 +120,13 @@ export const task = pgTable(
     integrationHeld: boolean('integration_held').notNull().default(false),
     /** The run that holds the task's sandbox, written before it starts one: the sandbox's metadata names it. */
     sandboxRun: text('sandbox_run'),
+    /**
+     * The `run-task` job whose delivery took the task's run last (`factory/job-holder.ts`): the same job delivered
+     * again fails only a run that is still its own. Null when no delivery recorded itself.
+     */
+    runJobId: text('run_job_id'),
+    /** When that delivery ended on its own: what it left, queued again or finished, is no longer its to fail. */
+    runJobEndedAt: timestamp('run_job_ended_at', { withTimezone: true }),
     /** What the run has spent so far, agents included. It grows while the run is going. */
     costUsd: real('cost_usd').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -636,6 +644,8 @@ export const agentMessage = pgTable(
     answer: text('answer'),
     answeredAt: timestamp('answered_at', { withTimezone: true }),
     claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    /** The `conversation` job whose delivery holds the claim. Null for a working pass, or when none was recorded. */
+    claimedByJob: text('claimed_by_job'),
     costUsd: real('cost_usd'),
   },
   (t) => [index('agent_message_task_delivery').on(t.taskId, t.delivery, t.id)],
@@ -683,6 +693,8 @@ export const codeSession = pgTable('code_session', {
   lastDiffAt: timestamp('last_diff_at', { withTimezone: true }),
   /** The harness that produced `agentSessionId`: another harness cannot resume it. */
   agentSessionHarness: text('agent_session_harness'),
+  /** The `code-turn` job whose delivery claimed the turn the session holds. Null when none was recorded. */
+  turnJobId: text('turn_job_id'),
   /** When the owner asked the running turn to stop; the process that holds the pass ends it and clears this. */
   stopRequestedAt: timestamp('stop_requested_at', { withTimezone: true }),
   /** The draft pull request opened from the work branch, once there is one. */
@@ -1484,3 +1496,84 @@ export const pullRequestCi = pgTable('pull_request_ci', {
     .notNull(),
   checkedAt: timestamp('checked_at', { withTimezone: true }).notNull(),
 })
+
+/**
+ * One dogfooding round (`dogfood/`, ADR 0015): a team of agents uses one released version on staging as an end
+ * user would. A repository has at most one round per tag, and at most one that has not ended.
+ */
+export const dogfoodRound = pgTable(
+  'dogfood_round',
+  {
+    id: serial('id').primaryKey(),
+    repository: text('repository').notNull(),
+    tag: text('tag').notNull(),
+    /** The commit the tag points at, the one staging is deployed from. */
+    sha: text('sha').notNull(),
+    mode: text('mode', { enum: ['trial', 'auto'] }).notNull(),
+    state: text('state', { enum: ROUND_STATES }).notNull().default('running'),
+    /** The releases delivered since the last round and never tested: their changes are in this one. */
+    skippedTags: jsonb('skipped_tags').$type<string[]>().notNull().default([]),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('dogfood_round_repository_tag').on(t.repository, t.tag),
+    uniqueIndex('dogfood_round_one_running')
+      .on(t.repository)
+      .where(sql`${t.state} = 'running'`),
+  ],
+)
+
+/** One journey of a round: what an end user does, the oracle written before it ran, and what was seen. */
+export const dogfoodJourney = pgTable(
+  'dogfood_journey',
+  {
+    id: serial('id').primaryKey(),
+    roundId: integer('round_id')
+      .notNull()
+      .references(() => dogfoodRound.id),
+    /** The journey's key in `JOURNEYS`. */
+    journey: text('journey').notNull(),
+    state: text('state', { enum: JOURNEY_STATES }).notNull().default('planned'),
+    /** What the user must see, copied when the round started so a later edit of the list does not change it. */
+    oracle: text('oracle').notNull(),
+    observed: text('observed'),
+    /** Screenshots, network answers and stage histories, by reference. */
+    evidence: jsonb('evidence').$type<Record<string, unknown>[]>().notNull().default([]),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (t) => [uniqueIndex('dogfood_journey_round_journey').on(t.roundId, t.journey)],
+)
+
+/** Something a dogfooding agent saw go wrong, and what became of it (`FINDING_STATES`). */
+export const dogfoodFinding = pgTable(
+  'dogfood_finding',
+  {
+    id: serial('id').primaryKey(),
+    roundId: integer('round_id')
+      .notNull()
+      .references(() => dogfoodRound.id),
+    /** The journey it was seen in, or the role of the agent that explored. */
+    source: text('source').notNull(),
+    title: text('title').notNull(),
+    severity: text('severity', { enum: SEVERITIES }).notNull(),
+    steps: text('steps').notNull(),
+    expected: text('expected').notNull(),
+    actual: text('actual').notNull(),
+    evidence: jsonb('evidence').$type<Record<string, unknown>[]>().notNull().default([]),
+    state: text('state', { enum: FINDING_STATES }).notNull().default('found'),
+    /** `dogfood:<source>:<what broke>`, the claim its issue is filed by. */
+    signature: text('signature').notNull(),
+    /** The issue filed for it, or the open one that already said it. */
+    issueNumber: integer('issue_number'),
+    /** The round that last looked for a filed finding again. */
+    checkedRoundId: integer('checked_round_id').references(() => dogfoodRound.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('dogfood_finding_round').on(t.roundId, t.id),
+    index('dogfood_finding_signature').on(t.signature),
+  ],
+)
