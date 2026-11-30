@@ -1310,7 +1310,7 @@ export type HistoryError = { error: 'trace_unavailable'; message: string }
 /** One journey of a dogfooding round, as the board shows it. */
 export type DogfoodJourneyView = {
   journey: string
-  state: 'planned' | 'running' | 'passed' | 'failed'
+  state: 'planned' | 'running' | 'passed' | 'failed' | 'unknown'
   oracle: string
   observed: string | null
 }
@@ -1341,7 +1341,7 @@ export type DogfoodRoundView = {
   tag: string
   sha: string
   mode: 'trial' | 'auto'
-  state: 'running' | 'passed' | 'found'
+  state: 'running' | 'passed' | 'found' | 'incomplete'
   skippedTags: string[]
   startedAt: string
   endedAt: string | null

@@ -1685,12 +1685,14 @@ export const en = {
       running: 'Running',
       passed: 'Passed',
       found: 'Found problems',
+      incomplete: 'Incomplete',
     } as Record<string, string>,
     journeyStates: {
       planned: 'Planned',
       running: 'Running',
       passed: 'Passed',
       failed: 'Failed',
+      unknown: 'Not seen',
     } as Record<string, string>,
     findingStates: {
       found: 'Found',

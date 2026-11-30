@@ -14,10 +14,12 @@ export const MAX_ISSUES_PER_ROUND = 5
 export const SEVERITIES = ['blocker', 'high', 'medium', 'low'] as const
 export type Severity = (typeof SEVERITIES)[number]
 
-export const ROUND_STATES = ['running', 'passed', 'found'] as const
+/** `incomplete` is a round that found nothing but could not say so of every journey. */
+export const ROUND_STATES = ['running', 'passed', 'found', 'incomplete'] as const
 export type RoundState = (typeof ROUND_STATES)[number]
 
-export const JOURNEY_STATES = ['planned', 'running', 'passed', 'failed'] as const
+/** `unknown` is a journey whose agent did not answer: nobody saw it pass or fail. */
+export const JOURNEY_STATES = ['planned', 'running', 'passed', 'failed', 'unknown'] as const
 export type JourneyState = (typeof JOURNEY_STATES)[number]
 
 /**
@@ -110,7 +112,8 @@ export type RoundProgress = {
 /**
  * Where a round is. It runs while a journey has not ended, the exploration has not, or a finding still waits
  * for its second pass or for the decision over its issue. A failed journey is a finding of its own, so a round
- * with one is `found` even when nothing else was.
+ * with one is `found` even when nothing else was. A round that found nothing is `passed` only when every
+ * journey was seen to pass.
  */
 export function roundState(progress: RoundProgress): RoundState {
   const open =
@@ -119,7 +122,8 @@ export function roundState(progress: RoundProgress): RoundState {
     progress.findings.some((state) => state === 'found' || state === 'reproduced')
   if (open) return 'running'
   const real = progress.findings.some((state) => state !== 'not_reproduced')
-  return real || progress.journeys.includes('failed') ? 'found' : 'passed'
+  if (real || progress.journeys.includes('failed')) return 'found'
+  return progress.journeys.includes('unknown') ? 'incomplete' : 'passed'
 }
 
 export type ReproducedFinding = {

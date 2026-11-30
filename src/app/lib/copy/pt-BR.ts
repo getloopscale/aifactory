@@ -1994,12 +1994,14 @@ export const ptBR: Copy = {
       running: 'Rodando',
       passed: 'Passou',
       found: 'Achou problemas',
+      incomplete: 'Incompleta',
     } as Record<string, string>,
     journeyStates: {
       planned: 'Planejada',
       running: 'Rodando',
       passed: 'Passou',
       failed: 'Falhou',
+      unknown: 'Não foi vista',
     } as Record<string, string>,
     findingStates: {
       found: 'Encontrado',

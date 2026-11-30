@@ -103,18 +103,21 @@ export async function startJourney(
   return moved.length === 1
 }
 
-/** A journey ends with what the agent saw against its oracle. Only one that has not ended takes it. */
+/**
+ * A journey ends with what the agent saw against its oracle, or as `unknown` when the agent did not say
+ * (`passed` undefined). Only one that has not ended takes it.
+ */
 export async function endJourney(
   db: Database,
   roundId: number,
   journey: string,
-  seen: { passed: boolean; observed: string; evidence?: Evidence },
+  seen: { passed: boolean | undefined; observed: string; evidence?: Evidence },
   now = new Date(),
 ) {
   const moved = await db
     .update(dogfoodJourney)
     .set({
-      state: seen.passed ? 'passed' : 'failed',
+      state: seen.passed === undefined ? 'unknown' : seen.passed ? 'passed' : 'failed',
       observed: redactSecrets(seen.observed),
       evidence: seen.evidence ?? [],
       endedAt: now,

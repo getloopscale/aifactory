@@ -27,6 +27,20 @@ const facts = (over: Partial<RoundFacts> = {}): RoundFacts => ({
   ...over,
 })
 
+describe('a round with a journey nobody saw end', () => {
+  it('is incomplete when nothing else was found', () => {
+    expect(roundState({ journeys: ['passed', 'unknown'], findings: [], explored: true })).toBe(
+      'incomplete',
+    )
+  })
+
+  it('is found when another journey failed', () => {
+    expect(roundState({ journeys: ['failed', 'unknown'], findings: [], explored: true })).toBe(
+      'found',
+    )
+  })
+})
+
 describe('whether a dogfooding round starts', () => {
   it('starts a round for the newest release that has none', () => {
     expect(decideRound(facts())).toEqual({

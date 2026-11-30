@@ -29,6 +29,7 @@ const ROUND: Record<DogfoodRoundView['state'], Mark> = {
   running: { icon: Loader, tone: 'info' },
   passed: { icon: Check, tone: 'success' },
   found: { icon: TriangleAlert, tone: 'warning' },
+  incomplete: { icon: CircleDashed, tone: 'neutral' },
 }
 
 const JOURNEY: Record<DogfoodJourneyView['state'], Mark> = {
@@ -36,6 +37,7 @@ const JOURNEY: Record<DogfoodJourneyView['state'], Mark> = {
   running: { icon: Loader, tone: 'info' },
   passed: { icon: Check, tone: 'success' },
   failed: { icon: X, tone: 'destructive' },
+  unknown: { icon: CircleDashed, tone: 'warning' },
 }
 
 const FINDING: Record<DogfoodFindingView['state'], Mark> = {
