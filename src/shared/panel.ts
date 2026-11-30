@@ -1306,3 +1306,54 @@ export type HistoryReport =
 
 /** The 502 body: Looptrace did not answer, or answered something the panel cannot read. */
 export type HistoryError = { error: 'trace_unavailable'; message: string }
+
+/** One journey of a dogfooding round, as the board shows it. */
+export type DogfoodJourneyView = {
+  journey: string
+  state: 'planned' | 'running' | 'passed' | 'failed'
+  oracle: string
+  observed: string | null
+}
+
+/** One finding of a dogfooding round, as the board shows it. */
+export type DogfoodFindingView = {
+  id: number
+  source: string
+  title: string
+  severity: 'blocker' | 'high' | 'medium' | 'low'
+  state:
+    | 'found'
+    | 'not_reproduced'
+    | 'reproduced'
+    | 'filed'
+    | 'duplicate'
+    | 'held'
+    | 'verified'
+    | 'reopened'
+  expected: string
+  actual: string
+  issueNumber: number | null
+}
+
+/** One dogfooding round with what it went through and what it found. */
+export type DogfoodRoundView = {
+  id: number
+  tag: string
+  sha: string
+  mode: 'trial' | 'auto'
+  state: 'running' | 'passed' | 'found'
+  skippedTags: string[]
+  startedAt: string
+  endedAt: string | null
+  journeys: DogfoodJourneyView[]
+  findings: DogfoodFindingView[]
+}
+
+/** The dogfooding board: the repository it tests, how it is set, and its rounds, newest first. */
+export type DogfoodBoard = {
+  repository: string
+  mode: 'off' | 'trial' | 'auto'
+  /** Whether a staging panel is configured: without one no round starts. */
+  staging: boolean
+  rounds: DogfoodRoundView[]
+}

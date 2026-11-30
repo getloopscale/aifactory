@@ -3,6 +3,7 @@ import {
   Bot,
   Code,
   Factory,
+  FlaskConical,
   FolderGit2,
   HeartPulse,
   History,
@@ -63,7 +64,7 @@ function Place({
   count,
   attention,
 }: {
-  id: GuideId | 'history' | 'floor' | 'code'
+  id: GuideId | 'history' | 'dogfood' | 'floor' | 'code'
   to: string
   icon: Icon
   label: string
@@ -77,7 +78,9 @@ function Place({
   const place = usePlace()
   const { pathname } = useLocation()
   const active =
-    id === 'history' || id === 'floor' || id === 'code' ? pathname.startsWith(to) : place === id
+    id === 'history' || id === 'dogfood' || id === 'floor' || id === 'code'
+      ? pathname.startsWith(to)
+      : place === id
   const tone = attention?.tone ?? (count ? mark : undefined)
   const said = attention ? attention.count : count
   return (
@@ -184,6 +187,7 @@ export function Rail({
           mark="wrong"
           count={wrong}
         />
+        <Place id="dogfood" to="/dogfood" icon={FlaskConical} label={t.places.dogfood} />
         <Place id="history" to="/history" icon={History} label={t.places.history} />
         <Place id="setup" to="/setup" icon={Settings2} label={t.places.setup} attention={setup} />
       </nav>

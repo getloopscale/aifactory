@@ -379,7 +379,8 @@ reads that file, not a convention.
   In `auto` the round also reads the findings earlier rounds filed (`decideVerifications`): one whose issue is closed
   is `verified` only when its journey passed in this round, and one reproduced again is `reopened`, its issue opened
   again with a comment. What an agent wrote is stored through `redactSecrets`. No file under `dogfood/` merges or opens
-  a pull request (`merges-nothing.test.ts`). Nothing runs a round's journeys yet: that needs the staging instance.
+  a pull request (`merges-nothing.test.ts`). The panel's Dogfooding page reads `panel/dogfood-board.ts` and changes
+  nothing. Nothing runs a round's journeys yet: that needs the staging instance.
 - **A fix for a test that fails the repository's tasks goes ahead of them.** When one test fails on two tasks of a
   repository within six hours and a queued task's issue names it, `queue_blocked` decides `prioritise`:
   `queue-facts.ts` reads, `queue-order.ts` decides, and `queue-apply.ts` moves only that task's pending

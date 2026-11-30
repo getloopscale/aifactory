@@ -86,6 +86,7 @@ export const ptBR: Copy = {
   },
   places: {
     history: 'Histórico',
+    dogfood: 'Dogfooding',
     board: 'Quadro',
     plans: 'Planos',
     repositories: 'Repositórios',
@@ -1970,6 +1971,52 @@ export const ptBR: Copy = {
     notifyDenied:
       'Os avisos estão desligados. O navegador os recusou: permita-os para este site nas configurações do navegador (o cadeado ao lado do endereço) e recarregue.',
     notifyUnsupported: 'Este navegador não mostra avisos.',
+  },
+  dogfood: {
+    heading: 'Dogfooding',
+    intro:
+      'Depois de cada release, agentes usam a fábrica no staging como um dono usaria. O que dois deles veem vira issue.',
+    rounds: 'Rodadas',
+    journeys: 'Jornadas',
+    findings: 'Achados',
+    empty: 'Nenhuma rodada aconteceu ainda.',
+    off: 'O dogfooding está desligado (FACTORY_DOGFOOD_MODE), então nenhuma rodada começa.',
+    noStaging:
+      'Nenhum painel de staging foi definido (FACTORY_DOGFOOD_STAGING_URL), então nenhuma rodada começa.',
+    noFindings: 'Nada foi encontrado nesta rodada.',
+    mustSee: 'Precisa ver',
+    seen: 'Visto',
+    expected: 'Esperado',
+    skipped: (tags: string) =>
+      `Cobre também ${tags}, lançadas enquanto uma rodada anterior rodava.`,
+    modes: { off: 'Desligado', trial: 'Ensaio', auto: 'Automático' } as Record<string, string>,
+    roundStates: {
+      running: 'Rodando',
+      passed: 'Passou',
+      found: 'Achou problemas',
+    } as Record<string, string>,
+    journeyStates: {
+      planned: 'Planejada',
+      running: 'Rodando',
+      passed: 'Passou',
+      failed: 'Falhou',
+    } as Record<string, string>,
+    findingStates: {
+      found: 'Encontrado',
+      not_reproduced: 'Não reproduzido',
+      reproduced: 'Reproduzido',
+      filed: 'Issue aberta',
+      duplicate: 'Já tinha issue',
+      held: 'Esperando você',
+      verified: 'Verificado em release posterior',
+      reopened: 'Voltou',
+    } as Record<string, string>,
+    severities: {
+      blocker: 'Bloqueante',
+      high: 'Alta',
+      medium: 'Média',
+      low: 'Baixa',
+    } as Record<string, string>,
   },
   history: {
     heading: 'Histórico',

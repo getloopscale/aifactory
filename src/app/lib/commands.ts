@@ -12,6 +12,7 @@ export const GO_KEYS: Record<string, string> = {
   a: '/agents',
   h: '/health',
   c: '/code',
+  d: '/dogfood',
   y: '/history',
   s: '/setup',
 }
@@ -80,6 +81,7 @@ export function commands(a: {
     place('/repositories', t.places.repositories),
     place('/agents', t.places.agents),
     place('/health', t.places.health),
+    place('/dogfood', t.places.dogfood),
     place('/history', t.places.history),
     place('/setup', t.places.setup),
     { id: 'go:/', label: t.menu.newChat, group: t.palette.actions },
