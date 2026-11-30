@@ -5,7 +5,15 @@ import type { IsolatedSandbox, IsolatedSandboxProvider, SandboxSpec } from '../f
 
 type SandboxBackend = IsolatedSandbox['backend']
 
-import { agentWith, passEgress, stagingCookie, WORK_DIR, type SessionDeps } from './session'
+import {
+  agentWith,
+  BROWSER,
+  passEgress,
+  prepareBrowser,
+  stagingCookie,
+  WORK_DIR,
+  type SessionDeps,
+} from './session'
 
 const ACCESS = { url: 'https://staging.example:8443/', token: 'the-owner-token' }
 const signedIn = () =>
@@ -100,6 +108,42 @@ describe('what a pass may reach', () => {
   })
 })
 
+describe('the browser a pass starts', () => {
+  const recording = (exitCode = 0) => {
+    const commands: string[] = []
+    const backend = {
+      execute: async (command: string) => {
+        commands.push(command)
+        return { stdout: '', stderr: '', exitCode }
+      },
+    } as unknown as Parameters<typeof prepareBrowser>[0]
+    return { backend, commands }
+  }
+  const written = (command: string) =>
+    Buffer.from(/echo (\S+) \| base64 -d/.exec(command)![1]!, 'base64').toString()
+
+  it('maps the staging host to its address and ignores the firewall certificate', async () => {
+    const { backend, commands } = recording()
+
+    await prepareBrowser(backend, 'https://staging.example/work')
+
+    const script = written(commands[0]!)
+    expect(script).toContain('getent ahostsv4 staging.example')
+    expect(script).toContain('--host-resolver-rules="MAP staging.example $ADDRESS"')
+    expect(script).toContain('--ignore-certificate-errors')
+    expect(script).toContain('--no-sandbox')
+    expect(script.trimEnd().endsWith('"$@"')).toBe(true)
+  })
+
+  it('fails the pass when the sandbox cannot prepare it', async () => {
+    const { backend } = recording(2)
+
+    await expect(prepareBrowser(backend, 'https://staging.example')).rejects.toThrow(
+      /could not be prepared \(exit 2\): staging\.example/,
+    )
+  })
+})
+
 describe('one agent pass', () => {
   it('runs in a browser sandbox of its own, in an empty directory, and stops it', async () => {
     const { deps, specs, commands, inputs, stops } = world()
@@ -113,7 +157,9 @@ describe('one agent pass', () => {
       owner: { owner: 'dogfood', roundId: 3, pass: 'journey:release' },
     })
     expect(specs[0].cacheKey).toBeUndefined()
-    expect(commands).toEqual([`mkdir -p ${WORK_DIR}`])
+    expect(commands).toHaveLength(1)
+    expect(commands[0]).toContain(`mkdir -p ${WORK_DIR}`)
+    expect(commands[0]).toContain(`chmod +x ${BROWSER}`)
     expect(inputs[0]).toMatchObject({ cwd: WORK_DIR, prompt: 'Do the journey.' })
     expect(stops()).toBe(1)
   })

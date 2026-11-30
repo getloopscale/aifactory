@@ -389,7 +389,10 @@ reads that file, not a convention.
   (`dogfood/session.ts`) is a sandbox of the `browser` image with nothing cloned and no knowledge feed, since the
   agent is an end user and its findings become public issues (`END_USER` in `every-agent.test.ts`): the firewall signs
   the staging host with the session `stagingCookie` got for `FACTORY_DOGFOOD_STAGING_TOKEN`, and GitHub is never
-  signed. `FACTORY_DOGFOOD_REPOSITORIES` names the test repositories the agents are told to stay on. The prompts are
+  signed. The firewall signs by ending the host's TLS with a certificate of its own, so the pass starts only the
+  browser `prepareBrowser` writes (`BROWSER`): Chromium with the staging host mapped to its address, so it asks for no
+  Encrypted Client Hello key, and certificate errors ignored; `session.e2e.test.ts` proves it on a real sandbox.
+  `FACTORY_DOGFOOD_REPOSITORIES` names the test repositories the agents are told to stay on. The prompts are
   under `agents/prompts/dogfood.ts`.
 - **A fix for a test that fails the repository's tasks goes ahead of them.** When one test fails on two tasks of a
   repository within six hours and a queued task's issue names it, `queue_blocked` decides `prioritise`:

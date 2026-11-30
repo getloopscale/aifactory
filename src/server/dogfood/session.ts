@@ -3,10 +3,13 @@ import { mergeEgress } from '../factory/run-support'
 import {
   createIsolatedSandbox,
   type EgressRule,
+  type IsolatedSandbox,
   type IsolatedSandboxProvider,
 } from '../factory/sandbox'
 
 import type { AgentRun } from './runner'
+
+type SandboxBackend = IsolatedSandbox['backend']
 
 /**
  * One agent pass of a dogfooding round (ADR 0015): a sandbox with a headless browser that can reach the staging
@@ -18,6 +21,8 @@ import type { AgentRun } from './runner'
 
 /** Where the agent works: an empty directory, so nothing of a repository is there to read. */
 export const WORK_DIR = '/tmp/dogfood'
+/** The browser the agent starts: Chromium with the flags it needs behind the sandbox's firewall. */
+export const BROWSER = `${WORK_DIR}/chromium`
 const PASS_MS = 45 * 60_000
 const LOGIN_MS = 15_000
 
@@ -61,6 +66,35 @@ export async function stagingCookie(
   return cookie
 }
 
+/**
+ * Writes the browser the agent starts, in the sandbox. The firewall signs the staging host by ending its TLS
+ * with a certificate of its own, which Chromium meets with two refusals, both seen on a real sandbox: it asks
+ * the DNS for the host's Encrypted Client Hello key, so the firewall cannot tell which host the handshake is
+ * for and closes it, and it does not trust the firewall's authority. So the host is mapped to its address
+ * (no DNS record is read, so no ECH), and certificate errors are ignored: the sandbox reaches only the domains
+ * of its allowlist, each through that firewall, so there is nobody else to be fooled by.
+ */
+export async function prepareBrowser(backend: SandboxBackend, stagingUrl: string): Promise<void> {
+  const host = new URL(stagingUrl).hostname
+  if (!/^[a-z0-9.-]+$/i.test(host)) throw new Error(`the staging host ${host} is not a plain name`)
+  const script = [
+    '#!/bin/sh',
+    `ADDRESS=$(getent ahostsv4 ${host} | awk 'NR==1{print $1}')`,
+    `[ -n "$ADDRESS" ] || { echo "${host} has no address in the sandbox" >&2; exit 1; }`,
+    `exec chromium --no-sandbox --disable-dev-shm-usage --ignore-certificate-errors --host-resolver-rules="MAP ${host} $ADDRESS" "$@"`,
+    '',
+  ].join('\n')
+  const encoded = Buffer.from(script).toString('base64')
+  const made = await backend.execute(
+    `mkdir -p ${WORK_DIR} && echo ${encoded} | base64 -d > ${BROWSER} && chmod +x ${BROWSER} && getent ahostsv4 ${host} > /dev/null`,
+  )
+  if (made.exitCode !== 0) {
+    throw new Error(
+      `the browser could not be prepared (exit ${made.exitCode}): ${host} may have no address in the sandbox`,
+    )
+  }
+}
+
 /** The only destinations a pass reaches: staging signed in, GitHub and npm unsigned, and the agent's provider. */
 export function passEgress(stagingUrl: string, cookie: string, agent: EgressRule[]): EgressRule[] {
   return mergeEgress([
@@ -88,7 +122,7 @@ export function agentWith(deps: SessionDeps, access: StagingAccess) {
         image: 'browser',
       })
       stop = () => sandbox.stop().catch(() => {})
-      await sandbox.backend.execute(`mkdir -p ${WORK_DIR}`)
+      await prepareBrowser(sandbox.backend, access.url)
       await agent.prepare?.(sandbox.backend)
       const result = await agent.run(sandbox.backend, { cwd: WORK_DIR, timeoutMs, prompt })
       if (result.quota) return { ok: false, reason: `the quota ran out: ${result.quota.message}` }

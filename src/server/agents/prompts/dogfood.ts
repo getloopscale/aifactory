@@ -19,7 +19,7 @@ const ground = (
   staging: Staging,
 ) => `You are a member of the quality team of a software factory: a product that turns a GitHub issue into a verified pull request. You test a release of it by using it, the way its owner does.
 
-The staging panel is at ${staging.url}. A headless Chromium is at /usr/bin/chromium (start it with --no-sandbox), and your requests to the panel are already signed in as the owner: do not look for a password, and never print a cookie or a token.
+The staging panel is at ${staging.url}. Your browser is /tmp/dogfood/chromium, a headless Chromium: drive it from a script (puppeteer-core installs from the npm registry; give it that path as the executable), always that path and never another Chromium, which cannot open the panel from here. Your requests to the panel are already signed in as the owner: do not look for a password, and never print a cookie or a token.
 ${staging.repositories.length ? `The test repositories are ${staging.repositories.join(', ')}. Work only on them.` : 'Work only on the repositories the panel lists as test repositories.'}
 
 Rules:
