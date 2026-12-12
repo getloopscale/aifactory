@@ -569,8 +569,7 @@ commit_refs`), que não se repetiu; o push agora tenta até três vezes.
   restauração rodaram na Vercel, a resposta veio de um comentário real do dono do repositório, e a
   mesma sessão implementou o pedido e abriu o PR #12. Um snapshot custa cerca de 800 MB, restaurá-lo
   levou menos de um segundo, e nenhum sobrou depois. O cron enfileira por um backend de jobs
-  compartilhado, porque job e cron não têm `ctx.queue`
-  ([usetheokit/theokit#1150](https://github.com/usetheokit/theokit/issues/1150)).
+  compartilhado, porque job e cron não têm `ctx.queue`.
   Pelo caminho de produção, sem nada simulado (label `factory` numa issue nova, webhook, servidor
   real, Claude real, resposta de um comentário real e o cron real), a task perguntou em 24
   segundos, e depois da resposta terminou em 77 segundos com o PR #15, por US$ 0,18 (chave de API,
@@ -686,7 +685,7 @@ commit_refs`), que não se repetiu; o push agora tenta até três vezes.
   no painel): Setup, habilitar o playground, um plano de 2 issues por US$ 0,04, criar e iniciar, e em 80
   segundos dois PRs com pré-release; "New job" abriu a issue #48 sem a label e disse que esperava. O
   playground foi limpo depois. Dois achados pelo caminho: o LoopZero quebra o build com duas páginas de
-  mesma pasta dinâmica (`tasks/[id]` e `plans/[id]`, usetheokit/theokit#1151; a pasta virou
+  mesma pasta dinâmica (`tasks/[id]` e `plans/[id]`; a pasta virou
   `[planId]`), e a lista de 120 repositórios levava 4,5 segundos, então ficou guardada por 15. O GitHub
   Projects ficou de fora: uma App não alcança o Project de uma conta pessoal. Falta do M10: a receita
   `.factory/setup.json` (hoje o dono ajusta no painel) e o primeiro projeto que não seja o playground.
@@ -735,7 +734,7 @@ exceeded`, com reset em 2026-12-01, e nenhum sandbox novo pôde ser criado: o al
   entregue a uma pessoa nunca é mergeado; "pedir mudanças" é recusado para trabalho já integrado. Coluna
   nova `task.merged_sha` (migration 0012).
 - Primeira execução real sobre o backlog do loopzero (2026-11-05). O item B-682 (servir uma lista de tools
-  por MCP) virou a issue `usetheokit/theokit#1154`, escrita para se sustentar sozinha, e a fábrica a
+  por MCP) virou uma issue do framework, escrita para se sustentar sozinha, e a fábrica a
   entregou: PR `#1155` contra `develop`, 4 arquivos (+278 −64), os 4 checks verdes (install, tests, types,
   lint), review independente aprovado na primeira rodada, pré-release `pre/1154-d8da4fa`, US$ 0,72 no
   total. A primeira tentativa falhou, e a causa não foi o código: o `build:packages` estourou a memória do
@@ -766,7 +765,7 @@ exceeded`, com reset em 2026-12-01, e nenhum sandbox novo pôde ser criado: o al
   agente escreve o que a fábrica precisa, na língua do dono, sem fazer pergunta; nada muda até "Use this",
   e dá para pedir outra versão em palavras. O que a fábrica é vive em `.loopzero/LOOPZERO.md`. Ao vivo, no
   Chrome do dono: "quero um site onde meus clientes marcam hora comigo" virou um objetivo com o que o site
-  deve ter, em português; o setup do `usetheokit/theodot` leu o CI e devolveu os checks. Três achados que os
+  deve ter, em português; o setup de outro repositório leu o CI e devolveu os checks. Três achados que os
   testes não davam: (1) o SDK dá a todo agente um shell próprio, e o assistente roda no processo do
   servidor, então um gancho `pre_tool_call` recusa tudo fora da lista (um pedido de `touch` pelo shell não
   criou o arquivo); (2) o framework entrega a chamada de ferramenta como uma parte `dynamic-tool` com
@@ -777,8 +776,8 @@ exceeded`, com reset em 2026-12-01, e nenhum sandbox novo pôde ser criado: o al
   sem assistente.
 - Transcrição ao vivo, M12 (2026-11-07). O construtor e o revisor gravam cada passo em `agent_event` enquanto
   trabalham: o Claude Code roda com `stream-json --verbose` e o Codex com `exec --json`, o sandbox Docker lê a
-  saída linha a linha (`executeStreaming`; o `SandboxBackend` do LoopZero só devolve no fim,
-  usetheokit/theokit-sdk#883), e cada linha vira um passo redigido (formatos de token do GitHub, Anthropic,
+  saída linha a linha (`executeStreaming`; o `SandboxBackend` do LoopZero só devolve no
+  fim), e cada linha vira um passo redigido (formatos de token do GitHub, Anthropic,
   OpenAI e Vercel) e cortado em 8 KB. O painel recebe os passos pela mesma conexão SSE que já usava e lê o
   histórico de 500 em 500; um cron diário apaga o que passou de 30 dias. Observado ao vivo: a task 187 tinha
   20 passos legíveis pelo painel com o agente ainda em `build` (primeiro às 15:41:59 UTC, fim às 15:43:53), e

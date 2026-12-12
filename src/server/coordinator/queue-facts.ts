@@ -20,8 +20,7 @@ import {
 /**
  * What the `prioritise` playbook reads, and nothing else: the failures of the last hours and, only for a
  * repository where one test failed on several tasks, its queued `run-task` jobs and their issues. It decides
- * nothing (`queue-order.ts` does). The queue is LoopZero's `loopzero_jobs`; it offers no way to reorder it
- * (https://github.com/usetheokit/theokit/issues/2117).
+ * nothing (`queue-order.ts` does). The queue is LoopZero's `loopzero_jobs`; it offers no way to reorder it.
  */
 
 export type QueueFactsDeps = {

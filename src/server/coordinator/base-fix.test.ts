@@ -4,7 +4,7 @@ import { baseFixIssue, baseSignature } from './base-fix'
 import type { RedBase } from './exceptions'
 
 const base = (over: Partial<RedBase> = {}): RedBase => ({
-  repository: 'usetheokit/theokit',
+  repository: 'getloopscale/loopzero',
   branch: 'workspace',
   sha: '1234567890abcdef',
   checks: ['lint', 'CI'],
@@ -14,7 +14,7 @@ const base = (over: Partial<RedBase> = {}): RedBase => ({
 
 describe('the signature of a red base', () => {
   it('is the repository, the branch and the checks, whatever their order or the commit', () => {
-    expect(baseSignature(base())).toBe('base_red:usetheokit/theokit:workspace:CI,lint')
+    expect(baseSignature(base())).toBe('base_red:getloopscale/loopzero:workspace:CI,lint')
     expect(baseSignature(base({ checks: ['CI', 'lint'], sha: 'other' }))).toBe(
       baseSignature(base()),
     )
@@ -49,7 +49,9 @@ describe('the issue that fixes a red base', () => {
   it('gives the commit, a link to its checks and a repro in its body', () => {
     const { body } = baseFixIssue(base())
     expect(body).toContain('`1234567890abcdef`')
-    expect(body).toContain('https://github.com/usetheokit/theokit/commit/1234567890abcdef/checks')
+    expect(body).toContain(
+      'https://github.com/getloopscale/loopzero/commit/1234567890abcdef/checks',
+    )
     expect(body).toContain('- `lint`\n- `CI`')
     expect(body).toContain(
       '## Reproduce\n\n1. Check out `workspace` at `1234567890abcdef`.\n2. Run the failing checks as CI runs them: lint, CI.',

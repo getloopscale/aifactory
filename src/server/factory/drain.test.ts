@@ -8,7 +8,7 @@ import { JOB_SHUTDOWN_WAIT_MS } from './drain'
 import { MAX_RUN_MS } from './run-limit'
 import { DEFAULT_TIMEOUTS } from './run'
 
-// A restart must let the run in progress finish (usetheokit/theokit#1292). Four places have to agree on that,
+// A restart must let the run in progress finish (getloopscale/loopzero#1292). Four places have to agree on that,
 // and each one alone looks right; these tests fail when one of them drifts from the others.
 const unit = (name: string) => readFileSync(`ops/systemd/${name}`, 'utf8')
 const stopTimeoutMs = (text: string) => {

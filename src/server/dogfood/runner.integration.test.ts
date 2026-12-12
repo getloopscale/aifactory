@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
-import { dogfoodFinding, dogfoodJourney, dogfoodRound } from '../db/schema'
+import { dogfoodFinding, dogfoodJourney, dogfoodRound, dogfoodShot } from '../db/schema'
 
 import { endJourney, startRound } from './apply'
 import type { Journey } from './journeys'
@@ -16,7 +16,7 @@ beforeAll(async () => {
 })
 beforeEach(async () => {
   await getPool().query(
-    'truncate table dogfood_finding, dogfood_journey, dogfood_round, failure_signature restart identity cascade',
+    'truncate table dogfood_shot, dogfood_finding, dogfood_journey, dogfood_round, failure_signature restart identity cascade',
   )
 })
 afterAll(() => getStorageManager().dispose())
@@ -111,7 +111,7 @@ describe('running a dogfooding round', () => {
     expect(passes.at(-1)).toBe('reproduce:1')
     expect(opened).toEqual(['release: The tag is missing'])
     const [row] = await getDb().select().from(dogfoodFinding)
-    expect(row.evidence).toEqual([{ kind: 'second_pass', observed: 'Same: no tag.' }])
+    expect(row.evidence).toEqual([{ kind: 'second_pass', by: 'reproduce:1', saw: 'Same: no tag.' }])
   })
 
   it('files nothing for a finding the second agent did not see', async () => {
@@ -205,5 +205,79 @@ describe('running a dogfooding round', () => {
 
     expect(await runRound(d, id)).toMatchObject({ state: 'found', held: 1, filed: 0 })
     expect(opened).toEqual([])
+  })
+
+  it('keeps the evidence of each pass with its screenshots, on the journey and on the finding', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3])
+    const step = {
+      did: 'Asked for a release.',
+      saw: 'No tag.',
+      url: 'https://staging.example/work',
+    }
+    const id = await round('trial')
+    const { round: d } = deps({
+      'journey:release': {
+        ok: true,
+        answer: JSON.stringify({
+          passed: false,
+          observed: 'No tag.',
+          evidence: [{ ...step, shot: '01-release.png' }],
+          findings: [{ ...SEEN, evidence: [{ ...step, shot: '02-no-tag.png' }] }],
+        }),
+        shots: [
+          { name: '01-release.png', png },
+          { name: '02-no-tag.png', png },
+          { name: '03-extra.png', png },
+          { name: '04-not-an-image.png', png: Buffer.from('<html>') },
+        ],
+      },
+      explorer: NOTHING,
+      reproduce: {
+        ok: true,
+        answer: JSON.stringify({
+          reproduced: true,
+          observed: 'The same.',
+          evidence: [{ ...step, shot: '01-again.png' }],
+        }),
+        shots: [{ name: '01-again.png', png }],
+      },
+    })
+
+    await runRound(d, id)
+
+    const shots = await getDb().select().from(dogfoodShot).orderBy(dogfoodShot.id)
+    expect(shots.map((s) => [s.pass, s.name])).toEqual([
+      ['journey:release', '01-release.png'],
+      ['journey:release', '02-no-tag.png'],
+      ['journey:release', '03-extra.png'],
+      ['reproduce:1', '01-again.png'],
+    ])
+    expect(shots[0].png.equals(png)).toBe(true)
+    const [journey] = await getDb().select().from(dogfoodJourney).orderBy(dogfoodJourney.id)
+    expect(journey.evidence).toEqual([
+      { kind: 'step', by: 'journey:release', ...step, shotId: shots[0].id },
+      { kind: 'step', by: 'journey:release', saw: 'Screenshot 03-extra.png', shotId: shots[2].id },
+    ])
+    const [finding] = await getDb().select().from(dogfoodFinding)
+    expect(finding.evidence).toEqual([
+      { kind: 'step', by: 'journey:release', ...step, shotId: shots[1].id },
+      { kind: 'second_pass', by: 'reproduce:1', saw: 'The same.' },
+      { kind: 'second_pass', by: 'reproduce:1', ...step, shotId: shots[3].id },
+    ])
+  })
+
+  it('keeps the screenshots of an agent that did not answer, on its journey', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9])
+    const id = await round('trial')
+    const { round: d } = deps({
+      'journey:release': { ok: false, reason: 'it timed out', shots: [{ name: '01.png', png }] },
+      explorer: NOTHING,
+    })
+
+    await runRound(d, id)
+
+    const [journey] = await getDb().select().from(dogfoodJourney).orderBy(dogfoodJourney.id)
+    expect(journey.state).toBe('unknown')
+    expect(journey.evidence).toMatchObject([{ by: 'journey:release', saw: 'Screenshot 01.png' }])
   })
 })

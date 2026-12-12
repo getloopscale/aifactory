@@ -17,7 +17,7 @@ import type { UIMessage } from '@getloopscale/loopzero/client'
  * what it is for. So the APP owns the conversion — which is where it belongs: your app chose the
  * renderer, and the framework does not know about it. Two prior versions of this template typed the
  * transcript as the renderer's type and let TypeScript discover the mismatch on the first
- * `tsc --noEmit` of a fresh scaffold (usetheokit/theokit#80, #396).
+ * `tsc --noEmit` of a fresh scaffold.
  *
  * Nothing here is a cast. Each branch checks the fields that branch needs and builds a value the
  * renderer's type accepts; a part it cannot vouch for is DROPPED rather than forced through, which

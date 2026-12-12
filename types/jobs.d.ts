@@ -1,6 +1,6 @@
 /**
  * JobRegistry augmentation: typed `ctx.queue.enqueue`. The registry lives in `@getloopscale/loopzero/server/jobs`,
- * the module `QueueClient` comes from (usetheokit/theokit#1074).
+ * the module `QueueClient` comes from.
  *
  * Each job is a file `src/server/jobs/<name>.ts` exporting `defineJob('<name>', ...)`, with its
  * input listed here.

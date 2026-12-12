@@ -104,8 +104,8 @@ type Mergeable = {
   /**
    * A base that requires no check takes the pull request whatever its head reports. Only the back-merge asks for
    * it: its commits are the release, verified before they reached the release branch, and an integration branch
-   * that runs no CI would never report a check on it (usetheokit/theokit-sdk#1248 waited behind a failed
-   * Dependabot run).
+   * that runs no CI would never report a check on it (one
+   * pull request waited behind a failed Dependabot run).
    */
   unprotectedBaseIsGreen?: boolean
 }

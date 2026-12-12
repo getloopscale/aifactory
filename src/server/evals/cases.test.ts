@@ -218,7 +218,7 @@ describe('the change the factory holds for an evaluation', () => {
   })
 
   it('is nothing in another repository, whose files of the same name are its own code', () => {
-    expect(heldForEvaluation('usetheokit/theokit-examples', ['src/server/agents/chat.ts'])).toEqual([])
+    expect(heldForEvaluation('getloopscale/loopzero-examples', ['src/server/agents/chat.ts'])).toEqual([])
   })
 })
 
@@ -256,7 +256,7 @@ describe('the change the factory holds for the owner to review', () => {
       'scripts/deploy.sh',
     ]) {
       expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
-      expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+      expect(heldForReview('getloopscale/loopzero-sdk', [path])).toEqual([])
     }
     expect(heldForReview(FACTORY_REPOSITORY, ['src/server/evals/cases.test.ts'])).toEqual([])
   })
@@ -276,12 +276,12 @@ describe('the change the factory holds for the owner to review', () => {
     'src/server/factory/base-checks.ts',
   ])('holds %s, which applies the hold, a guard or the builder prompt (#867)', (path) => {
     expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
-    expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+    expect(heldForReview('getloopscale/loopzero-sdk', [path])).toEqual([])
     expect(heldForReview(FACTORY_REPOSITORY, [path.replace(/\.ts$/, '.test.ts')])).toEqual([])
   })
 
   it('is nothing in another repository, whose gates are its own to change', () => {
-    expect(heldForReview('usetheokit/theokit-sdk', ['stryker.config.json'])).toEqual([])
+    expect(heldForReview('getloopscale/loopzero-sdk', ['stryker.config.json'])).toEqual([])
   })
 
   it.each([
@@ -296,7 +296,7 @@ describe('the change the factory holds for the owner to review', () => {
     'holds a change to %s, which the gates or the install that precedes them read (#831)',
     (path) => {
       expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
-      expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+      expect(heldForReview('getloopscale/loopzero-sdk', [path])).toEqual([])
     },
   )
 
@@ -317,7 +317,7 @@ describe('the change the factory holds for the owner to review', () => {
     'packages/agents/eslint.config.mjs',
   ])('holds a change to %s, a configuration a gate reads, in any directory (#977)', (path) => {
     expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
-    expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+    expect(heldForReview('getloopscale/loopzero-sdk', [path])).toEqual([])
   })
 
   it('holds no file that only resembles a gate configuration (#977)', () => {
@@ -342,14 +342,14 @@ describe('the change the factory holds for the owner to review', () => {
     'desktop/nested/.stryker.config.mjs',
   ])('holds a change to %s, a file Stryker reads when no path is given (#1046)', (path) => {
     expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
-    expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+    expect(heldForReview('getloopscale/loopzero-sdk', [path])).toEqual([])
   })
 
   it.each(['.pnpmfile.mjs', '.pnpmfile.js', 'package.yaml', 'package.yml', 'desktop/package.yaml'])(
     'holds a change to %s, which pnpm reads before the gates (#1046)',
     (path) => {
       expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
-      expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+      expect(heldForReview('getloopscale/loopzero-sdk', [path])).toEqual([])
     },
   )
 
@@ -360,7 +360,7 @@ describe('the change the factory holds for the owner to review', () => {
     'src/test/use-test-database.ts',
   ])('holds a change to %s, a setup file Vitest runs before the tests (#1046)', (path) => {
     expect(heldForReview(FACTORY_REPOSITORY, [path])).toEqual([path])
-    expect(heldForReview('usetheokit/theokit-sdk', [path])).toEqual([])
+    expect(heldForReview('getloopscale/loopzero-sdk', [path])).toEqual([])
   })
 
   it('holds no file that only resembles a Stryker or pnpm configuration (#1046)', () => {
@@ -383,7 +383,7 @@ describe('the change the factory holds for the owner to review', () => {
       expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [change])).toEqual([
         `package.json ("${key}" keys)`,
       ])
-      expect(heldForReview('usetheokit/theokit-sdk', ['package.json'], undefined, [change])).toEqual(
+      expect(heldForReview('getloopscale/loopzero-sdk', ['package.json'], undefined, [change])).toEqual(
         [],
       )
     },
@@ -411,7 +411,7 @@ describe('the change the factory holds for the owner to review', () => {
     // A dependency version alone changes no gate script.
     expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], undefined, [])).toEqual([])
     expect(heldForReview(FACTORY_REPOSITORY, ['package.json'])).toEqual([])
-    expect(heldForReview('usetheokit/theokit-sdk', ['package.json'], undefined, [mutation])).toEqual(
+    expect(heldForReview('getloopscale/loopzero-sdk', ['package.json'], undefined, [mutation])).toEqual(
       [],
     )
     expect(heldForReview(FACTORY_REPOSITORY, ['package.json'], 'paulo/app', [mutation])).toEqual([])

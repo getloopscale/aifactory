@@ -2,7 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import { fileOnce } from '../coordinator/file-once'
 import type { Database } from '../db'
-import { dogfoodFinding, dogfoodJourney, dogfoodRound } from '../db/schema'
+import { dogfoodFinding, dogfoodJourney, dogfoodRound, dogfoodShot } from '../db/schema'
 import { redactSecrets } from '../factory/transcript'
 import type { CreatedIssue, NewIssue } from '../github/issues-api'
 import { FACTORY_LABEL_SPEC } from '../panel/work'
@@ -24,6 +24,7 @@ import {
   type Severity,
   type Verification,
 } from './decide'
+import { isPng, SHOTS_MAX, type Shot } from './evidence'
 import { filedBefore, roundFacts, roundProgress, type RoundRead } from './facts'
 import { JOURNEYS, type Journey } from './journeys'
 
@@ -102,6 +103,37 @@ export async function dogfoodPass(
 }
 
 type Evidence = Record<string, unknown>[]
+
+/**
+ * Keeps the screenshots of one pass and returns the row of each by its file name, for the evidence to name.
+ * A file that is not a PNG of the size kept is left out, and so is every one past `SHOTS_MAX`.
+ */
+export async function keepShots(
+  db: Database,
+  roundId: number,
+  pass: string,
+  shots: readonly Shot[],
+): Promise<Map<string, number>> {
+  const kept = new Map<string, number>()
+  for (const shot of shots.filter((s) => isPng(s.png)).slice(0, SHOTS_MAX)) {
+    if (kept.has(shot.name)) continue
+    const [row] = await db
+      .insert(dogfoodShot)
+      .values({ roundId, pass, name: shot.name, png: shot.png })
+      .returning({ id: dogfoodShot.id })
+    kept.set(shot.name, row.id)
+  }
+  return kept
+}
+
+/** The bytes of one kept screenshot, or nothing when there is none by that id. */
+export async function readShot(db: Database, id: number): Promise<Buffer | undefined> {
+  const [row] = await db
+    .select({ png: dogfoodShot.png })
+    .from(dogfoodShot)
+    .where(eq(dogfoodShot.id, id))
+  return row?.png
+}
 
 /** A journey of a running round starts: `planned` to `running`. Returns whether this call started it. */
 export async function startJourney(

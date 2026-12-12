@@ -974,7 +974,7 @@ rodadas da task. O resultado da execução continua saindo da última linha, ent
 Antes de gravar, cada passo passa por um filtro que troca os formatos de token conhecidos (`ghs_`, `ghp_`,
 `github_pat_`, `sk-ant-`, `sk-proj-`, `vcp_`) por `[redacted]` e é cortado em 8 KB. Os passos ficam 30
 dias; o cron `prune-transcripts` apaga os mais velhos, uma vez por dia. O `SandboxBackend` do LoopZero só
-devolve a saída no fim (usetheokit/theokit-sdk#883), por isso a leitura em fluxo é do provedor Docker; num
+devolve a saída no fim, por isso a leitura em fluxo é do provedor Docker; num
 provedor sem ela, a execução roda como antes e a task fica sem passos.
 
 **Tempo real.** O servidor manda um evento (SSE, `/api/panel/stream`) a cada mudança de estágio e a cada

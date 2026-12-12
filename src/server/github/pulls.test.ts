@@ -1809,7 +1809,7 @@ describe('what integrating through the repository CI needs', () => {
     })
 
     it('says the pull request is mergeable when GitHub refuses because it is unstable', async () => {
-      // The release of usetheokit/theokit-gateways (#737) was refused this way while its required checks were green.
+      // The release of getloopscale/loopzero-gateways (#737) was refused this way while its required checks were green.
       const unstable = new AutoMergeRefused(
         'o/r',
         12,

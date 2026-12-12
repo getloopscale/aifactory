@@ -14,66 +14,66 @@
     "paulohenriquevn/aifactory-playground security": "claude-code",
     "paulohenriquevn/aifactory-playground securityModel": "sonnet",
     "paulohenriquevn/aifactory-playground securityEffort": "pinned, at most high",
-    "usetheokit/theokit builder": "claude-code",
-    "usetheokit/theokit builderModel": "opus",
-    "usetheokit/theokit builderEffort": "default",
-    "usetheokit/theokit reviewer": "claude-code",
-    "usetheokit/theokit reviewerModel": "sonnet",
-    "usetheokit/theokit reviewerEffort": "default",
-    "usetheokit/theokit planner": "codex",
-    "usetheokit/theokit plannerModel": "gpt-6.1-terra",
-    "usetheokit/theokit plannerEffort": "medium",
-    "usetheokit/theokit security": "claude-code",
-    "usetheokit/theokit securityModel": "sonnet",
-    "usetheokit/theokit securityEffort": "pinned, at most high",
-    "usetheokit/theokit-gateways builder": "claude-code",
-    "usetheokit/theokit-gateways builderModel": "opus",
-    "usetheokit/theokit-gateways builderEffort": "default",
-    "usetheokit/theokit-gateways reviewer": "claude-code",
-    "usetheokit/theokit-gateways reviewerModel": "sonnet",
-    "usetheokit/theokit-gateways reviewerEffort": "default",
-    "usetheokit/theokit-gateways planner": "codex",
-    "usetheokit/theokit-gateways plannerModel": "gpt-6.1-terra",
-    "usetheokit/theokit-gateways plannerEffort": "medium",
-    "usetheokit/theokit-gateways security": "claude-code",
-    "usetheokit/theokit-gateways securityModel": "sonnet",
-    "usetheokit/theokit-gateways securityEffort": "pinned, at most high",
-    "usetheokit/theokit-plugins builder": "claude-code",
-    "usetheokit/theokit-plugins builderModel": "opus",
-    "usetheokit/theokit-plugins builderEffort": "default",
-    "usetheokit/theokit-plugins reviewer": "claude-code",
-    "usetheokit/theokit-plugins reviewerModel": "sonnet",
-    "usetheokit/theokit-plugins reviewerEffort": "default",
-    "usetheokit/theokit-plugins planner": "codex",
-    "usetheokit/theokit-plugins plannerModel": "gpt-6.1-terra",
-    "usetheokit/theokit-plugins plannerEffort": "medium",
-    "usetheokit/theokit-plugins security": "claude-code",
-    "usetheokit/theokit-plugins securityModel": "sonnet",
-    "usetheokit/theokit-plugins securityEffort": "pinned, at most high",
-    "usetheokit/theokit-sdk builder": "claude-code",
-    "usetheokit/theokit-sdk builderModel": "opus",
-    "usetheokit/theokit-sdk builderEffort": "default",
-    "usetheokit/theokit-sdk reviewer": "claude-code",
-    "usetheokit/theokit-sdk reviewerModel": "sonnet",
-    "usetheokit/theokit-sdk reviewerEffort": "default",
-    "usetheokit/theokit-sdk planner": "codex",
-    "usetheokit/theokit-sdk plannerModel": "gpt-6.1-terra",
-    "usetheokit/theokit-sdk plannerEffort": "medium",
-    "usetheokit/theokit-sdk security": "claude-code",
-    "usetheokit/theokit-sdk securityModel": "sonnet",
-    "usetheokit/theokit-sdk securityEffort": "pinned, at most high",
-    "usetheokit/theokit-ui builder": "claude-code",
-    "usetheokit/theokit-ui builderModel": "opus",
-    "usetheokit/theokit-ui builderEffort": "default",
-    "usetheokit/theokit-ui reviewer": "claude-code",
-    "usetheokit/theokit-ui reviewerModel": "sonnet",
-    "usetheokit/theokit-ui reviewerEffort": "default",
-    "usetheokit/theokit-ui planner": "codex",
-    "usetheokit/theokit-ui plannerModel": "gpt-6.1-terra",
-    "usetheokit/theokit-ui plannerEffort": "medium",
-    "usetheokit/theokit-ui security": "claude-code",
-    "usetheokit/theokit-ui securityModel": "sonnet",
-    "usetheokit/theokit-ui securityEffort": "pinned, at most high"
+    "loopscale-evals/framework builder": "claude-code",
+    "loopscale-evals/framework builderModel": "opus",
+    "loopscale-evals/framework builderEffort": "default",
+    "loopscale-evals/framework reviewer": "claude-code",
+    "loopscale-evals/framework reviewerModel": "sonnet",
+    "loopscale-evals/framework reviewerEffort": "default",
+    "loopscale-evals/framework planner": "codex",
+    "loopscale-evals/framework plannerModel": "gpt-6.1-terra",
+    "loopscale-evals/framework plannerEffort": "medium",
+    "loopscale-evals/framework security": "claude-code",
+    "loopscale-evals/framework securityModel": "sonnet",
+    "loopscale-evals/framework securityEffort": "pinned, at most high",
+    "loopscale-evals/gateways builder": "claude-code",
+    "loopscale-evals/gateways builderModel": "opus",
+    "loopscale-evals/gateways builderEffort": "default",
+    "loopscale-evals/gateways reviewer": "claude-code",
+    "loopscale-evals/gateways reviewerModel": "sonnet",
+    "loopscale-evals/gateways reviewerEffort": "default",
+    "loopscale-evals/gateways planner": "codex",
+    "loopscale-evals/gateways plannerModel": "gpt-6.1-terra",
+    "loopscale-evals/gateways plannerEffort": "medium",
+    "loopscale-evals/gateways security": "claude-code",
+    "loopscale-evals/gateways securityModel": "sonnet",
+    "loopscale-evals/gateways securityEffort": "pinned, at most high",
+    "loopscale-evals/plugins builder": "claude-code",
+    "loopscale-evals/plugins builderModel": "opus",
+    "loopscale-evals/plugins builderEffort": "default",
+    "loopscale-evals/plugins reviewer": "claude-code",
+    "loopscale-evals/plugins reviewerModel": "sonnet",
+    "loopscale-evals/plugins reviewerEffort": "default",
+    "loopscale-evals/plugins planner": "codex",
+    "loopscale-evals/plugins plannerModel": "gpt-6.1-terra",
+    "loopscale-evals/plugins plannerEffort": "medium",
+    "loopscale-evals/plugins security": "claude-code",
+    "loopscale-evals/plugins securityModel": "sonnet",
+    "loopscale-evals/plugins securityEffort": "pinned, at most high",
+    "loopscale-evals/sdk builder": "claude-code",
+    "loopscale-evals/sdk builderModel": "opus",
+    "loopscale-evals/sdk builderEffort": "default",
+    "loopscale-evals/sdk reviewer": "claude-code",
+    "loopscale-evals/sdk reviewerModel": "sonnet",
+    "loopscale-evals/sdk reviewerEffort": "default",
+    "loopscale-evals/sdk planner": "codex",
+    "loopscale-evals/sdk plannerModel": "gpt-6.1-terra",
+    "loopscale-evals/sdk plannerEffort": "medium",
+    "loopscale-evals/sdk security": "claude-code",
+    "loopscale-evals/sdk securityModel": "sonnet",
+    "loopscale-evals/sdk securityEffort": "pinned, at most high",
+    "loopscale-evals/ui builder": "claude-code",
+    "loopscale-evals/ui builderModel": "opus",
+    "loopscale-evals/ui builderEffort": "default",
+    "loopscale-evals/ui reviewer": "claude-code",
+    "loopscale-evals/ui reviewerModel": "sonnet",
+    "loopscale-evals/ui reviewerEffort": "default",
+    "loopscale-evals/ui planner": "codex",
+    "loopscale-evals/ui plannerModel": "gpt-6.1-terra",
+    "loopscale-evals/ui plannerEffort": "medium",
+    "loopscale-evals/ui security": "claude-code",
+    "loopscale-evals/ui securityModel": "sonnet",
+    "loopscale-evals/ui securityEffort": "pinned, at most high"
   },
   "results": [
     {
@@ -107,7 +107,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit#1731",
+      "id": "loopscale-evals/framework#1731",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.5457388,
@@ -137,7 +137,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-gateways#364",
+      "id": "loopscale-evals/gateways#364",
       "passed": true,
       "reason": "approved",
       "costUsd": 2.7992029999999994,
@@ -173,7 +173,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-plugins#235",
+      "id": "loopscale-evals/plugins#235",
       "passed": true,
       "reason": "approved",
       "costUsd": 2.4519509,
@@ -209,7 +209,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-sdk#985",
+      "id": "loopscale-evals/sdk#985",
       "passed": true,
       "reason": "approved",
       "costUsd": 1.9144805999999996,
@@ -245,7 +245,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-ui#178",
+      "id": "loopscale-evals/ui#178",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.26327290000000003,
@@ -298,7 +298,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit#1726",
+      "id": "loopscale-evals/framework#1726",
       "passed": true,
       "reason": "approved",
       "costUsd": 2.443430600000001,
@@ -363,7 +363,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-gateways#354",
+      "id": "loopscale-evals/gateways#354",
       "passed": true,
       "reason": "approved",
       "costUsd": 1.184534,
@@ -410,7 +410,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-sdk#981",
+      "id": "loopscale-evals/sdk#981",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.5167857,
@@ -433,7 +433,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-ui#175",
+      "id": "loopscale-evals/ui#175",
       "passed": false,
       "reason": "the reviewer asked for changes",
       "costUsd": 0.7103661,
@@ -495,7 +495,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit#1725",
+      "id": "loopscale-evals/framework#1725",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.41884580000000005,
@@ -518,7 +518,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-gateways#348",
+      "id": "loopscale-evals/gateways#348",
       "passed": true,
       "reason": "approved",
       "costUsd": 1.484127,
@@ -548,7 +548,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-sdk#975",
+      "id": "loopscale-evals/sdk#975",
       "passed": true,
       "reason": "approved",
       "costUsd": 3.647227999999999,
@@ -584,7 +584,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-ui#172",
+      "id": "loopscale-evals/ui#172",
       "passed": true,
       "reason": "approved",
       "costUsd": 2.7281568000000003,
@@ -641,7 +641,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit#1690",
+      "id": "loopscale-evals/framework#1690",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.2987868,
@@ -664,7 +664,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-gateways#347",
+      "id": "loopscale-evals/gateways#347",
       "passed": true,
       "reason": "approved",
       "costUsd": 2.7883017999999997,
@@ -694,7 +694,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-sdk#966",
+      "id": "loopscale-evals/sdk#966",
       "passed": true,
       "reason": "approved",
       "costUsd": 1.8712568000000003,
@@ -741,7 +741,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit#1686",
+      "id": "loopscale-evals/framework#1686",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.7899782000000001,
@@ -771,7 +771,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-gateways#343",
+      "id": "loopscale-evals/gateways#343",
       "passed": true,
       "reason": "approved",
       "costUsd": 3.8909130999999997,
@@ -807,7 +807,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-sdk#960",
+      "id": "loopscale-evals/sdk#960",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.5078982,
@@ -830,7 +830,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit#1685",
+      "id": "loopscale-evals/framework#1685",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.2861432,
@@ -853,7 +853,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-gateways#341",
+      "id": "loopscale-evals/gateways#341",
       "passed": true,
       "reason": "approved",
       "costUsd": 4.162889800000001,
@@ -889,7 +889,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-sdk#953",
+      "id": "loopscale-evals/sdk#953",
       "passed": false,
       "reason": "no time left for another agent pass: 44 of the sandbox's 60 minutes are gone, and the checks and the review need the rest",
       "costUsd": 2.06245,
@@ -919,7 +919,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit#1684",
+      "id": "loopscale-evals/framework#1684",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.8217404999999999,
@@ -960,7 +960,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-gateways#340",
+      "id": "loopscale-evals/gateways#340",
       "passed": false,
       "reason": "no time left for another agent pass: 32 of the sandbox's 60 minutes are gone, and the checks and the review need the rest",
       "costUsd": 2.6815621,
@@ -1012,7 +1012,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-sdk#939",
+      "id": "loopscale-evals/sdk#939",
       "passed": true,
       "reason": "approved",
       "costUsd": 3.4438429,
@@ -1042,7 +1042,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit#1683",
+      "id": "loopscale-evals/framework#1683",
       "passed": true,
       "reason": "approved",
       "costUsd": 0.5372264,
@@ -1072,7 +1072,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-gateways#339",
+      "id": "loopscale-evals/gateways#339",
       "passed": true,
       "reason": "approved",
       "costUsd": 3.8016514000000003,
@@ -1108,7 +1108,7 @@
       ]
     },
     {
-      "id": "usetheokit/theokit-sdk#938",
+      "id": "loopscale-evals/sdk#938",
       "passed": true,
       "reason": "approved",
       "costUsd": 1.8315491000000006,

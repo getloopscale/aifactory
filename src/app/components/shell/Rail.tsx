@@ -170,6 +170,7 @@ export function Rail({
         <Place id="floor" to="/floor" icon={Factory} label={t.floor.name} />
         <Place id="board" to="/work" icon={LayoutDashboard} label={t.places.board} />
         <Place id="plans" to="/plans" icon={ListChecks} label={t.places.plans} />
+        <Place id="dogfood" to="/dogfood" icon={FlaskConical} label={t.places.dogfood} />
         <Place id="code" to="/code" icon={Code} label={t.places.code} />
         <Rule />
         <Place
@@ -187,7 +188,6 @@ export function Rail({
           mark="wrong"
           count={wrong}
         />
-        <Place id="dogfood" to="/dogfood" icon={FlaskConical} label={t.places.dogfood} />
         <Place id="history" to="/history" icon={History} label={t.places.history} />
         <Place id="setup" to="/setup" icon={Settings2} label={t.places.setup} attention={setup} />
       </nav>
