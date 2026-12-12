@@ -53,7 +53,7 @@ export type StreamingOptions = { timeoutMs?: number; onStdoutLine: (line: string
 
 /**
  * A backend that can also hand over a command's output line by line while it runs. `SandboxBackend`
- * only returns it at the end (usetheokit/theokit-sdk#883), so a provider that can adds this, and a
+ * only returns it at the end, so a provider that can adds this, and a
  * caller asks `streams` before using it.
  */
 export type StreamingBackend = SandboxBackend & {

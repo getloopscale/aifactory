@@ -33,7 +33,7 @@ export default config()
  * runs them in this process. The worker runs the leases of a tick one after another, so one job per
  * tick. The lock is short (two minutes) and the `run-task` job extends it while a run is alive
  * (`ctx.extendLease`), so a worker that crashes frees its job in minutes, not after the longest
- * possible run (usetheokit/theokit#1132).
+ * possible run.
  *
  * Without `DATABASE_URL` there is no backend, and the server still starts and reports not ready.
  */

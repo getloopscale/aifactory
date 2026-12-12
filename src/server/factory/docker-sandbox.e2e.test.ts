@@ -125,7 +125,7 @@ describe('the docker sandbox', () => {
       `node -e "fetch('https://registry.npmjs.org/left-pad').then(r => console.log(r.status))"`,
     )
     expect(node.stdout.trim()).toBe('200')
-    const git = await sh('git ls-remote https://github.com/usetheokit/theokit-sdk.git HEAD')
+    const git = await sh('git ls-remote https://github.com/getloopscale/loopzero-sdk.git HEAD')
     expect(git.exitCode).toBe(0)
     expect(git.stdout).toMatch(/^[0-9a-f]{40}\tHEAD/)
   }, 120_000)

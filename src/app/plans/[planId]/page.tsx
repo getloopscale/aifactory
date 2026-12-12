@@ -32,8 +32,7 @@ const fromServer = (items: PlanItemView[]): Edit[] =>
 
 /**
  * One plan: the agent's draft to edit, and the buttons that turn it into issues. The folder is
- * `[planId]` and not `[id]` because two pages with the same dynamic folder name break the build
- * (usetheokit/theokit#1151).
+ * `[planId]` and not `[id]` because two pages with the same dynamic folder name break the build.
  */
 export default function PlanPage() {
   const { t } = useCopy()

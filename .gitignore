@@ -6,7 +6,7 @@ node_modules/
 # loopzero
 # `.loopzero/` holds the agent context you write AND what `loopzero build` generates. The context
 # (LOOPZERO.md, rules, personalities, skills, agents, commands, hooks.json) is versioned; build
-# output, agent memory, local overrides and MCP tokens stay out (usetheokit/theokit#1075).
+# output, agent memory, local overrides and MCP tokens stay out.
 .loopzero/*
 !.loopzero/LOOPZERO.md
 !.loopzero/rules/

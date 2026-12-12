@@ -355,7 +355,7 @@ describe('prioritising a task in the queue', () => {
 
 describe('an integration branch red for too long', () => {
   const BASE = {
-    repository: 'usetheokit/theokit',
+    repository: 'getloopscale/loopzero',
     branch: 'workspace',
     sha: '1234567890',
     checks: ['lint'],
@@ -373,7 +373,7 @@ describe('an integration branch red for too long', () => {
       action: 'fix_base',
       base: BASE,
       reason:
-        'the integration branch has been red for 3 hours on lint: its fix is filed on usetheokit/theokit as an issue for the factory, and the task keeps waiting for workspace to pass',
+        'the integration branch has been red for 3 hours on lint: its fix is filed on getloopscale/loopzero as an issue for the factory, and the task keeps waiting for workspace to pass',
     })
   })
 

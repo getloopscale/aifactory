@@ -411,7 +411,7 @@ reads that file, not a convention.
   repository within six hours and a queued task's issue names it, `queue_blocked` decides `prioritise`:
   `queue-facts.ts` reads, `queue-order.ts` decides, and `queue-apply.ts` moves only that task's pending
   `run-task` job ahead of the repository's other pending jobs, by `available_at` in `loopzero_jobs` (LoopZero has no
-  call for it, usetheokit/theokit#2117), and holds that repository's other pending jobs back until the fix is done (verified and reviewed, without waiting for its CI), fails, waits for an answer or is handed
+  call for it), and holds that repository's other pending jobs back until the fix is done (verified and reviewed, without waiting for its CI), fails, waits for an answer or is handed
   to a person (only a person moves it on from there, so the others do not wait on one). The failures of the same test on
   other tasks wait for the fix too (`isHeld`, over the exception and the reason of the failure the task is in now,
   however old) while it is on its way. The decision's head is the test and the fix's job (`headOf`), so a retried
@@ -546,8 +546,7 @@ reads that file, not a convention.
 - **A terminal is only for a stopped agent, and it pushes nothing.** `open_terminal` (`factory/transitions.ts`) is
   allowed where a stopped agent takes a message (`waiting`, `handoff`, `done`, `failed`). `factory/terminal-session.ts`
   starts the harness's own CLI (`interactive(sessionId)`) on the role's kept session in a sandbox built like a
-  conversation's, with the knowledge feed, under a pseudo-terminal (`TerminalBackend`, `terminals()` in `sandbox.ts`;
-  usetheokit/theokit-sdk#1614). A task has one open `terminal_session` row (a unique index), which is its one writer:
+  conversation's, with the knowledge feed, under a pseudo-terminal (`TerminalBackend`, `terminals()` in `sandbox.ts`). A task has one open `terminal_session` row (a unique index), which is its one writer:
   `run-task`, `resume-task` and `conversation` jobs wait in the queue while it is open (`deferJobWhileTerminal`) and
   `claimNext` takes no message. The session ends on a closed socket, 15 minutes without a key or two hours: the role's
   session is saved, the sandbox stopped and the row closed, its cost null. Nothing the terminal changed in the checkout

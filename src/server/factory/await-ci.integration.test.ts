@@ -526,8 +526,8 @@ describe('pollAwaitingIntegrations', () => {
   })
 
   it('puts the error of the job a required aggregate check depends on in the note', async () => {
-    const ci = 'https://github.com/usetheokit/theokit/actions/runs/500/job/1'
-    const types = 'https://github.com/usetheokit/theokit/actions/runs/500/job/2'
+    const ci = 'https://github.com/getloopscale/loopzero/actions/runs/500/job/1'
+    const types = 'https://github.com/getloopscale/loopzero/actions/runs/500/job/2'
     repo().required.set('workspace', ['CI'])
     reports(
       { name: 'CI', state: 'failure', detail: '', url: ci },

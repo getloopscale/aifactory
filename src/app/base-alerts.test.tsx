@@ -20,14 +20,14 @@ describe('the alert for a red integration branch at the top of the board', () =>
       <BaseAlerts
         now={new Date('2026-11-18T21:00:00Z')}
         tasks={[
-          held('usetheokit/theokit', '2026-11-18T16:00:00Z'),
-          held('usetheokit/theokit', '2026-11-18T20:00:00Z'),
+          held('getloopscale/loopzero', '2026-11-18T16:00:00Z'),
+          held('getloopscale/loopzero', '2026-11-18T20:00:00Z'),
         ]}
       />,
     )
 
     expect(screen.getByRole('alert').textContent).toBe(
-      'usetheokit/theokit: workspace has been red for 5h on CI, holding 2 delivered tasks.',
+      'getloopscale/loopzero: workspace has been red for 5h on CI, holding 2 delivered tasks.',
     )
   })
 

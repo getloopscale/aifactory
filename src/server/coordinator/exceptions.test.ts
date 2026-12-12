@@ -599,7 +599,7 @@ describe('the checks of failed checks that the handoff did not quote', () => {
 })
 
 describe('the red base a fix is filed for', () => {
-  const REPO = { fullName: 'usetheokit/theokit', integrationBranch: 'workspace' }
+  const REPO = { fullName: 'getloopscale/loopzero', integrationBranch: 'workspace' }
 
   it('names the repository, the branch, the commit and the checks of a hold', () => {
     const facts: TaskFacts = {
@@ -614,7 +614,7 @@ describe('the red base a fix is filed for', () => {
       repository: REPO,
     }
     expect(recognise(facts)[0].base).toEqual({
-      repository: 'usetheokit/theokit',
+      repository: 'getloopscale/loopzero',
       branch: 'workspace',
       sha: '1234567890',
       checks: ['CI'],
@@ -639,7 +639,7 @@ describe('the red base a fix is filed for', () => {
     expect(recognise(facts)[0]).toMatchObject({
       kind: 'base_red',
       base: {
-        repository: 'usetheokit/theokit',
+        repository: 'getloopscale/loopzero',
         branch: 'workspace',
         sha: 'base999',
         checks: ['quality'],

@@ -33,7 +33,7 @@ const green: CommitChecks = {
   statuses: 'none',
 }
 
-const REPO = 'usetheokit/ui'
+const REPO = 'getloopscale/loop-ui'
 const VERSION_MERGE = 'version-merge'
 /** The commits whose checks the publication step reads: the heads it may merge, and the promotion. */
 const CHECKED = ['version-head', 'second-head', 'promoted1', 'main-head']
@@ -137,7 +137,7 @@ async function seedTask(stage: 'done' | 'released', mergedSha: string | null = `
     .insert(task)
     .values({
       ingressId: i.id,
-      repository: 'usetheokit/ui',
+      repository: 'getloopscale/loop-ui',
       issueNumber: 100 + seeded,
       issueTitle: `issue ${seeded}`,
       stage,
@@ -153,13 +153,13 @@ async function waitingPublication() {
     taskId: released,
     kind: 'prerelease',
     tag: 'pre/101-abc1234',
-    url: 'https://github.com/usetheokit/ui/releases/tag/pre/101-abc1234',
+    url: 'https://github.com/getloopscale/loop-ui/releases/tag/pre/101-abc1234',
     sha: 'abc1234',
     actor: 'factory',
   })
   await getDb().insert(publication).values({
     taskId: released,
-    repository: 'usetheokit/ui',
+    repository: 'getloopscale/loop-ui',
     releaseBranch: 'main',
     promotedSha: 'promoted1',
     actor: 'human',
@@ -180,7 +180,7 @@ const versionPr = (fields: Partial<FakePullRequest> = {}) =>
   })
 const published = (tag: string): PublishedRelease => ({
   tag,
-  url: `https://github.com/usetheokit/ui/releases/tag/${encodeURIComponent(tag)}`,
+  url: `https://github.com/getloopscale/loop-ui/releases/tag/${encodeURIComponent(tag)}`,
   publishedAt: new Date('2026-11-11T12:30:00Z'),
 })
 const row = async () => (await getDb().select().from(publication))[0]
@@ -537,7 +537,7 @@ describe('publishing a changesets release', () => {
       resolvedSha: 'resolved1',
       mergeSha: 'promoted1',
       tag: '@getloopscale/loopzero-ui@1.13.0',
-      url: 'https://github.com/usetheokit/ui/releases/tag/%40getloopscale%2Floopzero-ui%401.13.0',
+      url: 'https://github.com/getloopscale/loop-ui/releases/tag/%40getloopscale%2Floopzero-ui%401.13.0',
     })
     expect(await getDb().select().from(delivery).where(eq(delivery.taskId, carried))).toEqual([])
   })
@@ -795,7 +795,7 @@ describe('publishing a changesets release', () => {
     await waitingPublication()
     api.fail(
       'findPullRequest',
-      new Error('GitHub answered 502 listing pull requests of usetheokit/ui'),
+      new Error('GitHub answered 502 listing pull requests of getloopscale/loop-ui'),
     )
 
     const result = await pollPublications(deps())
@@ -816,7 +816,7 @@ describe('publishing a tag the factory pushed', () => {
     status: 'completed',
     conclusion: 'success',
     headSha: 'promoted1',
-    url: 'https://github.com/usetheokit/ui/actions/runs/1',
+    url: 'https://github.com/getloopscale/loop-ui/actions/runs/1',
     ...over,
   })
   /** The task a tag release was asked for, with the publication that waits for the workflow of its tag. */
@@ -832,7 +832,7 @@ describe('publishing a tag the factory pushed', () => {
         actor: 'human',
         kind: 'tag',
         tag: TAG,
-        tagUrl: `https://github.com/usetheokit/ui/releases/tag/${TAG}`,
+        tagUrl: `https://github.com/getloopscale/loop-ui/releases/tag/${TAG}`,
         startedAt: STARTED,
       })
     return id
@@ -997,7 +997,7 @@ describe('a publication whose release run finished without a Version Packages pu
     await getDb().update(task).set({ resolvedSha: 'res0001' }).where(eq(task.id, anchor))
     await getDb().insert(publication).values({
       taskId: anchor,
-      repository: 'usetheokit/ui',
+      repository: 'getloopscale/loop-ui',
       releaseBranch: 'main',
       promotedSha: 'promoted1',
       actor: 'human',
@@ -1220,16 +1220,16 @@ describe('a version branch the release workflow pushed without a pull request', 
 describe('merging the back-merge after a changesets release', () => {
   const backMerge = (fields: Partial<OpenPullRequest> = {}): OpenPullRequest => ({
     number: 1738,
-    url: 'https://github.com/usetheokit/ui/pull/1738',
+    url: 'https://github.com/getloopscale/loop-ui/pull/1738',
     headSha: 'main-head',
     headRef: 'main',
-    headRepo: 'usetheokit/ui',
+    headRepo: 'getloopscale/loop-ui',
     baseRef: 'workspace',
     draft: false,
     ...fields,
   })
   async function publishedRelease() {
-    await getDb().insert(repository).values({ fullName: 'usetheokit/ui', enabled: true })
+    await getDb().insert(repository).values({ fullName: 'getloopscale/loop-ui', enabled: true })
     await waitingPublication()
     await getDb().update(publication).set({ status: 'published', versionPullRequest: 180 })
   }
@@ -1242,7 +1242,7 @@ describe('merging the back-merge after a changesets release', () => {
 
     expect(asked()).toContain('main -> workspace')
     expect(merges()).toEqual([{ number: 1738, sha: 'main-head', merge: { method: 'merge' } }])
-    expect(result.backMerged).toEqual(['usetheokit/ui#1738'])
+    expect(result.backMerged).toEqual(['getloopscale/loop-ui#1738'])
   })
 
   it('looks for it in the integration branch the owner chose', async () => {
@@ -1275,10 +1275,10 @@ describe('merging the back-merge after a changesets release', () => {
     expect(merges()).toEqual([])
 
     checks(green)
-    expect((await pollPublications(deps())).backMerged).toEqual(['usetheokit/ui#1738'])
+    expect((await pollPublications(deps())).backMerged).toEqual(['getloopscale/loop-ui#1738'])
   })
 
-  // usetheokit/theokit-sdk#1248 waited from 04:31 on, as a Dependabot run had failed on the head of main and
+  // getloopscale/loopzero-sdk#1248 waited from 04:31 on, as a Dependabot run had failed on the head of main and
   // workspace, which runs no CI, would never report anything else (2026-11-19).
   for (const [what, seen] of [
     [
@@ -1295,7 +1295,7 @@ describe('merging the back-merge after a changesets release', () => {
       open(backMerge())
       checks(seen)
 
-      expect((await pollPublications(deps())).backMerged).toEqual(['usetheokit/ui#1738'])
+      expect((await pollPublications(deps())).backMerged).toEqual(['getloopscale/loop-ui#1738'])
     })
   }
 
@@ -1311,7 +1311,7 @@ describe('merging the back-merge after a changesets release', () => {
       statuses: 'none',
     })
 
-    expect((await pollPublications(deps())).backMerged).toEqual(['usetheokit/ui#1738'])
+    expect((await pollPublications(deps())).backMerged).toEqual(['getloopscale/loop-ui#1738'])
   })
 
   it('leaves it open while a required check of the integration branch fails', async () => {
@@ -1332,7 +1332,10 @@ describe('merging the back-merge after a changesets release', () => {
 
   describe('that conflicts with the integration branch', () => {
     const findings = () =>
-      getDb().select().from(finding).where(eq(finding.key, 'stalled:back_merge:usetheokit/ui'))
+      getDb()
+        .select()
+        .from(finding)
+        .where(eq(finding.key, 'stalled:back_merge:getloopscale/loop-ui'))
 
     it('records it as a finding the panel shows, once, and merges nothing', async () => {
       await publishedRelease()
@@ -1342,14 +1345,14 @@ describe('merging the back-merge after a changesets release', () => {
       await pollPublications(deps())
 
       expect(merges()).toEqual([])
-      expect(first.backMergeConflicts).toEqual(['usetheokit/ui#1738'])
+      expect(first.backMergeConflicts).toEqual(['getloopscale/loop-ui#1738'])
       const [found, ...more] = await findings()
       expect(more).toEqual([])
       expect(found).toMatchObject({
         kind: 'stalled',
         subject: 'back_merge',
         taskId: null,
-        ref: 'https://github.com/usetheokit/ui/pull/1738',
+        ref: 'https://github.com/getloopscale/loop-ui/pull/1738',
         resolvedAt: null,
       })
       expect(found.detail).toMatch(/#1738 from main into workspace conflicts with workspace/)
@@ -1361,7 +1364,7 @@ describe('merging the back-merge after a changesets release', () => {
       await pollPublications(deps())
 
       repo().pullRequest({ ...backMerge(), mergeableState: undefined })
-      expect((await pollPublications(deps())).backMerged).toEqual(['usetheokit/ui#1738'])
+      expect((await pollPublications(deps())).backMerged).toEqual(['getloopscale/loop-ui#1738'])
 
       const [found] = await findings()
       expect(found.resolvedAt).not.toBeNull()
@@ -1397,11 +1400,11 @@ describe('merging the back-merge after a changesets release', () => {
     await publishedRelease()
     api.fail(
       'openPullRequestsBetween',
-      new Error('GitHub answered 502 listing pull requests of usetheokit/ui'),
+      new Error('GitHub answered 502 listing pull requests of getloopscale/loop-ui'),
     )
 
     const result = await pollPublications(deps())
 
-    expect(result.errors).toEqual([expect.stringMatching(/usetheokit\/ui: .*502/)])
+    expect(result.errors).toEqual([expect.stringMatching(/getloopscale\/loop-ui: .*502/)])
   })
 })

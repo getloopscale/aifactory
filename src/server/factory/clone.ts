@@ -15,8 +15,8 @@ export const CLONE_ATTEMPTS = 3
 /**
  * `provisionRepo` with a timeout of its own and another try after a failed clone. The SDK's provisioner
  * runs every command with the backend's default timeout (ten minutes here, which agent commands need)
- * and never tries again, so a clone that stalls holds the sandbox for ten minutes and fails the task
- * (usetheokit/theokit-sdk#884). A failure after the clone (the branch is missing) is not retried.
+ * and never tries again, so a clone that stalls holds the sandbox for ten minutes and fails the task.
+ * A failure after the clone (the branch is missing) is not retried.
  */
 export async function cloneRepository(
   backend: SandboxBackend,
