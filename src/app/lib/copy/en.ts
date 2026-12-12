@@ -1670,16 +1670,59 @@ export const en = {
     intro:
       'After every release, agents use the factory on staging the way an owner would. What two of them see becomes an issue.',
     rounds: 'Rounds',
-    journeys: 'Journeys',
-    findings: 'Findings',
     empty: 'No round has run yet.',
     off: 'Dogfooding is off (FACTORY_DOGFOOD_MODE), so no round starts.',
     noStaging: 'No staging panel is set (FACTORY_DOGFOOD_STAGING_URL), so no round starts.',
-    noFindings: 'Nothing was found in this round.',
     mustSee: 'Must see',
     seen: 'Seen',
     expected: 'Expected',
-    skipped: (tags: string) => `Also covers ${tags}, released while an earlier round ran.`,
+    journey: 'Journey',
+    steps: 'Steps',
+    evidence: 'Evidence',
+    evidenceCount: (pieces: number, shots: number) =>
+      pieces === 0
+        ? 'no evidence'
+        : `${pieces} ${pieces === 1 ? 'piece' : 'pieces'} of evidence · ${shots} ${shots === 1 ? 'screenshot' : 'screenshots'}`,
+    noEvidence: 'No evidence was kept for this item.',
+    notRunYet: 'This journey has not run yet, so there is nothing to show.',
+    did: 'Did',
+    page: 'Page',
+    firstPass: 'The agent that went through it',
+    secondPass: 'The second agent, repeating it',
+    openShot: 'Open the screenshot at full size',
+    shotOf: (saw: string) => `Screenshot: ${saw}`,
+    close: 'Close the details',
+    detailsOf: (title: string) => `Details of ${title}`,
+    issue: (n: number) => `Issue #${n}`,
+    boardOf: (tag: string) => `Round of ${tag}`,
+    summary: (r: {
+      tag: string
+      mode: string
+      state: string
+      started: string
+      ended: number
+      journeys: number
+      findings: number
+    }) =>
+      `${r.tag} · ${r.mode} · ${r.state} · started ${r.started} · ${r.ended} of ${r.journeys} journeys ended · ${r.findings} ${r.findings === 1 ? 'finding' : 'findings'}`,
+    lanes: {
+      planned: 'Planned',
+      running: 'Running',
+      passed: 'Passed',
+      failed: 'Failed',
+      findings: 'Findings',
+      issues: 'Reproduced',
+    } as Record<string, string>,
+    laneAbout: {
+      planned: 'Journeys waiting for their turn',
+      running: 'An agent is using staging',
+      passed: 'Ended as the user must see',
+      failed: 'Did not end as it must, or was not seen',
+      findings: 'Seen once, a second agent repeats it',
+      issues: 'An issue, or held for you in trial',
+    } as Record<string, string>,
+    skipped: (tags: string[]) =>
+      `Also covers ${tags.slice(0, 3).join(', ')}${tags.length > 3 ? ` and ${tags.length - 3} more` : ''}, released while an earlier round ran.`,
     modes: { off: 'Off', trial: 'Trial', auto: 'Auto' } as Record<string, string>,
     roundStates: {
       running: 'Running',

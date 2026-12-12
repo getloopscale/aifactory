@@ -2,8 +2,8 @@
 #
 # pnpm 10 refuses to run a dependency's install script unless it is approved here,
 # and it stopped reading the `pnpm` field in package.json — where this list used to
-# live, silently doing nothing while every install printed a warning about it
-# (usetheokit/theokit#397). Without these entries, `pnpm install` ends in
+# live, silently doing nothing while every install printed a warning about it.
+# Without these entries, `pnpm install` ends in
 # ERR_PNPM_IGNORED_BUILDS with esbuild and node-pty unbuilt.
 #
 # Each entry is a decision, not boilerplate: an install script runs arbitrary code
@@ -19,7 +19,7 @@ allowBuilds:
   # An earlier version of this comment said it was "reached through @getloopscale/loopzero-agents";
   # that package declares no pty dependency, so the line is corrected rather than
   # deleted — a wrong reason for a right entry is what sent the last reader looking
-  # in the wrong place (usetheokit/theokit#25).
+  # in the wrong place.
   node-pty: true
   # Present only if you add them; harmless entries otherwise, and here so the
   # decision is already made the day you do.

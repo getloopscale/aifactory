@@ -361,13 +361,13 @@ describe('withChangesetCheck', () => {
 })
 
 describe('pickBackMerge', () => {
-  const branches = { repo: 'usetheokit/theokit', release: 'main', integration: 'workspace' }
+  const branches = { repo: 'getloopscale/loopzero', release: 'main', integration: 'workspace' }
   const backMerge = {
     number: 1738,
-    url: 'https://github.com/usetheokit/theokit/pull/1738',
+    url: 'https://github.com/getloopscale/loopzero/pull/1738',
     headSha: 'main-head',
     headRef: 'main',
-    headRepo: 'usetheokit/theokit',
+    headRepo: 'getloopscale/loopzero',
     baseRef: 'workspace',
     draft: false,
   }

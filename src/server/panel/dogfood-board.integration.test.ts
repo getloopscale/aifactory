@@ -45,7 +45,11 @@ describe('the dogfooding board', () => {
 
   it('lists the rounds of the repository newest first, each with its own journeys and findings', async () => {
     const first = await round('o/factory', 'v1.0.0')
-    await endJourney(getDb(), first, 'release', { passed: false, observed: 'no tag' })
+    await endJourney(getDb(), first, 'release', {
+      passed: false,
+      observed: 'no tag',
+      evidence: [{ kind: 'step', by: 'journey:release', saw: 'No tag.', shotId: 5 }],
+    })
     await reportFinding(getDb(), first, {
       source: 'release',
       title: 'The tag is missing',
@@ -65,11 +69,44 @@ describe('the dogfooding board', () => {
       [first, 'v1.0.0', 'found'],
     ])
     expect(board.rounds[1].journeys).toEqual([
-      { journey: 'release', state: 'failed', oracle: 'A tag appears.', observed: 'no tag' },
-      { journey: 'send-work-back', state: 'planned', oracle: 'It runs again.', observed: null },
+      {
+        journey: 'release',
+        title: 'Release what was delivered',
+        state: 'failed',
+        oracle: 'A tag appears.',
+        observed: 'no tag',
+        steps: [
+          'Open a delivered task whose repository has work waiting for a release.',
+          'Ask for a release from the panel.',
+          'Follow it until the task is released.',
+        ],
+        evidence: [
+          { kind: 'step', by: 'journey:release', did: null, saw: 'No tag.', url: null, shotId: 5 },
+        ],
+      },
+      {
+        journey: 'send-work-back',
+        title: 'Send work back with a note',
+        state: 'planned',
+        oracle: 'It runs again.',
+        observed: null,
+        steps: [
+          'Open a delivered task in the panel.',
+          'Ask for changes with a note that names one concrete change.',
+          'Follow the task until it stops moving.',
+        ],
+        evidence: [],
+      },
     ])
     expect(board.rounds[1].findings).toMatchObject([
-      { source: 'release', title: 'The tag is missing', severity: 'high', state: 'found' },
+      {
+        source: 'release',
+        title: 'The tag is missing',
+        severity: 'high',
+        state: 'found',
+        steps: '1. Ask.',
+        evidence: [],
+      },
     ])
     expect(board.rounds[0].findings).toEqual([])
   })

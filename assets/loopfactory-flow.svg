@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 200" width="1000" height="200" role="img" aria-label="LoopFactory flow: an issue labelled factory runs in an isolated sandbox, a coding agent works on it, checks must pass on the pushed commit and an independent reviewer must approve before the pull request opens; up to three rework attempts">
+<style>.b{fill:#f6f8fa;stroke:#d0d7de}.t{fill:#1f2328;font:600 16px -apple-system,Segoe UI,Helvetica,Arial,sans-serif}.s{fill:#59636e;font:12px -apple-system,Segoe UI,Helvetica,Arial,sans-serif}.a{stroke:#8c959f;stroke-width:2;fill:none}.h{fill:#8c959f}.r{stroke:#0969da;stroke-width:2;fill:none;stroke-dasharray:6 5}.rt{fill:#0969da;font:13px -apple-system,Segoe UI,Helvetica,Arial,sans-serif}.k{fill:#dafbe1;stroke:#1a7f37}@media (prefers-color-scheme:dark){.b{fill:#161b22;stroke:#3d444d}.t{fill:#f0f6fc}.s{fill:#9198a1}.a{stroke:#656c76}.h{fill:#656c76}.r{stroke:#4493f8}.rt{fill:#4493f8}.k{fill:#12261e;stroke:#3fb950}}</style>
+<rect class="b" x="20" y="40" width="140" height="76" rx="10"/>
+<text class="t" x="90" y="72" text-anchor="middle">Issue</text>
+<text class="s" x="90" y="94" text-anchor="middle">labelled factory</text>
+<path class="a" d="M164 78.0 L174 78.0"/><path class="h" d="M180 78.0 l-8 -5 v10 z"/>
+<rect class="b" x="184" y="40" width="140" height="76" rx="10"/>
+<text class="t" x="254" y="72" text-anchor="middle">Sandbox</text>
+<text class="s" x="254" y="94" text-anchor="middle">isolated, per task</text>
+<path class="a" d="M328 78.0 L338 78.0"/><path class="h" d="M344 78.0 l-8 -5 v10 z"/>
+<rect class="b" x="348" y="40" width="140" height="76" rx="10"/>
+<text class="t" x="418" y="72" text-anchor="middle">Agent</text>
+<text class="s" x="418" y="94" text-anchor="middle">Claude Code or Codex</text>
+<path class="a" d="M492 78.0 L502 78.0"/><path class="h" d="M508 78.0 l-8 -5 v10 z"/>
+<rect class="b" x="512" y="40" width="140" height="76" rx="10"/>
+<text class="t" x="582" y="72" text-anchor="middle">Checks</text>
+<text class="s" x="582" y="94" text-anchor="middle">green on the commit</text>
+<path class="a" d="M656 78.0 L666 78.0"/><path class="h" d="M672 78.0 l-8 -5 v10 z"/>
+<rect class="b" x="676" y="40" width="140" height="76" rx="10"/>
+<text class="t" x="746" y="72" text-anchor="middle">Review</text>
+<text class="s" x="746" y="94" text-anchor="middle">independent review</text>
+<path class="a" d="M820 78.0 L830 78.0"/><path class="h" d="M836 78.0 l-8 -5 v10 z"/>
+<rect class="k" x="840" y="40" width="140" height="76" rx="10"/>
+<text class="t" x="910" y="72" text-anchor="middle">Pull request</text>
+<text class="s" x="910" y="94" text-anchor="middle">opened only then</text>
+<path class="r" d="M746 120 C746 176 418 176 418 126"/><path fill="currentColor" class="h" d="M418 120 l-5 9 h10 z"/>
+<text class="rt" x="582" y="178" text-anchor="middle">up to three rework attempts in the same agent session</text>
+</svg>

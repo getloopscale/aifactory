@@ -8,8 +8,10 @@ type SandboxBackend = IsolatedSandbox['backend']
 import {
   agentWith,
   BROWSER,
+  collectShots,
   passEgress,
   prepareBrowser,
+  SHOTS_DIR,
   stagingCookie,
   WORK_DIR,
   type SessionDeps,
@@ -144,13 +146,76 @@ describe('the browser a pass starts', () => {
   })
 })
 
+describe('the screenshots a pass leaves', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])
+  const sandbox = (listed: string, files: Record<string, Buffer>) => {
+    const commands: string[] = []
+    const backend = {
+      execute: async (command: string) => {
+        commands.push(command)
+        return { stdout: listed, stderr: '', exitCode: 0 }
+      },
+      downloadFile: async (path: string) => {
+        const bytes = files[path]
+        if (!bytes) throw new Error(`no such file ${path}`)
+        return bytes
+      },
+    } as unknown as Parameters<typeof collectShots>[0]
+    return { backend, commands }
+  }
+
+  it('reads each PNG of the directory by the file API, in the order of their names', async () => {
+    const { backend, commands } = sandbox('02-b.png\n01-a.png\n', {
+      [`${SHOTS_DIR}/01-a.png`]: PNG,
+      [`${SHOTS_DIR}/02-b.png`]: PNG,
+    })
+
+    const shots = await collectShots(backend)
+
+    expect(shots.map((s) => s.name)).toEqual(['01-a.png', '02-b.png'])
+    expect(shots[0].png.equals(PNG)).toBe(true)
+    expect(commands[0]).toContain(`ls -1 ${SHOTS_DIR}`)
+  })
+
+  it('reads nothing a name could reach outside the directory', async () => {
+    const { backend } = sandbox('../secret.png\nnotes.txt\na b.png\n$(id).png\n', {})
+
+    expect(await collectShots(backend)).toEqual([])
+  })
+
+  it('keeps at most twelve', async () => {
+    const names = Array.from({ length: 20 }, (_, at) => `${String(at).padStart(2, '0')}.png`)
+    const files = Object.fromEntries(names.map((name) => [`${SHOTS_DIR}/${name}`, PNG]))
+    const { backend } = sandbox(names.join('\n'), files)
+
+    expect(await collectShots(backend)).toHaveLength(12)
+  })
+
+  it('leaves out a file that cannot be read and keeps the rest', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { backend } = sandbox('01.png\n02.png\n', { [`${SHOTS_DIR}/02.png`]: PNG })
+
+    expect((await collectShots(backend)).map((s) => s.name)).toEqual(['02.png'])
+    expect(logged).toHaveBeenCalledOnce()
+    logged.mockRestore()
+  })
+
+  it('reads none from a sandbox with no file API', async () => {
+    const backend = {
+      execute: async () => ({ stdout: '01.png', stderr: '', exitCode: 0 }),
+    } as unknown as Parameters<typeof collectShots>[0]
+
+    expect(await collectShots(backend)).toEqual([])
+  })
+})
+
 describe('one agent pass', () => {
   it('runs in a browser sandbox of its own, in an empty directory, and stops it', async () => {
     const { deps, specs, commands, inputs, stops } = world()
 
     const run = await agentWith(deps, ACCESS)('Do the journey.', 'journey:release')
 
-    expect(run).toEqual({ ok: true, answer: '{"passed":true,"observed":"fine"}' })
+    expect(run).toEqual({ ok: true, answer: '{"passed":true,"observed":"fine"}', shots: [] })
     expect(specs).toHaveLength(1)
     expect(specs[0]).toMatchObject({
       image: 'browser',
@@ -184,7 +249,11 @@ describe('one agent pass', () => {
     async (_name, result, reason) => {
       const { deps, stops } = world(result as Partial<HarnessResult>)
 
-      expect(await agentWith(deps, ACCESS)('p', 'explorer')).toEqual({ ok: false, reason })
+      expect(await agentWith(deps, ACCESS)('p', 'explorer')).toEqual({
+        ok: false,
+        reason,
+        ...('quota' in result ? {} : { shots: [] }),
+      })
       expect(stops()).toBe(1)
     },
   )

@@ -4,7 +4,16 @@ import { e2bSandboxProvider } from '../factory/e2b-sandbox'
 import { createIsolatedSandbox, type IsolatedSandbox } from '../factory/sandbox'
 
 import { stagingFromEnv } from './deps'
-import { BROWSER, WORK_DIR, passEgress, prepareBrowser, stagingCookie } from './session'
+import { isPng } from './evidence'
+import {
+  BROWSER,
+  SHOTS_DIR,
+  WORK_DIR,
+  collectShots,
+  passEgress,
+  prepareBrowser,
+  stagingCookie,
+} from './session'
 
 // Runs a real E2B sandbox against the real staging panel: needs E2B_API_KEY, the browser template, and
 // FACTORY_DOGFOOD_STAGING_URL with FACTORY_DOGFOOD_STAGING_TOKEN. It proves what the unit tests cannot: that
@@ -74,4 +83,17 @@ describe.skipIf(!staging)('a dogfooding pass on the real staging', () => {
 
     expect(out.stdout.trim()).not.toBe('200')
   })
+
+  it('hands back the screenshot the browser saved of a staging page', async () => {
+    const saved = await sh(
+      `${BROWSER} --headless --hide-scrollbars --window-size=1280,800 --screenshot=${SHOTS_DIR}/01-work.png ${url('/work')}`,
+      120_000,
+    )
+    expect(saved.exitCode).toBe(0)
+
+    const shots = await collectShots(sandbox.backend)
+
+    expect(shots.map((shot) => shot.name)).toEqual(['01-work.png'])
+    expect(isPng(shots[0].png)).toBe(true)
+  }, 180_000)
 })

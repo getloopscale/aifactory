@@ -14,20 +14,20 @@ describe('the issues an issue says it is blocked by', () => {
     const body = [
       '**Area**: Channels',
       '',
-      'Blocked by usetheokit/theokit-gateways#337, usetheokit/theokit-gateways#338, #1587; consume the release that ships it.',
+      'Blocked by getloopscale/loopzero-gateways#337, getloopscale/loopzero-gateways#338, #1587; consume the release that ships it.',
       '',
-      'See usetheokit/theokit#12 for context.',
+      'See getloopscale/loopzero#12 for context.',
     ].join('\n')
 
-    expect(declaredBlockers(body, 'usetheokit/theokit')).toEqual([
-      { repository: 'usetheokit/theokit-gateways', number: 337 },
-      { repository: 'usetheokit/theokit-gateways', number: 338 },
-      { repository: 'usetheokit/theokit', number: 1587 },
+    expect(declaredBlockers(body, 'getloopscale/loopzero')).toEqual([
+      { repository: 'getloopscale/loopzero-gateways', number: 337 },
+      { repository: 'getloopscale/loopzero-gateways', number: 338 },
+      { repository: 'getloopscale/loopzero', number: 1587 },
     ])
   })
 
   it('finds none in an issue that declares none, even when it links other issues', () => {
-    expect(declaredBlockers('Related: usetheokit/theokit#12 and #13.', 'o/r')).toEqual([])
+    expect(declaredBlockers('Related: getloopscale/loopzero#12 and #13.', 'o/r')).toEqual([])
   })
 
   it('reads the declaration in any case and with markdown emphasis around it', () => {

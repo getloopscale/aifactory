@@ -24,7 +24,7 @@ const isWithdrawal = (intent: RoutedIntent): intent is Withdrawal => intent.kind
  * may belong to a run going on, which is left alone and stops at its next stage (`enterRunStage`), as `resume-queue.ts`
  * leaves it. A failed job is already over. A `merge-task` job finds its task no longer
  * in `merge` and does nothing, and a `resume-task` would take a waiting task back into a run, so both go too.
- * SQL on the backend's table because `JobBackend` cannot cancel a job yet (usetheokit/theokit#2118).
+ * SQL on the backend's table because `JobBackend` cannot cancel a job yet.
  */
 const deleteQueuedJobs = (tx: Database, taskId: number) =>
   tx.execute(

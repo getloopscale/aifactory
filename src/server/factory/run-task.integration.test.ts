@@ -7015,7 +7015,7 @@ describe('release', () => {
 
   it('releases as its own when the only changesets added name no package, and records no publication', async () => {
     const id = await delivered()
-    // usetheokit/theokit on 2026-11-13: twelve empty changesets for a private app reached the release branch.
+    // getloopscale/loopzero on 2026-11-13: twelve empty changesets for a private app reached the release branch.
     const empty = ['.changeset/loopcode-a.md', '.changeset/loopcode-b.md']
     changesetsMonorepo(['apps/loopbot/src/a.ts'])
     onDevelop({

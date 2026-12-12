@@ -87,11 +87,11 @@ revisor Claude Code (Sonnet, esforço médio), como estava escolhido no painel:
 
 | Caso                                      | Resultado | Custo dos agentes | Duração  | Tentativas |
 | ----------------------------------------- | --------- | ----------------- | -------- | ---------- |
-| `usetheokit/theokit-plugins#235`          | aprovado  | US$ 0,57          | 6,7 min  | 1          |
+| `loopscale-evals/plugins#235`             | aprovado  | US$ 0,57          | 6,7 min  | 1          |
 | `paulohenriquevn/aifactory-playground#61` | aprovado  | US$ 0,09          | 0,4 min  | 1          |
-| `usetheokit/theokit-gateways#348`         | aprovado  | US$ 0,65          | 24,9 min | 2          |
-| `usetheokit/theokit-sdk#975`              | aprovado  | US$ 0,33          | 10,9 min | 1          |
-| `usetheokit/theokit#1685`                 | aprovado  | US$ 0,10          | 2,8 min  | 1          |
+| `loopscale-evals/gateways#348`            | aprovado  | US$ 0,65          | 24,9 min | 2          |
+| `loopscale-evals/sdk#975`                 | aprovado  | US$ 0,33          | 10,9 min | 1          |
+| `loopscale-evals/framework#1685`          | aprovado  | US$ 0,10          | 2,8 min  | 1          |
 
 Cinco de cinco passaram. A rodada levou 32 minutos de relógio, dois casos por vez, e custou US$ 1,98: US$ 1,73
 dos agentes e US$ 0,25 de sandbox. O custo dos agentes é o que o Claude Code informa (`total_cost_usd`), que

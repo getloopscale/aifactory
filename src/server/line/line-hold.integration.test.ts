@@ -154,7 +154,7 @@ describe('a stopped line', () => {
 })
 
 describe('a stopped line whose scope is fix first', () => {
-  // A red promotion held every run of usetheokit/theokit and loopzero-sdk for hours while their fixes waited for
+  // A red promotion held every run of getloopscale/loopzero and loopzero-sdk for hours while their fixes waited for
   // the promotion's CI, so the factory finished almost nothing (2026-11-19). The owner's flow integrates fast and
   // fixes the promotion on its way to develop.
   beforeEach(() => vi.stubEnv('FACTORY_LINE_STOP_SCOPE', 'fix_first'))

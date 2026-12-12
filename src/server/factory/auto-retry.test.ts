@@ -51,7 +51,7 @@ describe('when a failed task runs again on its own', () => {
 
 describe('when a finished task whose pull request conflicts with its base runs again on its own', () => {
   const conflict =
-    'GitHub answered 405 merging usetheokit/theokit#1475: {"message":"Pull Request has merge conflicts","status":"405"}'
+    'GitHub answered 405 merging getloopscale/loopzero#1475: {"message":"Pull Request has merge conflicts","status":"405"}'
 
   it('runs again a task GitHub refused to merge because the pull request conflicts with its base', () => {
     expect(rerunsAfterConflict(conflict, 0)).toBe(true)

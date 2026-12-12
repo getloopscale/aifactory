@@ -13,11 +13,11 @@ afterEach(() => {
 })
 
 const line = (over: Partial<StoppedLine> = {}): StoppedLine => ({
-  repository: 'usetheokit/theokit',
+  repository: 'getloopscale/loopzero',
   cause: 'promotion_red',
   surface: 'workspace -> develop',
   issueNumber: 2400,
-  issueUrl: 'https://github.com/usetheokit/theokit/issues/2400',
+  issueUrl: 'https://github.com/getloopscale/loopzero/issues/2400',
   status: 'open',
   attempts: 1,
   since: '2026-11-19T10:00:00Z',
@@ -32,10 +32,10 @@ describe('the alert for a stopped line at the top of the board', () => {
     render(<LineAlerts now={NOW} lines={[line()]} />)
 
     expect(screen.getByRole('alert').textContent).toBe(
-      'usetheokit/theokit: the line has been stopped for 2h, workspace -> develop is red. Nothing else runs or integrates there until it is green. Fix #2400',
+      'getloopscale/loopzero: the line has been stopped for 2h, workspace -> develop is red. Nothing else runs or integrates there until it is green. Fix #2400',
     )
     expect(screen.getByRole('link').getAttribute('href')).toBe(
-      'https://github.com/usetheokit/theokit/issues/2400',
+      'https://github.com/getloopscale/loopzero/issues/2400',
     )
   })
 
@@ -69,7 +69,7 @@ describe('the alert for a stopped line at the top of the board', () => {
     render(<LineAlerts now={NOW} lines={[line({ scope: 'fix_first' })]} />)
 
     expect(screen.getByRole('alert').textContent).toBe(
-      'usetheokit/theokit: the line has been stopped for 2h, workspace -> develop is red. Its fix goes first; everything else keeps running. Fix #2400',
+      'getloopscale/loopzero: the line has been stopped for 2h, workspace -> develop is red. Its fix goes first; everything else keeps running. Fix #2400',
     )
   })
 

@@ -1340,8 +1340,8 @@ describe('health', () => {
             id: 6,
             kind: 'stalled',
             subject: 'queue',
-            ref: 'usetheokit/theokit',
-            detail: '58 queued runs of usetheokit/theokit, none started for 70 minutes',
+            ref: 'getloopscale/loopzero',
+            detail: '58 queued runs of getloopscale/loopzero, none started for 70 minutes',
           }),
         ],
       }),
@@ -1355,7 +1355,7 @@ describe('health', () => {
     await waitFor(() =>
       expect(screen.getByText('Queued runs of a repository are not starting')).toBeDefined(),
     )
-    expect(screen.getByText(/58 queued runs of usetheokit\/theokit/)).toBeDefined()
+    expect(screen.getByText(/58 queued runs of getloopscale\/loopzero/)).toBeDefined()
     expect(screen.queryByRole('button')).toBeNull()
   })
 

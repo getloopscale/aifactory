@@ -7,6 +7,8 @@ import {
   type IsolatedSandboxProvider,
 } from '../factory/sandbox'
 
+import { SHOT_NAME } from './answer'
+import { SHOTS_MAX, type Shot } from './evidence'
 import type { AgentRun } from './runner'
 
 type SandboxBackend = IsolatedSandbox['backend']
@@ -23,6 +25,8 @@ type SandboxBackend = IsolatedSandbox['backend']
 export const WORK_DIR = '/tmp/dogfood'
 /** The browser the agent starts: Chromium with the flags it needs behind the sandbox's firewall. */
 export const BROWSER = `${WORK_DIR}/chromium`
+/** Where the agent leaves the screenshots it keeps as evidence. */
+export const SHOTS_DIR = `${WORK_DIR}/shots`
 const PASS_MS = 45 * 60_000
 const LOGIN_MS = 15_000
 
@@ -86,13 +90,47 @@ export async function prepareBrowser(backend: SandboxBackend, stagingUrl: string
   ].join('\n')
   const encoded = Buffer.from(script).toString('base64')
   const made = await backend.execute(
-    `mkdir -p ${WORK_DIR} && echo ${encoded} | base64 -d > ${BROWSER} && chmod +x ${BROWSER} && getent ahostsv4 ${host} > /dev/null`,
+    `mkdir -p ${SHOTS_DIR} && echo ${encoded} | base64 -d > ${BROWSER} && chmod +x ${BROWSER} && getent ahostsv4 ${host} > /dev/null`,
   )
   if (made.exitCode !== 0) {
     throw new Error(
       `the browser could not be prepared (exit ${made.exitCode}): ${host} may have no address in the sandbox`,
     )
   }
+}
+
+type Downloads = SandboxBackend & { downloadFile(path: string): Promise<Buffer> }
+
+/**
+ * The screenshots the agent left in `SHOTS_DIR`, read through the provider's file API. Evidence is worth
+ * keeping but never worth a pass: a directory that cannot be listed or a file that cannot be read is logged and
+ * left out, and the answer of the agent stands.
+ */
+export async function collectShots(backend: SandboxBackend): Promise<Shot[]> {
+  const download = (backend as Partial<Downloads>).downloadFile
+  if (typeof download !== 'function') return []
+  const listed = await backend.execute(`ls -1 ${SHOTS_DIR} 2>/dev/null | head -n 100`)
+  const names = (listed.stdout ?? '')
+    .split('\n')
+    .map((name) => name.trim())
+    .filter((name) => SHOT_NAME.test(name))
+    .sort()
+    .slice(0, SHOTS_MAX)
+  const shots: Shot[] = []
+  for (const name of names) {
+    try {
+      shots.push({ name, png: await download.call(backend, `${SHOTS_DIR}/${name}`) })
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          event: 'dogfood_shot_unread',
+          name,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
+  }
+  return shots
 }
 
 /** The only destinations a pass reaches: staging signed in, GitHub and npm unsigned, and the agent's provider. */
@@ -126,9 +164,11 @@ export function agentWith(deps: SessionDeps, access: StagingAccess) {
       await agent.prepare?.(sandbox.backend)
       const result = await agent.run(sandbox.backend, { cwd: WORK_DIR, timeoutMs, prompt })
       if (result.quota) return { ok: false, reason: `the quota ran out: ${result.quota.message}` }
+      // Read before the sandbox stops: what the agent saw is evidence whether or not it ended with an answer.
+      const shots = await collectShots(sandbox.backend)
       return result.ok
-        ? { ok: true, answer: result.summary }
-        : { ok: false, reason: result.summary.slice(0, 600) }
+        ? { ok: true, answer: result.summary, shots }
+        : { ok: false, reason: result.summary.slice(0, 600), shots }
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) }
     } finally {

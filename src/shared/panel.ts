@@ -1307,12 +1307,30 @@ export type HistoryReport =
 /** The 502 body: Looptrace did not answer, or answered something the panel cannot read. */
 export type HistoryError = { error: 'trace_unavailable'; message: string }
 
+/** One piece of evidence of a journey or a finding: what an agent did and saw, and its screenshot. */
+export type DogfoodEvidenceView = {
+  /** `step` for the agent that went through it, `second_pass` for the one that repeated it. */
+  kind: 'step' | 'second_pass'
+  /** The pass that kept it; null for evidence stored before passes were named. */
+  by: string | null
+  did: string | null
+  saw: string
+  url: string | null
+  /** The screenshot, served at `/api/panel/dogfood/shots/<id>`; null when none was kept. */
+  shotId: number | null
+}
+
 /** One journey of a dogfooding round, as the board shows it. */
 export type DogfoodJourneyView = {
   journey: string
+  /** What the journey is called; its key when the list of journeys no longer has it. */
+  title: string
   state: 'planned' | 'running' | 'passed' | 'failed' | 'unknown'
   oracle: string
   observed: string | null
+  /** What the user does, in order; empty when the list of journeys no longer has it. */
+  steps: string[]
+  evidence: DogfoodEvidenceView[]
 }
 
 /** One finding of a dogfooding round, as the board shows it. */
@@ -1330,9 +1348,12 @@ export type DogfoodFindingView = {
     | 'held'
     | 'verified'
     | 'reopened'
+  /** The steps a person repeats, as the agent wrote them. */
+  steps: string
   expected: string
   actual: string
   issueNumber: number | null
+  evidence: DogfoodEvidenceView[]
 }
 
 /** One dogfooding round with what it went through and what it found. */

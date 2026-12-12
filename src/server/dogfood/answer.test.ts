@@ -8,17 +8,28 @@ const seen = {
   steps: '1. Ask for a release.',
   expected: 'A tag appears.',
   actual: 'No tag appears.',
+  evidence: [],
 }
 
 describe("reading a journey's answer", () => {
   it('reads the verdict, what was seen and the findings', () => {
     const answer = `I went through it.\n${JSON.stringify({ passed: false, observed: 'No tag.', findings: [seen] })}`
-    expect(parseJourney(answer)).toEqual({ passed: false, observed: 'No tag.', findings: [seen] })
+    expect(parseJourney(answer)).toEqual({
+      passed: false,
+      observed: 'No tag.',
+      findings: [seen],
+      evidence: [],
+    })
   })
 
   it('takes the last object that is an answer', () => {
     const answer = `{"passed":false,"observed":"draft"}\nthen\n{"passed":true,"observed":"final"}\n{"note":1}`
-    expect(parseJourney(answer)).toEqual({ passed: true, observed: 'final', findings: [] })
+    expect(parseJourney(answer)).toEqual({
+      passed: true,
+      observed: 'final',
+      findings: [],
+      evidence: [],
+    })
   })
 
   it.each([
@@ -68,6 +79,7 @@ describe("reading the second agent's verdict", () => {
     expect(parseReproduction('{"reproduced":true,"observed":"Same: no tag."}')).toEqual({
       reproduced: true,
       observed: 'Same: no tag.',
+      evidence: [],
     })
   })
 
@@ -77,4 +89,55 @@ describe("reading the second agent's verdict", () => {
       expect(parseReproduction(answer)).toBeUndefined()
     },
   )
+})
+
+describe('reading the evidence of an answer', () => {
+  const piece = {
+    did: 'Opened Repositories.',
+    saw: 'Internal server error',
+    url: 'https://staging.example/repositories',
+    shot: '01-repositories.png',
+  }
+
+  it('reads what was done and seen, the page and the screenshot, of the journey and of each finding', () => {
+    const answer = JSON.stringify({
+      passed: false,
+      observed: 'x',
+      evidence: [piece],
+      findings: [{ ...seen, evidence: [piece] }],
+    })
+
+    const read = parseJourney(answer)!
+
+    expect(read.evidence).toEqual([piece])
+    expect(read.findings[0].evidence).toEqual([piece])
+  })
+
+  it('drops a piece that does not say what was seen', () => {
+    const answer = JSON.stringify({ reproduced: true, observed: 'x', evidence: [{ did: 'y' }, 3] })
+
+    expect(parseReproduction(answer)!.evidence).toEqual([])
+  })
+
+  it.each([
+    ['a path', '../../etc/passwd.png'],
+    ['a directory', 'shots/01.png'],
+    ['another kind of file', '01.html'],
+    ['a hidden file', '.png'],
+  ])('keeps the piece and drops a screenshot named by %s', (_name, shot) => {
+    const answer = JSON.stringify({
+      reproduced: true,
+      observed: 'x',
+      evidence: [{ ...piece, shot }],
+    })
+
+    expect(parseReproduction(answer)!.evidence).toEqual([{ ...piece, shot: '' }])
+  })
+
+  it('keeps at most twelve pieces', () => {
+    const many = Array.from({ length: 20 }, () => piece)
+    const answer = JSON.stringify({ reproduced: true, observed: 'x', evidence: many })
+
+    expect(parseReproduction(answer)!.evidence).toHaveLength(12)
+  })
 })

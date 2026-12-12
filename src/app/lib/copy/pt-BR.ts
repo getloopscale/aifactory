@@ -1977,18 +1977,60 @@ export const ptBR: Copy = {
     intro:
       'Depois de cada release, agentes usam a fábrica no staging como um dono usaria. O que dois deles veem vira issue.',
     rounds: 'Rodadas',
-    journeys: 'Jornadas',
-    findings: 'Achados',
     empty: 'Nenhuma rodada aconteceu ainda.',
     off: 'O dogfooding está desligado (FACTORY_DOGFOOD_MODE), então nenhuma rodada começa.',
     noStaging:
       'Nenhum painel de staging foi definido (FACTORY_DOGFOOD_STAGING_URL), então nenhuma rodada começa.',
-    noFindings: 'Nada foi encontrado nesta rodada.',
     mustSee: 'Precisa ver',
     seen: 'Visto',
     expected: 'Esperado',
-    skipped: (tags: string) =>
-      `Cobre também ${tags}, lançadas enquanto uma rodada anterior rodava.`,
+    journey: 'Jornada',
+    steps: 'Passos',
+    evidence: 'Evidências',
+    evidenceCount: (pieces: number, shots: number) =>
+      pieces === 0
+        ? 'sem evidência'
+        : `${pieces} ${pieces === 1 ? 'evidência' : 'evidências'} · ${shots} ${shots === 1 ? 'print' : 'prints'}`,
+    noEvidence: 'Nenhuma evidência foi guardada para este item.',
+    notRunYet: 'Esta jornada ainda não rodou, então não há o que mostrar.',
+    did: 'Fez',
+    page: 'Página',
+    firstPass: 'O agente que percorreu',
+    secondPass: 'O segundo agente, repetindo',
+    openShot: 'Abrir o print em tamanho real',
+    shotOf: (saw: string) => `Print: ${saw}`,
+    close: 'Fechar os detalhes',
+    detailsOf: (title: string) => `Detalhes de ${title}`,
+    issue: (n: number) => `Issue #${n}`,
+    boardOf: (tag: string) => `Rodada da ${tag}`,
+    summary: (r: {
+      tag: string
+      mode: string
+      state: string
+      started: string
+      ended: number
+      journeys: number
+      findings: number
+    }) =>
+      `${r.tag} · ${r.mode} · ${r.state} · começou ${r.started} · ${r.ended} de ${r.journeys} jornadas terminadas · ${r.findings} ${r.findings === 1 ? 'achado' : 'achados'}`,
+    lanes: {
+      planned: 'Planejadas',
+      running: 'Rodando',
+      passed: 'Passaram',
+      failed: 'Falharam',
+      findings: 'Achados',
+      issues: 'Reproduzidos',
+    } as Record<string, string>,
+    laneAbout: {
+      planned: 'Jornadas esperando a vez',
+      running: 'Um agente está usando o staging',
+      passed: 'Terminou como o usuário precisa ver',
+      failed: 'Não terminou como devia, ou não foi vista',
+      findings: 'Visto uma vez, um segundo agente repete',
+      issues: 'Virou issue, ou espera você no ensaio',
+    } as Record<string, string>,
+    skipped: (tags: string[]) =>
+      `Cobre também ${tags.slice(0, 3).join(', ')}${tags.length > 3 ? ` e mais ${tags.length - 3}` : ''}, lançadas enquanto uma rodada anterior rodava.`,
     modes: { off: 'Desligado', trial: 'Ensaio', auto: 'Automático' } as Record<string, string>,
     roundStates: {
       running: 'Rodando',

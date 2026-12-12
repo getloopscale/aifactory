@@ -1298,7 +1298,7 @@ export class Run {
       )
     }
     // Text that came from outside (the issue title, the author) goes in by file, so none of it is
-    // ever parsed by a shell (the SDK does not export its quoting helper: usetheokit/theokit#1131).
+    // ever parsed by a shell (the SDK does not export its quoting helper).
     // What the agent committed by itself (a merge, say) goes as it is, with nothing added to it.
     if (uncommitted) {
       await backend.uploadFile(GITCONFIG, gitConfig(deps.author))

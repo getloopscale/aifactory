@@ -7,7 +7,7 @@ const minutesAgo = (m: number) => new Date(NOW.getTime() - m * 60_000)
 const STALL_MS = 60 * 60_000
 
 const queue = (over: Partial<QueueFacts> = {}): QueueFacts => ({
-  repository: 'usetheokit/theokit',
+  repository: 'getloopscale/loopzero',
   waiting: 58,
   held: 0,
   oldestTaskId: 1500,
@@ -28,14 +28,14 @@ describe('a repository whose queued runs nobody starts', () => {
     const [found] = stalledQueues([queue()], around(), NOW, STALL_MS)
 
     expect(found).toMatchObject({
-      key: 'stalled:queue:usetheokit/theokit',
+      key: 'stalled:queue:getloopscale/loopzero',
       kind: 'stalled',
       subject: 'queue',
       taskId: 1500,
-      ref: 'usetheokit/theokit',
+      ref: 'getloopscale/loopzero',
     })
     expect(found.detail).toContain(
-      '58 queued runs of usetheokit/theokit, none started for 70 minutes',
+      '58 queued runs of getloopscale/loopzero, none started for 70 minutes',
     )
   })
 
@@ -47,7 +47,7 @@ describe('a repository whose queued runs nobody starts', () => {
 
   it('names the stopped line when one holds them', () => {
     const stoppedLines = new Map([
-      ['usetheokit/theokit', { surface: 'workspace -> develop', issueNumber: 2210 }],
+      ['getloopscale/loopzero', { surface: 'workspace -> develop', issueNumber: 2210 }],
     ])
 
     const [found] = stalledQueues([queue({ held: 58 })], around({ stoppedLines }), NOW, STALL_MS)
@@ -116,6 +116,6 @@ describe('a repository whose queued runs nobody starts', () => {
   it('speaks of one run in the singular', () => {
     const [found] = stalledQueues([queue({ waiting: 1 })], around(), NOW, STALL_MS)
 
-    expect(found.detail).toContain('1 queued run of usetheokit/theokit')
+    expect(found.detail).toContain('1 queued run of getloopscale/loopzero')
   })
 })

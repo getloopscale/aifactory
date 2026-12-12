@@ -8,6 +8,7 @@ import {
 import { parseExploration, parseJourney, parseReproduction, type SeenFinding } from './answer'
 import {
   endJourney,
+  keepShots,
   recordReproduction,
   reportFinding,
   settleRound,
@@ -15,6 +16,7 @@ import {
   type SettleDeps,
   type Settled,
 } from './apply'
+import { evidenceOf, unnamedShots, type Shot } from './evidence'
 import { roundProgress } from './facts'
 import { JOURNEYS, type Journey } from './journeys'
 
@@ -25,8 +27,9 @@ import { JOURNEYS, type Journey } from './journeys'
  * finding not reproduced, never a guess.
  */
 
-/** What one agent pass ended with: its last words, or why it has none. */
-export type AgentRun = { ok: true; answer: string } | { ok: false; reason: string }
+/** What one agent pass ended with: its last words, or why it has none, and the screenshots it kept. */
+export type AgentRun =
+  { ok: true; answer: string; shots?: Shot[] } | { ok: false; reason: string; shots?: Shot[] }
 
 export type RoundDeps = SettleDeps & {
   staging: Staging
@@ -40,8 +43,24 @@ export const EXPLORER = 'explorer'
 
 const NO_ANSWER = 'The agent did not end with the answer asked for.'
 
-async function report(deps: RoundDeps, roundId: number, source: string, seen: SeenFinding[]) {
-  for (const finding of seen) await reportFinding(deps.db, roundId, { source, ...finding })
+/** The kept screenshots of a pass, by file name. */
+type Kept = ReadonlyMap<string, number>
+
+async function report(
+  deps: RoundDeps,
+  roundId: number,
+  source: string,
+  by: string,
+  seen: SeenFinding[],
+  kept: Kept,
+) {
+  for (const { evidence, ...finding } of seen) {
+    await reportFinding(deps.db, roundId, {
+      source,
+      ...finding,
+      evidence: evidenceOf(by, 'step', evidence, kept),
+    })
+  }
 }
 
 /** A failed journey whose agent named no finding is one itself: the oracle against what was seen. */
@@ -51,23 +70,38 @@ const ofJourney = (journey: Journey, observed: string): SeenFinding => ({
   steps: journey.steps.map((step, at) => `${at + 1}. ${step}`).join('\n'),
   expected: journey.oracle,
   actual: observed,
+  evidence: [],
 })
 
 async function runJourney(deps: RoundDeps, roundId: number, journey: Journey) {
   await startJourney(deps.db, roundId, journey.key)
-  const run = await deps.agent(journeyPrompt(deps.staging, journey), `journey:${journey.key}`)
+  const by = `journey:${journey.key}`
+  const run = await deps.agent(journeyPrompt(deps.staging, journey), by)
+  const kept = await keepShots(deps.db, roundId, by, run.shots ?? [])
   const answer = run.ok ? parseJourney(run.answer) : undefined
   if (!answer) {
     const observed = run.ok ? NO_ANSWER : `The agent did not finish: ${run.reason}`
-    await endJourney(deps.db, roundId, journey.key, { passed: undefined, observed })
+    await endJourney(deps.db, roundId, journey.key, {
+      passed: undefined,
+      observed,
+      evidence: unnamedShots(by, 'step', kept, []),
+    })
     return
   }
   const seen =
     !answer.passed && answer.findings.length === 0
       ? [ofJourney(journey, answer.observed)]
       : answer.findings
-  await report(deps, roundId, journey.key, seen)
-  await endJourney(deps.db, roundId, journey.key, answer)
+  await report(deps, roundId, journey.key, by, seen, kept)
+  const named = [...answer.evidence, ...answer.findings.flatMap((finding) => finding.evidence)]
+  await endJourney(deps.db, roundId, journey.key, {
+    passed: answer.passed,
+    observed: answer.observed,
+    evidence: [
+      ...evidenceOf(by, 'step', answer.evidence, kept),
+      ...unnamedShots(by, 'step', kept, named),
+    ],
+  })
 }
 
 /** Whether the explorer answered: only then may its role vouch for a finding being gone. */
@@ -75,19 +109,27 @@ async function explore(deps: RoundDeps, roundId: number, journeys: readonly Jour
   const run = await deps.agent(explorationPrompt(deps.staging, journeys), EXPLORER)
   const seen = run.ok ? parseExploration(run.answer) : undefined
   if (!seen) return false
-  await report(deps, roundId, EXPLORER, seen)
+  const kept = await keepShots(deps.db, roundId, EXPLORER, run.shots ?? [])
+  await report(deps, roundId, EXPLORER, EXPLORER, seen, kept)
   return true
 }
 
 async function reproduce(deps: RoundDeps, roundId: number) {
   const { findings } = await roundProgress(deps.db, roundId)
   for (const finding of findings.filter((f) => f.state === 'found')) {
-    const run = await deps.agent(reproducePrompt(deps.staging, finding), `reproduce:${finding.id}`)
+    const by = `reproduce:${finding.id}`
+    const run = await deps.agent(reproducePrompt(deps.staging, finding), by)
+    const kept = await keepShots(deps.db, roundId, by, run.shots ?? [])
     const verdict = run.ok ? parseReproduction(run.answer) : undefined
     const observed = verdict?.observed ?? (run.ok ? NO_ANSWER : run.reason)
+    const pieces = verdict?.evidence ?? []
     await recordReproduction(deps.db, finding.id, {
       reproduced: verdict?.reproduced ?? false,
-      evidence: [{ kind: 'second_pass', observed }],
+      evidence: [
+        ...evidenceOf(by, 'second_pass', [{ did: '', saw: observed, url: '', shot: '' }], kept),
+        ...evidenceOf(by, 'second_pass', pieces, kept),
+        ...unnamedShots(by, 'second_pass', kept, pieces),
+      ],
     })
   }
 }

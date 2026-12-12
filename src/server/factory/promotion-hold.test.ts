@@ -150,7 +150,7 @@ describe('promotionHoldMs', () => {
 
 describe('a hold turned off', () => {
   // The owner's flow integrates fast and fixes the promotion on its way to develop: with the hold on, a
-  // promotion of usetheokit/theokit held 26 approved tasks out of workspace in two hours (2026-11-19), and
+  // promotion of getloopscale/loopzero held 26 approved tasks out of workspace in two hours (2026-11-19), and
   // the ones still waiting when it ended conflicted with the moved branch and went back to the queue.
   it('holds nothing, even a promotion pinned before it was turned off', () => {
     const wait = { status: 'waiting' as const, holdUntil: later(PROMOTION_HOLD_MS) }

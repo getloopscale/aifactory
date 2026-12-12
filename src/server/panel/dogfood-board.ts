@@ -3,6 +3,8 @@ import { asc, desc, eq, inArray } from 'drizzle-orm'
 import type { DogfoodBoard, DogfoodRoundView } from '../../shared/panel'
 import type { Database } from '../db'
 import { dogfoodFinding, dogfoodJourney, dogfoodRound } from '../db/schema'
+import { evidenceView } from '../dogfood/evidence'
+import { JOURNEYS } from '../dogfood/journeys'
 
 /**
  * The dogfooding board (ADR 0015): the newest rounds of `repository`, each with its journeys in the order they
@@ -46,7 +48,18 @@ export async function dogfoodBoard(
     endedAt: round.endedAt?.toISOString() ?? null,
     journeys: journeys
       .filter((j) => j.roundId === round.id)
-      .map((j) => ({ journey: j.journey, state: j.state, oracle: j.oracle, observed: j.observed })),
+      .map((j) => {
+        const known = JOURNEYS.find((journey) => journey.key === j.journey)
+        return {
+          journey: j.journey,
+          title: known?.title ?? j.journey,
+          state: j.state,
+          oracle: j.oracle,
+          observed: j.observed,
+          steps: [...(known?.steps ?? [])],
+          evidence: evidenceView(j.evidence),
+        }
+      }),
     findings: findings
       .filter((f) => f.roundId === round.id)
       .map((f) => ({
@@ -55,9 +68,11 @@ export async function dogfoodBoard(
         title: f.title,
         severity: f.severity,
         state: f.state,
+        steps: f.steps,
         expected: f.expected,
         actual: f.actual,
         issueNumber: f.issueNumber,
+        evidence: evidenceView(f.evidence),
       })),
   }))
   return { repository, ...env, rounds: views }

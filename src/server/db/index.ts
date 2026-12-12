@@ -11,7 +11,7 @@ export type Database = NodePgDatabase<typeof schema>
 
 /**
  * The process-wide pool, owned by LoopZero's storage manager so that it is drained on shutdown
- * and survives Postgres dropping an idle connection (usetheokit/theokit#1019). Created on first
+ * and survives Postgres dropping an idle connection. Created on first
  * use, so importing this module never connects.
  */
 export function getPool(): pg.Pool {

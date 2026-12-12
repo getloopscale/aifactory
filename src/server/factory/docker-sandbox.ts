@@ -225,7 +225,7 @@ class DockerBackend extends SandboxBackend {
     return this.run(command, opts.timeoutMs ?? DEFAULT_COMMAND_MS)
   }
 
-  /** `execute`, handing over each line of stdout as it arrives (usetheokit/theokit-sdk#883). */
+  /** `execute`, handing over each line of stdout as it arrives. */
   async executeStreaming(command: string, opts: StreamingOptions): Promise<ExecuteResult> {
     const split = lineSplitter(opts.onStdoutLine)
     try {

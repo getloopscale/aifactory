@@ -14,7 +14,7 @@ import type { ReadinessVerdict } from './readiness'
 /**
  * What the scheduler reads, and nothing else: the queued `run-task` jobs, their issues as GitHub holds them
  * now, and the decisions already recorded. It decides nothing (`order.ts` and `readiness.ts` do). The queue
- * is LoopZero's `loopzero_jobs`, which has no call to reorder it (https://github.com/usetheokit/theokit/issues/2117).
+ * is LoopZero's `loopzero_jobs`, which has no call to reorder it.
  */
 
 /** A `run-task` job no worker holds and that did not fail, of a task still in `intake`. */
