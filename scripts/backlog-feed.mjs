@@ -33,7 +33,7 @@ const arg = (name, fallback) => {
 const flag = (name) => process.argv.includes(`--${name}`)
 
 const BACKLOG = resolve(
-  arg('backlog', `${homedir()}/Projetos/theo/theokit-framework/theokit/BACKLOG.md`),
+  arg('backlog', `${homedir()}/Projetos/loopscale/framework/loopzero/BACKLOG.md`),
 )
 const STATE = resolve(arg('state', '.backlog-feed/state.json'))
 const CONCURRENCY = Number(arg('concurrency', 1))
