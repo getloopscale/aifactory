@@ -113,6 +113,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The server and the workers start again after a fresh install: `vite`, `@vitejs/plugin-react` and `tsx` are now development dependencies of the project, because `loopzero start` refuses to run when they do not resolve from its root, and pnpm installed them only as dependencies of other packages (#1111)
 - A comparison of two branches that changes 300 files or more is refused by name instead of being read as its first 300 files: GitHub lists the files of a comparison only on its first page, so the factory read a larger change as a smaller one (#821)
 - A merge of the integration branch that changes only the whitespace of what the task wrote no longer keeps the earlier approval: the task's patch is compared with `git patch-id --verbatim`, and the reviewer reads the merge (#872)
 - A task waiting on a required check that was blamed on the integration branch is handed to a person when that branch gets no run of the check for a day, instead of waiting for it without end (#885)

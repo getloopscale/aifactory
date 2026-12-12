@@ -269,6 +269,9 @@ importers:
       '@types/web-push':
         specifier: ^3.6.4
         version: 3.6.4
+      '@vitejs/plugin-react':
+        specifier: 4.7.0
+        version: 4.7.0(supports-color@7.2.0)(vite@7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.15)(yaml@2.9.1))
       '@vitest/coverage-v8':
         specifier: 3.2.7
         version: 3.2.7(supports-color@7.2.0)(vitest@3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@25.0.1(supports-color@7.2.0))(lightningcss@1.32.0)(supports-color@7.2.0)(tsx@4.23.15)(yaml@2.9.1))
@@ -293,12 +296,18 @@ importers:
       tailwindcss:
         specifier: ^4.0.0
         version: 4.3.3
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
       typescript:
         specifier: ^5.5.0
         version: 5.9.3
       typescript-eslint:
         specifier: ^8.0.0
         version: 8.72.1(eslint@9.39.5(jiti@2.7.0)(supports-color@7.2.0))(supports-color@7.2.0)(typescript@5.9.3)
+      vite:
+        specifier: 7.3.7
+        version: 7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.15)(yaml@2.9.1)
       vitest:
         specifier: ^3.0.0
         version: 3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@25.0.1(supports-color@7.2.0))(lightningcss@1.32.0)(supports-color@7.2.0)(tsx@4.23.15)(yaml@2.9.1)
@@ -1343,6 +1352,7 @@ packages:
   '@getloopscale/loopzero-ui@0.1.0':
     resolution: {integrity: sha512-ly0ZZrGaKe8nKanlm8+1pvgs8SjHwUVRPYaZEg7PJIQxEkjDYkLlCHtjPoceUuNiJxrcnoKN6ILxRctJ1AG3ag==}
     engines: {node: '>=22.12.0', pnpm: '>=10.34.1'}
+    deprecated: Moved to loopzero-ui on npm (no scope). Install loopzero-ui instead.
     peerDependencies:
       '@getloopscale/ui': '>=0.37.1 <1'
       '@tailwindcss/vite': ^4.0.0
@@ -1412,6 +1422,7 @@ packages:
   '@getloopscale/loopzero@0.1.0':
     resolution: {integrity: sha512-BsnW7HPUNVyquWl+Raqz/6rZGkkU3vMSRZgOv3zWdWpgu3JIgcJ4/ON+o6P+1I8Fmwk2At/k5Xtm2pDqLFG+vw==}
     engines: {node: '>=22.12.0'}
+    deprecated: Moved to loopzero on npm (no scope). Install loopzero instead.
     hasBin: true
     peerDependencies:
       '@getloopscale/loopzero-sdk': '>=0.1.0 <1.0.0'
@@ -5384,8 +5395,7 @@ snapshots:
       '@babel/helper-validator-identifier': 8.0.6
       js-tokens: 10.0.0
 
-  '@babel/compat-data@7.29.7':
-    optional: true
+  '@babel/compat-data@7.29.7': {}
 
   '@babel/compat-data@8.0.5': {}
 
@@ -5408,7 +5418,6 @@ snapshots:
       semver: 6.3.1
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@babel/core@8.0.10':
     dependencies:
@@ -5436,7 +5445,6 @@ snapshots:
       '@jridgewell/gen-mapping': 0.3.13
       '@jridgewell/trace-mapping': 0.3.31
       jsesc: 3.1.0
-    optional: true
 
   '@babel/generator@8.0.10':
     dependencies:
@@ -5467,7 +5475,6 @@ snapshots:
       browserslist: 4.29.5
       lru-cache: 5.1.1
       semver: 6.3.1
-    optional: true
 
   '@babel/helper-compilation-targets@8.0.7':
     dependencies:
@@ -5488,8 +5495,7 @@ snapshots:
       '@babel/traverse': 8.0.10
       verkit: 0.5.0
 
-  '@babel/helper-globals@7.29.7':
-    optional: true
+  '@babel/helper-globals@7.29.7': {}
 
   '@babel/helper-globals@8.0.6': {}
 
@@ -5504,7 +5510,6 @@ snapshots:
       '@babel/types': 7.29.11
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@babel/helper-module-imports@8.0.0':
     dependencies:
@@ -5519,7 +5524,6 @@ snapshots:
       '@babel/traverse': 7.29.12(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@babel/helper-module-transforms@8.1.0(@babel/core@8.0.10)':
     dependencies:
@@ -5532,8 +5536,7 @@ snapshots:
     dependencies:
       '@babel/types': 8.1.0
 
-  '@babel/helper-plugin-utils@7.29.7':
-    optional: true
+  '@babel/helper-plugin-utils@7.29.7': {}
 
   '@babel/helper-plugin-utils@8.0.1(@babel/core@8.0.10)':
     dependencies:
@@ -5559,8 +5562,7 @@ snapshots:
 
   '@babel/helper-validator-identifier@8.0.6': {}
 
-  '@babel/helper-validator-option@7.29.7':
-    optional: true
+  '@babel/helper-validator-option@7.29.7': {}
 
   '@babel/helper-validator-option@8.0.0': {}
 
@@ -5568,7 +5570,6 @@ snapshots:
     dependencies:
       '@babel/template': 7.29.7
       '@babel/types': 7.29.11
-    optional: true
 
   '@babel/helpers@8.1.0':
     dependencies:
@@ -5640,13 +5641,11 @@ snapshots:
     dependencies:
       '@babel/core': 7.29.7(supports-color@7.2.0)
       '@babel/helper-plugin-utils': 7.29.7
-    optional: true
 
   '@babel/plugin-transform-react-jsx-source@7.29.7(@babel/core@7.29.7(supports-color@7.2.0))':
     dependencies:
       '@babel/core': 7.29.7(supports-color@7.2.0)
       '@babel/helper-plugin-utils': 7.29.7
-    optional: true
 
   '@babel/plugin-transform-react-jsx@8.0.1(@babel/core@8.0.10)':
     dependencies:
@@ -5697,7 +5696,6 @@ snapshots:
       '@babel/code-frame': 7.29.7
       '@babel/parser': 7.29.12
       '@babel/types': 7.29.11
-    optional: true
 
   '@babel/template@8.0.0':
     dependencies:
@@ -5716,7 +5714,6 @@ snapshots:
       debug: 4.4.3(supports-color@7.2.0)
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@babel/traverse@8.0.10':
     dependencies:
@@ -7038,8 +7035,7 @@ snapshots:
 
   '@radix-ui/rect@1.1.3': {}
 
-  '@rolldown/pluginutils@1.0.0-beta.27':
-    optional: true
+  '@rolldown/pluginutils@1.0.0-beta.27': {}
 
   '@rollup/rollup-android-arm-eabi@4.66.0':
     optional: true
@@ -7298,23 +7294,19 @@ snapshots:
       '@types/babel__generator': 7.27.0
       '@types/babel__template': 7.4.4
       '@types/babel__traverse': 7.28.0
-    optional: true
 
   '@types/babel__generator@7.27.0':
     dependencies:
       '@babel/types': 7.29.11
-    optional: true
 
   '@types/babel__template@7.4.4':
     dependencies:
       '@babel/parser': 7.29.12
       '@babel/types': 7.29.11
-    optional: true
 
   '@types/babel__traverse@7.28.0':
     dependencies:
       '@babel/types': 7.29.11
-    optional: true
 
   '@types/cacheable-request@6.0.3':
     dependencies:
@@ -7542,7 +7534,6 @@ snapshots:
       vite: 7.3.7(@types/node@22.20.5)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.15)(yaml@2.9.1)
     transitivePeerDependencies:
       - supports-color
-    optional: true
 
   '@vitest/coverage-v8@3.2.7(supports-color@7.2.0)(vitest@3.2.7(@types/debug@4.1.13)(@types/node@22.20.5)(jiti@2.7.0)(jsdom@25.0.1(supports-color@7.2.0))(lightningcss@1.32.0)(supports-color@7.2.0)(tsx@4.23.15)(yaml@2.9.1))':
     dependencies:
@@ -9035,7 +9026,6 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
-    optional: true
 
   lru-cache@6.0.0:
     dependencies:
@@ -9767,8 +9757,7 @@ snapshots:
 
   react-is@17.0.2: {}
 
-  react-refresh@0.17.0:
-    optional: true
+  react-refresh@0.17.0: {}
 
   react-remove-scroll-bar@2.3.8(@types/react@19.3.0)(react@19.3.1):
     dependencies:
@@ -10488,8 +10477,7 @@ snapshots:
 
   y18n@5.0.8: {}
 
-  yallist@3.1.1:
-    optional: true
+  yallist@3.1.1: {}
 
   yallist@4.0.0: {}
 
