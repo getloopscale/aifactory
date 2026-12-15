@@ -17,7 +17,7 @@ import { PERSONAS } from '../../shared/personas'
 vi.mock('loopzero/client', () => ({ Metadata: () => null }))
 
 import Page from './page'
-import { CopyProvider, LANGUAGE_KEY } from '../lib/copy'
+import { CopyProvider, DICTIONARIES, LANGUAGE_KEY, useCopy } from '../lib/copy'
 import { ptBR } from '../lib/copy/pt-BR'
 // The owner's language is Portuguese here; the dictionary keys say what is on the screen.
 window.localStorage.setItem(LANGUAGE_KEY, 'pt-BR')
@@ -188,6 +188,16 @@ const view: AgentsView = {
   ],
 }
 
+/** The language control of the panel, as far as this page needs it. */
+function Speak() {
+  const { setLanguage } = useCopy()
+  return (
+    <button type="button" onClick={() => setLanguage('en')}>
+      speak English
+    </button>
+  )
+}
+
 const Where = () => <p aria-label="where">{useLocation().search}</p>
 
 function show(
@@ -251,7 +261,9 @@ describe('the agents page', () => {
     show()
     const article = await screen.findByRole('article', { name: 'Construtor' })
     expect(within(article).getByText(ptBR.agents.runsInSandbox)).toBeDefined()
-    expect(within(article).getByText('Escreve o código')).toBeDefined()
+    expect(
+      within(article).getByText(DICTIONARIES['pt-BR'].agents.catalog.agents.builder.role),
+    ).toBeDefined()
     expect(within(article).getByText('codex', { selector: 'span.font-mono' })).toBeDefined()
     expect(within(article).getByText(/Como mudar: FACTORY_HARNESS/)).toBeDefined()
     expect(within(article).getByText(ptBR.agents.effects.sandbox)).toBeDefined()
@@ -275,10 +287,12 @@ describe('the agents page', () => {
   it('tells the tools that only read from the ones that ask for approval', async () => {
     show('/agents?agent=chat')
     const article = await screen.findByRole('article', { name: 'Assistente do chat' })
+    const tools = DICTIONARIES['pt-BR'].agents.catalog.tools
     const rows = within(article)
       .getAllByRole('listitem')
       .filter(
-        (li) => li.textContent?.includes('Lists tasks') || li.textContent?.includes('Starts again'),
+        (li) =>
+          li.textContent?.includes(tools.list_tasks) || li.textContent?.includes(tools.retry_task),
       )
     expect(rows[0].textContent).toContain('só lê')
     expect(rows[1].textContent).toContain('muda algo, pede seu OK')
@@ -357,6 +371,44 @@ describe('the agents page', () => {
     expect(screen.queryByRole('button', { name: 'Revisor' })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Constroem o código' })).toBeNull()
     expect(article.querySelector('span.bg-warning\\/30')?.textContent).toBe('Portuguese')
+  })
+
+  it('names the agents and describes their tools in the language the owner switches to (#1095)', async () => {
+    const fetch = vi.fn(async (_url: string) => new Response(JSON.stringify(view)))
+    vi.stubGlobal('fetch', fetch)
+    render(
+      <MemoryRouter initialEntries={['/agents?agent=builder']}>
+        <Page />
+        <Speak />
+      </MemoryRouter>,
+    )
+    const pt = DICTIONARIES['pt-BR'].agents.catalog
+    const before = await screen.findByRole('article', { name: pt.agents.builder.name })
+    expect(within(before).getByText(pt.agents.builder.role)).toBeDefined()
+    expect(within(before).getByText(pt.tools.sandbox)).toBeDefined()
+
+    fireEvent.click(screen.getByRole('button', { name: 'speak English' }))
+    const en = DICTIONARIES.en.agents.catalog
+    const after = await screen.findByRole('article', { name: en.agents.builder.name })
+    expect(within(after).getByText(en.agents.builder.role)).toBeDefined()
+    expect(within(after).getByText(en.tools.sandbox)).toBeDefined()
+    expect(screen.getByRole('button', { name: /^Reviewer/ })).toBeDefined()
+    expect(screen.queryByText('Construtor')).toBeNull()
+    // The prompts are what the agent is told, and stay as the server sent them.
+    expect(within(after).getByRole('region', { name: 'Primeira tentativa' })).toBeDefined()
+    // Only the text is looked up again: the catalog is not asked for a second time.
+    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/panel/agents'))).toHaveLength(
+      1,
+    )
+
+    fireEvent.change(screen.getByLabelText(DICTIONARIES.en.agents.searchLabel), {
+      target: { value: 'builder' },
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^Chat assistant/ })).toBeNull(),
+    )
+    expect(screen.getByRole('article', { name: en.agents.builder.name })).toBeDefined()
+    window.localStorage.setItem(LANGUAGE_KEY, 'pt-BR')
   })
 
   it('says so when nothing matches', async () => {

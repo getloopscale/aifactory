@@ -1,7 +1,45 @@
-import type { AgentEntry } from '../../shared/panel'
+import type { AgentEntry, AgentTool } from '../../shared/panel'
+
+import type { Copy } from './copy/en'
+
+type AgentCopy = Copy['agents']['catalog']
 
 /** The groups the agents are listed in, in order; what each is called is the dictionary's. */
 export const GROUPS: { id: AgentEntry['group'] }[] = [{ id: 'factory' }, { id: 'panel' }]
+
+const GUIDE = 'guide-'
+
+/** What the page calls an agent and says it does, in the panel's language; the server's words when it has none. */
+function wordsOf(
+  agent: AgentEntry,
+  copy: AgentCopy,
+  guideNames: Record<string, string>,
+): { name: string; role: string } {
+  const guide = agent.id.startsWith(GUIDE) ? guideNames[agent.id.slice(GUIDE.length)] : undefined
+  if (guide) return { name: guide, role: copy.guideRole }
+  return copy.agents[agent.id] ?? { name: agent.name, role: agent.role }
+}
+
+const toolIn = (agentId: string, tool: AgentTool, copy: AgentCopy): AgentTool => ({
+  ...tool,
+  description: copy.toolsOf[agentId]?.[tool.name] ?? copy.tools[tool.name] ?? tool.description,
+})
+
+/**
+ * The catalog in the panel's language (#1095): the name and the role of each agent and the description of each
+ * tool. Everything else (the prompts, the models, the settings) stays as the server read it from the code.
+ */
+export function localizeAgents(
+  agents: AgentEntry[],
+  copy: AgentCopy,
+  guideNames: Record<string, string>,
+): AgentEntry[] {
+  return agents.map((agent) => ({
+    ...agent,
+    ...wordsOf(agent, copy, guideNames),
+    tools: agent.tools.map((tool) => toolIn(agent.id, tool, copy)),
+  }))
+}
 
 const norm = (text: string) =>
   text
