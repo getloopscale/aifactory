@@ -64,7 +64,8 @@ export function codexCredentialFromEnv(
 ): CodexCredential {
   const apiKey = env.OPENAI_API_KEY
   const home = codexHomeOf(env)
-  const wanted = env.FACTORY_CODEX_AUTH
+  // An empty override is unset: `.env.example` leaves it blank.
+  const wanted = env.FACTORY_CODEX_AUTH || undefined
   if (wanted !== undefined && wanted !== 'api-key' && wanted !== 'subscription') {
     throw new Error(`FACTORY_CODEX_AUTH must be api-key or subscription, got ${wanted}`)
   }

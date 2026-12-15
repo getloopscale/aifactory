@@ -29,7 +29,7 @@ import {
   type LeadTimeLimits,
 } from '../../shared/lead-time'
 import { ofLatestVerification } from '../factory/artifacts'
-import { readRefusal } from '../factory/assist-provider'
+import { readRefusals } from '../factory/assist-provider'
 import { readFacts, totalAdded, totalRemoved } from '../factory/change-size'
 import { readRisk } from '../factory/risk'
 import { retryAt } from '../factory/auto-retry'
@@ -63,6 +63,7 @@ import {
   type TerminalView,
   type RunView,
   type InboxItem,
+  type AssistProviderRefusal,
   type QuestionView,
   type ReviewView,
   type RiskAssessment,
@@ -838,6 +839,14 @@ const oneLine = (text: string, max = 200) => text.replace(/\s+/g, ' ').trim().sl
  * over after three attempts, and a run that failed. Oldest first, because that is what has waited
  * the longest.
  */
+/**
+ * The assistants whose key a provider refuses: each waits for the owner like a stopped agent, with no task (#1137).
+ * A refusal for credit stays on the health page only.
+ */
+export async function inboxAlerts(db: Database): Promise<AssistProviderRefusal[]> {
+  return (await readRefusals(db)).filter((r) => r.reason === 'auth')
+}
+
 export async function inbox(db: Database): Promise<InboxItem[]> {
   const rows = await db
     .select()
@@ -999,6 +1008,6 @@ export async function health(db: Database, now = new Date()): Promise<HealthRepo
       firstSeenAt: iso(f.firstSeenAt),
       lastSeenAt: iso(f.lastSeenAt),
     })),
-    assistProvider: await readRefusal(db),
+    assistProviders: await readRefusals(db),
   }
 }

@@ -151,7 +151,18 @@ function AssistProviderRow({ refusal }: { refusal: AssistProviderRefusal }) {
       lead={<RowIcon icon={KeyRound} tone="destructive" />}
       title={h.assistProvider.title}
       meta={h.since(ago(refusal.since, Date.now(), t.time))}
-      detail={h.assistProvider.detail(providerName(refusal.provider))}
+      detail={
+        <>
+          {refusal.reason === 'auth'
+            ? h.assistProvider.authDetail(providerName(refusal.provider))
+            : h.assistProvider.detail(providerName(refusal.provider))}
+          {refusal.assistants.length ? (
+            <span className="mt-0.5 block text-muted-foreground">
+              {h.assistProvider.assistants(refusal.assistants.join(', '))}
+            </span>
+          ) : null}
+        </>
+      }
     />
   )
 }
@@ -189,7 +200,8 @@ export default function HealthPage() {
   )
   const data = report.data
   const notReady = setup === 'not_ready'
-  const rows = (data?.findings.length ?? 0) + (data?.assistProvider ? 1 : 0) + (notReady ? 1 : 0)
+  const refusals = data?.assistProviders ?? []
+  const rows = (data?.findings.length ?? 0) + refusals.length + (notReady ? 1 : 0)
   return (
     <Workbench
       columns={data ? 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)]' : undefined}
@@ -213,7 +225,9 @@ export default function HealthPage() {
               ) : (
                 <Rows>
                   {notReady ? <SetupMissingRow /> : null}
-                  {data.assistProvider ? <AssistProviderRow refusal={data.assistProvider} /> : null}
+                  {refusals.map((r) => (
+                    <AssistProviderRow key={r.provider} refusal={r} />
+                  ))}
                   {data.findings.map((f) => (
                     <FindingRow key={f.id} finding={f} onDone={report.reload} />
                   ))}

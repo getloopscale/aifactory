@@ -137,4 +137,8 @@ export const guideCodexModel = (env: NodeJS.ProcessEnv = process.env) =>
 
 /** The guide of one page, as an agent. */
 export const guideAgent = (id: GuideId, model: 'openrouter' | 'codex' = 'openrouter') =>
-  buildAssistant(model === 'codex' ? guideCodexModel() : guideModel(), GUIDE_SPECS[id])
+  buildAssistant(
+    model === 'codex' ? guideCodexModel() : guideModel(),
+    GUIDE_SPECS[id],
+    `guide-${id}`,
+  )

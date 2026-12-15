@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { coordinate, recordedNow, type CoordinatorDeps } from './coordinate'
 import type { RecordedAction } from './decide'
@@ -120,6 +120,18 @@ describe('a security exception that waits for a fix upstream, over several passe
 })
 
 describe('the holds of a pass', () => {
+  // The cron module pulls in most of the server, so its first import can take seconds on a loaded host. Imported
+  // inside a case, it timed the case out, and that case's handler then ran during the next one, which saw
+  // `maintainHolds` twice (#1105). It is imported once here, and each case starts with no calls.
+  let handler: () => Promise<unknown>
+  beforeAll(async () => {
+    const cron = (await import('../crons/coordinate')).default
+    handler = (cron as unknown as { handler: () => Promise<unknown> }).handler
+  }, 60_000)
+  beforeEach(() => {
+    calls.length = 0
+  })
+
   it('are kept before the exceptions are read, so a failed read does not keep them', async () => {
     await expect(coordinate({ db: {} } as CoordinatorDeps, 'auto')).rejects.toThrow(
       'connection reset',
@@ -138,8 +150,7 @@ describe('the holds of a pass', () => {
       vi.stubEnv('FACTORY_COORDINATOR_MODE', mode)
       vi.stubEnv('FACTORY_REVIEW_PATTERN_MODE', 'off')
       vi.spyOn(console, 'error').mockImplementation(() => undefined)
-      const cron = (await import('../crons/coordinate')).default
-      await (cron as unknown as { handler: () => Promise<unknown> }).handler()
+      await handler()
       expect(calls).toEqual(['maintainHolds'])
     },
   )

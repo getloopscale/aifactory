@@ -52,10 +52,11 @@ export const assistantSystem = (spec: AssistantSpec): string =>
  * where the factory's credentials are, so it carries `onlyTools` with exactly the tools of its spec and, unless
  * the spec says `knowledge: false`, the knowledge base's two (read-only); and every tool that changes something
  * is behind an approval the owner gives on the page. The `ChatGPT` provider is not part of the framework's
- * own model resolution, so the plugins are handed over explicitly; the assistants' provider among them is
- * watched for a refusal for credit, which the framework would otherwise drop (`assist-provider.ts`).
+ * own model resolution, so the plugins are handed over explicitly; the assistants' providers among them are
+ * watched for a refused key or a refusal for credit, which the framework would otherwise drop (`assist-provider.ts`).
+ * `name` is what such a refusal records the assistant by, for the health page.
  */
-export function buildAssistant(model: string, spec: AssistantSpec) {
+export function buildAssistant(model: string, spec: AssistantSpec, name?: string) {
   const tools = assistantTools(spec)
   const names = Object.keys(tools)
   for (const name of Object.keys(spec.asks)) {
@@ -65,7 +66,7 @@ export function buildAssistant(model: string, spec: AssistantSpec) {
   return AgentBuilder.create()
     .input(z.object({ message: z.string().max(spec.maxInput ?? 40_000) }))
     .model(model)
-    .plugins(watchedProviders(Provider.builtins()))
+    .plugins(watchedProviders(Provider.builtins(), undefined, name))
     .system(assistantSystem(spec))
     .tools(Object.values(tools))
     .approvals(
@@ -95,7 +96,7 @@ export function oneShotAssistant(
     throw new Error(
       `"${name}" answers in one round and cannot read the knowledge base: state knowledge: false`,
     )
-  const compiled = compileAgentDefinition(buildAssistant(model, spec))
+  const compiled = compileAgentDefinition(buildAssistant(model, spec, name))
   const runner = AgentRunner.fromSpec({ name, compiled, maxIterations: 1 }).build()
   return async (message) => {
     const { apiKey } = resolveProvider(compiled.model, { plugins: compiled.plugins })

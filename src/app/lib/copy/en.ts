@@ -993,6 +993,10 @@ export const en = {
     planTheWork: 'Plan the work',
     notReadyTitle: 'Not ready yet',
     notReadyDescription: 'Fix the lines marked needed, then check again.',
+    sampleTitle: 'See one task go end to end',
+    sampleDescription:
+      'Before anything is connected, watch a recorded run of a real task, from the issue to the release.',
+    watchSample: 'Watch the sample run',
     push: {
       label: 'Notifications on this device',
       off: 'off',
@@ -1011,6 +1015,23 @@ export const en = {
       remove: 'Remove',
       testResult: (sent: number) => (sent === 1 ? 'Sent to 1 device.' : `Sent to ${sent} devices.`),
     },
+  },
+  sample: {
+    badge: 'Sample',
+    title: (title: string) => `Sample: ${title}`,
+    notice: 'A recorded run, not work of this install',
+    noticeDescription: (repository: string) =>
+      `This replays a run the factory made on ${repository}. Nothing here runs: no agent, no sandbox and no GitHub call, and nothing is saved.`,
+    back: 'Back to Setup',
+    play: 'Play',
+    pause: 'Pause',
+    next: 'Next stage',
+    restart: 'Start over',
+    progress: (step: number, total: number) => `Stage ${step} of ${total}`,
+    at: (hour: string) => `${hour} UTC`,
+    undated: 'not dated in the public record',
+    from: (source: string) => `From: ${source}`,
+    source: 'Where this run comes from',
   },
   login: {
     title: 'Sign in',
@@ -1054,6 +1075,9 @@ export const en = {
       title: "The assistants' model provider is refusing calls",
       detail: (provider: string) =>
         `${provider} refuses the panel's assistants because the account behind its key has no credit left. Add credit to that account, or set FACTORY_ASSIST_MODEL to another provider.`,
+      assistants: (names: string) => `Refused: ${names}.`,
+      authDetail: (provider: string) =>
+        `${provider} refuses the key itself (HTTP 401), so every assistant on it fails: the chat, the guides, the coordinator, the readiness judge and the scorers. Replace the key on the server; Setup shows what ${provider} said.`,
     },
     actions: {
       run: {
@@ -1584,6 +1608,8 @@ export const en = {
     noCredit: 'The assistant has no model credit: set ANTHROPIC_API_KEY on the server (see Setup).',
     creditRefused: (provider: string) =>
       `The assistant's model provider (${provider}) refused the call: the account behind its key has no credit left. Add credit to that account, or set FACTORY_ASSIST_MODEL to another provider.`,
+    keyRefused: (provider: string) =>
+      `The assistant's model provider (${provider}) refuses its key. Replace the key on the server (see Setup).`,
     couldNot: (message: string) => `The assistant could not answer: ${message}`,
   },
   agentGroups: {
@@ -2260,6 +2286,9 @@ export const en = {
     handoff: 'Needs a person',
     failed: 'Failed',
     main_red: 'The default branch is red',
+    keyRefused: "An assistant's key is refused",
+    keyRefusedDetail: (provider: string) =>
+      `${provider} refuses the key of the assistants that run on it, so they fail until it is replaced.`,
   },
   code: {
     heading: 'Code Mode',

@@ -15,7 +15,22 @@ export type Probes = {
   docker?: () => Promise<{ running: number } | undefined>
   /** What an OpenRouter key can still spend, in dollars; nothing when it could not be asked. */
   openrouterCredit?: (key: string) => Promise<number | undefined>
+  /** Whether OpenRouter takes the key; nothing when it could not be asked. */
+  openrouterKey?: (key: string) => Promise<KeyCheck | undefined>
 }
+
+/** A provider's answer about a key: it takes it, or refuses it with the HTTP status and what it said. */
+export type KeyCheck = { state: 'accepted' } | { state: 'refused'; status: number; said?: string }
+
+/** The line that says a provider refuses a key, with what it said; never the key. */
+export const refusedKey = (
+  provider: string,
+  variable: string,
+  check: KeyCheck & { state: 'refused' },
+) =>
+  `${provider} refuses ${variable} (HTTP ${check.status}${check.said ? `: ${check.said}` : ''}). Every assistant on it fails until the key is replaced.`
+
+const KEYS_PAGE = { label: 'Manage the keys', href: 'https://openrouter.ai/settings/keys' }
 
 export type SetupInput = {
   env: NodeJS.ProcessEnv
@@ -76,7 +91,7 @@ export function knowledgeItem(status: KnowledgeStatus): SetupItem {
 }
 
 /** The helper under every text box calls a model with the factory's own key, which a subscription cannot be. */
-export function assistantItem(env: NodeJS.ProcessEnv): SetupItem {
+export function assistantItem(env: NodeJS.ProcessEnv, openrouter?: KeyCheck): SetupItem {
   const model = assistModel(env)
   const provider = model.split('/')[0]
   const key = PROVIDER_KEYS[provider]
@@ -86,6 +101,15 @@ export function assistantItem(env: NodeJS.ProcessEnv): SetupItem {
       label: 'Writing assistant',
       status: 'warn',
       detail: `FACTORY_ASSIST_MODEL names a provider this page does not know ("${provider}"), so it cannot say whether the key is set.`,
+    }
+  }
+  if (env[key] && provider === 'openrouter' && openrouter?.state === 'refused') {
+    return {
+      id: 'assistant',
+      label: 'Writing assistant',
+      status: 'warn',
+      detail: refusedKey('OpenRouter', key, openrouter),
+      link: KEYS_PAGE,
     }
   }
   return env[key]
@@ -221,7 +245,11 @@ const CREDITS_PAGE = { label: 'Add credit', href: 'https://openrouter.ai/setting
  * never blocks the factory, but a key with no credit left is the kind of thing that is found out by a chat
  * that does not answer, and this is where to see it first.
  */
-export async function chatItem(env: NodeJS.ProcessEnv, probes: Probes): Promise<SetupItem> {
+export async function chatItem(
+  env: NodeJS.ProcessEnv,
+  probes: Probes,
+  check?: KeyCheck,
+): Promise<SetupItem> {
   const key = env.OPENROUTER_API_KEY
   if (!key) {
     return {
@@ -230,6 +258,15 @@ export async function chatItem(env: NodeJS.ProcessEnv, probes: Probes): Promise<
       status: 'warn',
       detail:
         'OPENROUTER_API_KEY is not set. The chat and the guides can still use your ChatGPT subscription: choose it in the model picker.',
+    }
+  }
+  if (check?.state === 'refused') {
+    return {
+      id: 'chat',
+      label: 'Chat and guides',
+      status: 'warn',
+      detail: refusedKey('OpenRouter', 'OPENROUTER_API_KEY', check),
+      link: KEYS_PAGE,
     }
   }
   const left = await probes.openrouterCredit?.(key)
@@ -361,8 +398,12 @@ export async function setupReport({
     for (const a of agents) a.status = 'missing'
   }
   items.push(...agents)
-  items.push(assistantItem(env))
-  items.push(await chatItem(env, probes))
+  // Asked once: the chat, the guides and, on OpenRouter, the writing assistant hold the same key.
+  const openrouter = env.OPENROUTER_API_KEY
+    ? await probes.openrouterKey?.(env.OPENROUTER_API_KEY)
+    : undefined
+  items.push(assistantItem(env, openrouter))
+  items.push(await chatItem(env, probes, openrouter))
   items.push(
     enabledRepositories > 0
       ? {

@@ -168,6 +168,18 @@ describe('claudeCodeHarness interactive', () => {
     expect(command).not.toContain('--dangerously-skip-permissions')
     expect(() => harness.interactive?.('x; rm -rf /')).toThrow(/UUID/)
   })
+
+  it('reaches platform.claude.com only for a terminal, with no credential, on either login (#1120)', async () => {
+    for (const credential of [
+      { kind: 'api-key' as const, secret: 'k' },
+      { kind: 'subscription' as const, secret: 't' },
+    ]) {
+      const harness = claudeCodeHarness(credential)
+      expect(harness.interactiveEgress?.()).toEqual([{ domain: 'platform.claude.com' }])
+      // A headless pass keeps the one signed API rule.
+      expect(await harness.egress()).toEqual([anthropicEgress(credential)])
+    }
+  })
 })
 
 describe('claudeCodeHarness preparing a sandbox', () => {
@@ -245,6 +257,16 @@ describe('claudeCredentialFromEnv', () => {
   it('lets FACTORY_CLAUDE_AUTH pick the API key when both are set', () => {
     const env = { ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 't' }
     expect(claudeCredentialFromEnv({ ...env, FACTORY_CLAUDE_AUTH: 'api-key' }).secret).toBe('k')
+  })
+
+  it('treats an empty FACTORY_CLAUDE_AUTH as unset', () => {
+    expect(() => claudeCredentialFromEnv({ FACTORY_CLAUDE_AUTH: '' })).toThrow(
+      /CLAUDE_CODE_OAUTH_TOKEN.*ANTHROPIC_API_KEY/,
+    )
+    expect(claudeCredentialFromEnv({ ANTHROPIC_API_KEY: 'k', FACTORY_CLAUDE_AUTH: '' })).toEqual({
+      kind: 'api-key',
+      secret: 'k',
+    })
   })
 
   it('names what is missing instead of picking something else', () => {

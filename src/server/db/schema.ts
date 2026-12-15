@@ -1498,6 +1498,23 @@ export const pullRequestCi = pgTable('pull_request_ci', {
 })
 
 /**
+ * When the board's CI read of a task's pull request was last tried, whether it succeeded or not: the pass
+ * takes the tasks tried longest ago, so a read that keeps failing never keeps its place (#1144).
+ */
+export const pullRequestCiAttempt = pgTable('pull_request_ci_attempt', {
+  taskId: integer('task_id')
+    .primaryKey()
+    .references(() => task.id, { onDelete: 'cascade' }),
+  attemptedAt: timestamp('attempted_at', { withTimezone: true }).notNull(),
+})
+
+/** A repository whose installation token was refused to the board's CI read, left alone until `retryAt` (#1144). */
+export const pullRequestCiCooldown = pgTable('pull_request_ci_cooldown', {
+  repository: text('repository').primaryKey(),
+  retryAt: timestamp('retry_at', { withTimezone: true }).notNull(),
+})
+
+/**
  * One dogfooding round (`dogfood/`, ADR 0015): a team of agents uses one released version on staging as an end
  * user would. A repository has at most one round per tag, and at most one that has not ended.
  */
