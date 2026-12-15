@@ -24,6 +24,7 @@ import HealthPage from './health/page'
 import InboxPage from './inbox/page'
 import { describeEvent, shortSha } from './lib/format'
 import LoginPage from './login/page'
+import SetupPage from './setup/page'
 import TaskPage from './tasks/[id]/page'
 import { WatchPanel } from './components/WatchPanel'
 import { Card } from './components/Board'
@@ -1130,6 +1131,31 @@ describe('health and the setup', () => {
     renderHealth()
     await waitFor(() => expect(screen.getByText(en.health.setupUnknown)).toBeDefined())
     expect(screen.queryByText('Nothing is wrong with the factory right now.')).toBeNull()
+  })
+})
+
+describe('setup and the sample run (#1107)', () => {
+  const renderSetup = () =>
+    render(
+      <MemoryRouter>
+        <SetupPage />
+      </MemoryRouter>,
+    )
+
+  it('offers to replay the sample run while the setup is not ready', async () => {
+    serve({ 'GET /api/panel/setup': setupMissing })
+    renderSetup()
+    await waitFor(() => expect(screen.getByText(en.setup.sampleTitle)).toBeDefined())
+    expect(screen.getByRole('link', { name: en.setup.watchSample }).getAttribute('href')).toBe(
+      '/sample',
+    )
+  })
+
+  it('offers no sample once the factory can run its own tasks', async () => {
+    serve({ 'GET /api/panel/setup': setupReady })
+    renderSetup()
+    await waitFor(() => expect(screen.getByText(en.setup.readyTitle)).toBeDefined())
+    expect(screen.queryByRole('link', { name: en.setup.watchSample })).toBeNull()
   })
 })
 
