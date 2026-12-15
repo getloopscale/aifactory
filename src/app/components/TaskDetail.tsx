@@ -182,7 +182,7 @@ function TaskTabs({
       className={
         tabbed
           ? 'flex gap-1 overflow-x-auto overflow-y-hidden border-t border-border px-2'
-          : 'flex gap-1 rounded-xl border border-border bg-card p-1'
+          : 'flex gap-1 overflow-x-auto rounded-xl border border-border bg-card p-1'
       }
     >
       {(tabbed ? PANES : TASK_TABS).map((name) => (
@@ -194,12 +194,12 @@ function TaskTabs({
           onClick={() => onPick(name)}
           className={
             tabbed
-              ? `-mb-px flex h-9 shrink-0 items-center gap-1.5 border-b-2 px-2.5 text-[13px] transition-colors ${
+              ? `-mb-px flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[13px] transition-colors ${
                   tab === name
                     ? 'border-primary font-medium text-foreground'
                     : 'border-transparent text-muted-foreground hover:text-foreground'
                 }`
-              : `flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-[13px] transition-colors ${
+              : `flex h-8 shrink-0 grow items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[13px] transition-colors ${
                   tab === name
                     ? 'bg-muted font-medium text-foreground'
                     : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
