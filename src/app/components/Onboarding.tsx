@@ -7,11 +7,13 @@ import {
   type LucideIcon,
   Plug,
   Power,
+  Webhook,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import type {
+  WebhookDeliveryView,
   DoctorReport,
   RepositoriesView,
   RepositoryView,
@@ -21,19 +23,29 @@ import type {
 import type { KnowledgeStatus } from '../../shared/knowledge'
 import { get, put } from '../lib/api'
 import { useCopy } from '../lib/copy'
+import { ago } from '../lib/format'
 import { useResource } from '../lib/live'
 
 import { NewJob } from './NewJob'
 import { RepositoryDoctor } from './RepositoryDoctor'
 import { PageHeader, Quiet, READABLE, Row, RowIcon, Rows, STACK, Surface } from './ui/Surface'
 
-const STEP_IDS = ['connect', 'choose', 'enable'] as const
+const STEP_IDS = ['connect', 'choose', 'enable', 'verify'] as const
 
 const STEP_ICON: Record<(typeof STEP_IDS)[number], LucideIcon> = {
   connect: Plug,
   choose: FolderGit2,
   enable: Power,
+  verify: Webhook,
 }
+
+/** How long the last step waits for a delivery before it says what to check. */
+export const DELIVERY_WAIT_MS = 60_000
+
+/** The setup items that decide whether GitHub can deliver at all. */
+const DELIVERY_ITEMS = ['webhook', 'secret', 'events']
+
+type Delivery = NonNullable<WebhookDeliveryView['delivery']>
 
 /** Each step is done only when it and every step before it are. */
 export const inOrder = (done: boolean[]): boolean[] =>
@@ -85,6 +97,93 @@ function Connect({ report }: { report: SetupReport | undefined }) {
           </Rows>
         </div>
       )}
+    </>
+  )
+}
+
+/**
+ * Waits for a delivery from the repository newer than the moment the step opened. It reads `ingress` and
+ * creates nothing on GitHub: the owner labels or comments on an issue themselves.
+ */
+function Verify({
+  repository,
+  openedAt,
+  arrived,
+  setup,
+  onArrived,
+}: {
+  repository: string
+  openedAt: number
+  arrived: Delivery | undefined
+  setup: SetupReport | undefined
+  onArrived: (delivery: Delivery) => void
+}) {
+  const { t } = useCopy()
+  const latest = useResource<WebhookDeliveryView>(
+    `/api/panel/repositories/${repository}/delivery`,
+    {
+      everyMs: 10_000,
+      stream: false,
+    },
+  )
+  const [late, setLate] = useState(() => Date.now() - openedAt >= DELIVERY_WAIT_MS)
+  const fresh = latest.data?.delivery
+  const counts = fresh && Date.parse(fresh.receivedAt) > openedAt ? fresh : undefined
+
+  useEffect(() => {
+    if (counts && counts.receivedAt !== arrived?.receivedAt) onArrived(counts)
+  }, [counts, arrived, onArrived])
+
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), openedAt + DELIVERY_WAIT_MS - Date.now())
+    return () => clearTimeout(timer)
+  }, [openedAt])
+
+  if (arrived)
+    return (
+      <div className="px-4 py-3">
+        <Alert
+          intent="success"
+          title={t.onboarding.verify.verified}
+          description={t.onboarding.verify.received(
+            arrived.event,
+            ago(arrived.receivedAt, Date.now(), t.time),
+          )}
+        />
+      </div>
+    )
+  const checks = setup?.items.filter((i) => DELIVERY_ITEMS.includes(i.id)) ?? []
+  return (
+    <>
+      <p className={`${TEXT} ${READABLE}`}>{t.onboarding.verify.about(repository)}</p>
+      <Quiet>{t.onboarding.verify.waiting}</Quiet>
+      {late ? (
+        <div className="border-t border-border">
+          <p className={`${TEXT} ${READABLE}`}>{t.onboarding.verify.late}</p>
+          <Rows>
+            <Row
+              lead={<RowIcon icon={CircleAlert} tone="warning" />}
+              title={t.onboarding.verify.secret}
+            />
+            <Row
+              lead={<RowIcon icon={CircleAlert} tone="warning" />}
+              title={t.onboarding.verify.events}
+            />
+            {checks.map((item) =>
+              item.status === 'ok' ? (
+                <Row
+                  key={item.id}
+                  lead={<RowIcon icon={CircleCheck} tone="success" />}
+                  title={item.label}
+                  detail={item.detail}
+                />
+              ) : (
+                <Pending key={item.id} item={item} />
+              ),
+            )}
+          </Rows>
+        </div>
+      ) : null}
     </>
   )
 }
@@ -191,7 +290,7 @@ function Choose({
   )
 }
 
-/** Three steps from a fresh install to a repository that can take its first job, without a form. */
+/** Four steps from a fresh install to a repository whose deliveries are seen, without a form. */
 export function Onboarding() {
   const { t } = useCopy()
   const navigate = useNavigate()
@@ -204,6 +303,13 @@ export function Onboarding() {
   const [knowledge, setKnowledge] = useState<string | null>()
   const [report, setReport] = useState<DoctorReport>()
   const [viewing, setViewing] = useState<number>()
+  // The last step, for one repository: when it opened, what arrived since, and whether the owner skipped it.
+  const [verify, setVerify] = useState<{
+    repository: string
+    openedAt: number
+    arrived?: Delivery
+    skipped?: boolean
+  }>()
 
   useEffect(() => {
     let alive = true
@@ -221,10 +327,13 @@ export function Onboarding() {
   const blocked = report?.items.some((i) => i.status === 'blocked') ?? true
   const notRead = report?.items.some((i) => i.status === 'unknown') ?? false
   // A step counts only when every step before it does: a step ahead of one still being read is not known.
+  const enabled = chosen !== undefined && report?.fullName === chosen.fullName && !blocked
+  const mine = verify && verify.repository === chosen?.fullName ? verify : undefined
   const complete = inOrder([
     setup.data?.ready === true,
     chosen !== undefined,
-    chosen !== undefined && report?.fullName === chosen.fullName && !blocked,
+    enabled,
+    mine?.arrived !== undefined || mine?.skipped === true,
   ])
   const current = complete.findIndex((c) => !c)
   const active = current === -1 ? STEP_IDS.length - 1 : current
@@ -236,6 +345,16 @@ export function Onboarding() {
     label: t.onboarding.steps[id],
     status: complete[i] ? 'done' : i === current ? 'active' : 'pending',
   }))
+
+  const onArrived = useCallback(
+    (arrived: Delivery) => setVerify((v) => (v ? { ...v, arrived } : v)),
+    [],
+  )
+  // The step opens once the repository is enabled; only a delivery after that moment proves the webhook.
+  useEffect(() => {
+    if (enabled && chosen && verify?.repository !== chosen.fullName)
+      setVerify({ repository: chosen.fullName, openedAt: Date.now() })
+  }, [enabled, chosen, verify?.repository])
 
   const step = STEP_IDS[shown]!
   return (
@@ -279,21 +398,39 @@ export function Onboarding() {
               {notRead ? <Quiet>{t.onboarding.enable.notRead}</Quiet> : null}
             </>
           ) : null}
+          {shown === 3 && mine ? (
+            <Verify
+              repository={mine.repository}
+              openedAt={mine.openedAt}
+              arrived={mine.arrived}
+              setup={setup.data}
+              onArrived={onArrived}
+            />
+          ) : null}
         </Surface>
-        {shown === 2 && chosen ? (
-          <>
-            <RepositoryDoctor repo={chosen} onReport={setReport} />
-            {complete[2] ? (
-              <Surface padded>
-                <p className="text-sm text-foreground">{t.onboarding.enable.ready}</p>
+        {shown === 2 && chosen ? <RepositoryDoctor repo={chosen} onReport={setReport} /> : null}
+        {shown === 3 && mine ? (
+          <Surface padded>
+            {complete[3] ? (
+              <>
+                <p className="text-sm text-foreground">
+                  {mine.arrived ? t.onboarding.enable.ready : t.onboarding.verify.skipped}
+                </p>
                 <NewJob
-                  repository={chosen.fullName}
+                  repository={mine.repository}
                   label={t.onboarding.enable.firstJob}
                   onCreated={() => void navigate('/work')}
                 />
-              </Surface>
-            ) : null}
-          </>
+              </>
+            ) : (
+              <Button
+                variant="secondary"
+                onClick={() => setVerify((v) => (v ? { ...v, skipped: true } : v))}
+              >
+                {t.onboarding.verify.skip}
+              </Button>
+            )}
+          </Surface>
         ) : null}
       </div>
     </>

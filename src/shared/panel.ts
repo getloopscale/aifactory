@@ -1013,6 +1013,9 @@ export type SetupItem = {
 
 export type SetupReport = { ready: boolean; items: SetupItem[] }
 
+/** The newest delivery GitHub made for a repository, as the last step of the onboarding reads it. */
+export type WebhookDeliveryView = { delivery: { event: string; receivedAt: string } | null }
+
 /** A conversation as the side menu lists it. */
 export type ChatSummary = {
   id: string

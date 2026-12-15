@@ -810,6 +810,7 @@ export const en = {
       connect: 'Connect GitHub',
       choose: 'Choose a repository',
       enable: 'Turn it on',
+      verify: 'Test the connection',
     },
     connect: {
       about: 'The factory needs these to reach GitHub.',
@@ -833,6 +834,20 @@ export const en = {
       ready: 'Nothing blocks this repository. You can give it the first job.',
       notRead: 'Some items could not be read, so they are not counted as fine.',
       firstJob: 'Open the first job',
+    },
+    verify: {
+      about: (name: string) =>
+        `Give an issue of ${name} the "factory" label, or comment on one. This page waits for GitHub to tell the factory.`,
+      waiting: 'Waiting for a delivery from GitHub…',
+      verified: 'GitHub connection verified.',
+      received: (event: string, when: string) => `"${event}" received ${when}.`,
+      late: 'Nothing has arrived yet. Check these:',
+      secret:
+        'The webhook secret in the GitHub App settings must be the same as GITHUB_WEBHOOK_SECRET, or every delivery is refused.',
+      events:
+        'The App must subscribe to the events the factory reads, at least "Issues" and "Issue comment".',
+      skip: 'Skip the test',
+      skipped: 'The connection was not tested. You can still give the repository its first job.',
     },
   },
   repositoryDetail: {
