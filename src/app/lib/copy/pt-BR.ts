@@ -298,6 +298,8 @@ export const ptBR: Copy = {
     waiting: (count) => `${count} esperando você`,
     wrong: (count) => `${count} para olhar`,
     healthy: 'fábrica saudável',
+    setupMissing: 'configuração incompleta',
+    setupUnknown: 'configuração ainda não lida',
   },
   palette: {
     open: 'Buscar na fábrica',
@@ -1303,6 +1305,12 @@ export const ptBR: Copy = {
     loading: 'Carregando…',
     findings: 'Problemas encontrados',
     nothingWrong: 'Não há nada de errado com a fábrica agora.',
+    setupMissing: {
+      title: 'A configuração não está pronta',
+      detail: 'A fábrica não pode receber trabalho até que a configuração necessária esteja feita.',
+      open: 'Abrir Configuração',
+    },
+    setupUnknown: 'A Configuração ainda não disse se a fábrica está pronta para receber trabalho.',
     since: (when: string) => `desde ${when}`,
     task: (id: number) => `Tarefa ${id}`,
     kind: {
