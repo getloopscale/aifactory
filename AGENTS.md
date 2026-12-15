@@ -511,6 +511,10 @@ reads that file, not a convention.
 - **New code stays under the quality gates.** No new function over CRAP 30 (the baseline in
   `quality/crap-baseline.json` is empty, and an entry may only shrink), duplication under 1%, and a mutation score of 90 on the
   decision logic. A gate that fails is fixed with a test or a smaller function, not by raising the line.
+- **A test checks behaviour, never the text of a document.** A test asserts what the system does or what an
+  executable configuration says. No test reads or asserts the content of documentation (`README.md`,
+  `CHANGELOG.md`, `docs/`, the ADRs, comments), so a fix to a document adds no test and a change of wording never
+  turns CI red.
 - **A run is `Run`, one method per step.** `factory/run.ts` holds what changes during a run (cost, the
   agent's last words, its session) and a method for each step; `run-task.ts` is only the public entry
   points. A new step is a new method, not a branch inside another. The same step goes into
