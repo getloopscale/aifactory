@@ -1718,6 +1718,7 @@ describe('inbox', () => {
 describe('login', () => {
   it('sends the token and shows a wrong one as an error', async () => {
     const calls = serve({
+      'GET /api/panel/login': { configured: true },
       'POST /api/panel/login': () =>
         new Response(JSON.stringify({ error: 'login_refused', message: 'wrong token' }), {
           status: 401,
@@ -1735,7 +1736,11 @@ describe('login', () => {
     fireEvent.click(button)
 
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('wrong token'))
-    expect(calls[0]).toMatchObject({ url: '/api/panel/login', body: { token: 'guess' }, csrf: '1' })
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({
+      url: '/api/panel/login',
+      body: { token: 'guess' },
+      csrf: '1',
+    })
   })
 })
 

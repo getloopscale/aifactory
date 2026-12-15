@@ -1,7 +1,7 @@
 import { route } from 'loopzero/server/define'
 import { z } from 'zod'
 
-import { login } from '../../panel/session'
+import { login, loginConfigured } from '../../panel/session'
 
 /**
  * Every caller counts as one client. The handler gets no socket address, and a forwarded header is
@@ -9,6 +9,15 @@ import { login } from '../../panel/session'
  * Wrong guesses from anyone share one budget; the right token always signs in.
  */
 const CLIENT = 'panel'
+
+/**
+ * Whether the panel can sign anyone in, so the login page can say why it cannot before a token is
+ * typed (#1103). It answers a boolean and never either credential.
+ */
+export const GET = route()
+  .policy('public')
+  .handler(async () => ({ configured: loginConfigured() }))
+  .build()
 
 export const POST = route()
   // Nobody is signed in yet; the token in the body is what proves the owner.

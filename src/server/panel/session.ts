@@ -40,6 +40,18 @@ export function tokenMatches(given: string, expected: string | undefined): boole
   return timingSafeEqual(a, b)
 }
 
+/**
+ * Whether anyone can sign in: both the token and the secret are set and long enough. The login page
+ * asks it before showing the form, and `login` refuses on the same test, so the two never disagree.
+ */
+export function loginConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  const token = env.FACTORY_PANEL_TOKEN
+  return config(env) !== undefined && token !== undefined && token.length >= MIN_SECRET
+}
+
+export const NOT_CONFIGURED =
+  'the panel has no token or secret configured: set FACTORY_PANEL_TOKEN and FACTORY_PANEL_SECRET'
+
 const attempts = new InMemoryStore()
 
 export type LoginOutcome =
@@ -56,9 +68,7 @@ export async function login(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<LoginOutcome> {
   const c = config(env)
-  if (!c || !env.FACTORY_PANEL_TOKEN) {
-    return { ok: false, status: 503, reason: 'the panel has no token or secret configured' }
-  }
+  if (!c || !loginConfigured(env)) return { ok: false, status: 503, reason: NOT_CONFIGURED }
   const identifier = createHash('sha256').update(client).digest('hex')
   const options = { store: attempts, identifier, maxAttempts: 5 }
   if (!tokenMatches(token, env.FACTORY_PANEL_TOKEN)) {
