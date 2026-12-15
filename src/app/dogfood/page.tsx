@@ -220,6 +220,9 @@ export default function DogfoodPage() {
       />
       {board.error ? <p className="mb-3 text-sm text-destructive">{board.error}</p> : null}
       {why ? <p className="mb-3 text-sm text-muted-foreground">{why}</p> : null}
+      {round?.reason ? (
+        <p className="mb-3 text-sm text-muted-foreground">{c.unrun(round.reason)}</p>
+      ) : null}
       {round?.skippedTags.length ? (
         <p title={round.skippedTags.join(', ')} className="mb-3 text-sm text-muted-foreground">
           {c.skipped(round.skippedTags)}

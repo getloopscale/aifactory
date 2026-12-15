@@ -10,6 +10,17 @@ export type GithubPassOptions = {
   log?: (line: string) => void
 }
 
+/** The error `githubAppFromEnv` and `actionDeps` throw when the factory has no GitHub App configured. */
+const NO_APP = /^(GITHUB_APP_ID|GITHUB_APP_PRIVATE_KEY_PATH) is not set$/
+
+/** Whether this process already said it has no App: once per process, not once per cron pass (#1143). */
+let saidNoApp = false
+
+/** Only for tests: forget that the process said it. */
+export const forgetNoApp = () => {
+  saidNoApp = false
+}
+
 /** The budget the factory's polling spends: the installation's core limit, which every repository shares. */
 const POLLED = 'installation:core' as const
 
@@ -47,6 +58,14 @@ export function githubPass<T>(
     const requests = noRequests()
     try {
       return (await countRequests(handler, requests)).value
+    } catch (error) {
+      // A process with no App (a staging, a preview) fails every pass the same way: it says so once and goes on.
+      if (!(error instanceof Error) || !NO_APP.test(error.message)) throw error
+      if (!saidNoApp) {
+        saidNoApp = true
+        log(JSON.stringify({ event: 'github_app_missing', cron, error: error.message }))
+      }
+      return undefined
     } finally {
       if (requests.installation + requests.app + requests.other > 0) {
         const budget = gate.budget(POLLED)

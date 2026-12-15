@@ -10,7 +10,7 @@
   "packageManager": "pnpm@12.8.1",
   "scripts": {
     "dev": "loopzero dev",
-    "build": "loopzero build",
+    "build": "loopzero build && node scripts/build-identity.mjs",
     "start": "loopzero start",
     "preview": "loopzero preview",
     "test": "vitest run --project unit",
