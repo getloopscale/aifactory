@@ -10,7 +10,7 @@ export function pullRequestNumber(url: string | null | undefined): number | unde
 }
 
 /**
- * Makes sure nothing merges an open pull request on its own (getloopscale/aifactory#1073): its auto-merge is
+ * Makes sure nothing merges an open pull request on its own (getloopscale/loopfactory#1073): its auto-merge is
  * turned off and, with `draft`, it is a draft, whatever an earlier pass left on it. Auto-merge an earlier pass
  * turned on outlives a push and a handoff, and GitHub merges the new head once its checks pass. It reads the
  * pull request first and asks only for what is not so already; a merged or closed one is left as it is, and
