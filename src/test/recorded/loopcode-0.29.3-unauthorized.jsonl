@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"exec-bfd0b6c3-c32d-4be3-a556-31f726fe28b2"}
+{"type":"turn.started"}
+{"type":"turn.failed","error":{"message":"openrouter API error: auth_failed (HTTP 401): No auth credentials found [AGENT_ERROR]: the credential was refused — run `loopcode doctor`, then /login to re-authenticate — set LOOPCODE_DIAGNOSTICS=stderr to see the retry sequence and the underlying error"}}

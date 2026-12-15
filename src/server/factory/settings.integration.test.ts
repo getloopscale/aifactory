@@ -134,6 +134,8 @@ describe('the choice of agent, kept in the panel', () => {
     expect(settings.options.map((o) => [o.id, o.ready])).toEqual([
       ['claude-code', true],
       ['codex', true],
+      // Listed like the others, and not ready: this environment holds no key for it.
+      ['loopcode', false],
     ])
     expect(settings.chosen).toEqual({
       builder: null,

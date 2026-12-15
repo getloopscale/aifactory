@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"exec-9b0d0637-584e-4334-9883-5d58e9863392"}
+{"type":"turn.started"}
+{"type":"turn.failed","error":{"message":"openrouter API error: rate_limit (HTTP 429): Rate limit exceeded: limit_rpm/stub [AGENT_ERROR]: the provider is rate-limiting this account — wait and retry, or switch model with /model — set LOOPCODE_DIAGNOSTICS=stderr to see the retry sequence and the underlying error"}}
