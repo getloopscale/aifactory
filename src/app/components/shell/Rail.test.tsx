@@ -59,6 +59,7 @@ describe('the folded menu', () => {
       [t.places.plans, '/plans'],
       [t.places.dogfood, '/dogfood'],
       [t.places.selfImprovement, '/self-improvement'],
+      [t.places.automations, '/automations'],
       [t.places.code, '/code'],
       [t.places.repositories, '/repositories'],
       [t.places.agents, '/agents'],
@@ -114,6 +115,15 @@ describe('the folded menu', () => {
     }
     expect(
       screen.getByRole('button', { name: t.menu.newChat }).getAttribute('aria-current'),
+    ).toBeNull()
+  })
+
+  it('marks the automations page when the owner is on it (#1099)', () => {
+    mount('/automations')
+    const link = screen.getByRole('link', { name: t.places.automations })
+    expect(link.getAttribute('aria-current')).toBe('page')
+    expect(
+      screen.getByRole('link', { name: t.places.board }).getAttribute('aria-current'),
     ).toBeNull()
   })
 

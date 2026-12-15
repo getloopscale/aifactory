@@ -85,6 +85,7 @@ export const ptBR: Copy = {
     ownerRole: 'dono da fábrica',
   },
   places: {
+    automations: 'Automações',
     history: 'Histórico',
     dogfood: 'Dogfooding',
     selfImprovement: 'Automelhoria',
@@ -2120,6 +2121,71 @@ export const ptBR: Copy = {
     notifyDenied:
       'Os avisos estão desligados. O navegador os recusou: permita-os para este site nas configurações do navegador (o cadeado ao lado do endereço) e recarregue.',
     notifyUnsupported: 'Este navegador não mostra avisos.',
+  },
+  automations: {
+    heading: 'Automações',
+    intro:
+      'O que a fábrica faz sozinha: cada cron e cada etapa de uma execução com modo próprio, o modo em vigor e a decisão mais recente que registrou. Esta página só lê; um modo se muda no ambiente.',
+    crons: 'Crons',
+    steps: 'Etapas de toda execução',
+    everyRun: 'toda execução',
+    sources: {
+      environment: 'definido no ambiente',
+      default: 'padrão, nada definido',
+      saved: 'salvo na página dela',
+    },
+    invalid: (raw: string) => `valor inválido "${raw}": a fábrica o recusa`,
+    overrides: (n: number) =>
+      n === 1 ? '1 repositório escolhe o seu' : `${n} repositórios escolhem o seu`,
+    lastDecision: 'Decisão registrada mais recente',
+    lastPass:
+      'Última passada: não registrada. A fábrica não guarda registro das passadas de um cron, só das decisões que elas registram.',
+    noDecision: 'nenhuma registrada ainda.',
+    noHistory: 'nenhuma, não registra decisões próprias.',
+    timeNote:
+      'O horário é o da decisão mais recente registrada, não o da última passada: uma passada que nada decide nada registra.',
+    about: {
+      coordinate:
+        'Trata as exceções das tarefas (checks vermelhos, entregas a uma pessoa, conflitos, base vermelha) com uma ação cada, e conduz o trem de releases.',
+      schedule:
+        'Ordena as execuções na fila e tem um juiz que segura uma issue que ainda não está pronta para ser feita.',
+      improve:
+        'Uma vez por dia, propõe no máximo uma pequena issue de manutenção para cada repositório habilitado.',
+      'knowledge-curator':
+        'Agrupa as notas de conhecimento que dizem a mesma coisa, para juntá-las ou propô-las como regras.',
+      dogfood:
+        'Depois de cada release da fábrica, faz agentes a usarem em staging e registra o que eles reproduzem.',
+      'self-improve':
+        'Faz juízes avaliarem uma amostra das passadas de agentes concluídas, e transforma falhas que se repetem em uma issue.',
+      'watch-promotions':
+        'Acompanha os pull requests de promoção e para a linha quando um fica vermelho.',
+      lens: 'Revisa o trabalho aprovado sem editar, antes do merge, procurando um documento que a mudança torna falso.',
+      'integrate-after-ci':
+        'Conclui as integrações e releases que esperam checks obrigatórios, e devolve o trabalho cujo check falhou.',
+      'publish-changesets':
+        'Conduz um release com changesets: faz o merge do pull request Version Packages e fecha as issues lançadas.',
+      'watch-main':
+        'Acompanha o branch padrão depois de um release e abre um revert quando o commit de merge fica vermelho.',
+      'retry-due':
+        'Executa de novo as tarefas que falharam e cuja espera acabou, poucas de cada vez.',
+      'catch-up':
+        'Pede ao GitHub os webhooks que não chegaram enquanto a fábrica estava fora do ar.',
+      'poll-answers': 'Procura respostas às perguntas que os agentes fizeram nas issues.',
+      supervise:
+        'Verifica a própria fábrica: trabalho que parou de andar e coisas esperando algo que sumiu. Relata e nunca age.',
+      measure: 'Mede os indicadores da fábrica em pontos diários, com suas faixas de controle.',
+      'knowledge-sync':
+        'Mantém a base de conhecimento atual: busca as regras do dono e envia as notas da fábrica.',
+      'push-attention':
+        'Envia uma notificação aos dispositivos do dono para cada item novo da caixa de entrada.',
+      'conversation-recover':
+        'Coloca de novo na fila a entrega das mensagens do dono a um agente parado quando nenhum worker a segura.',
+      'code-idle':
+        'Fecha o espaço de trabalho de uma sessão do Code Mode que ninguém usou por um tempo.',
+      'prune-transcripts': 'Apaga os passos guardados das passadas de agentes depois da retenção.',
+      'prune-ingress':
+        'Apaga as entregas de webhooks ignoradas mais antigas que a janela de recuperação.',
+    },
   },
   dogfood: {
     heading: 'Dogfooding',
