@@ -81,9 +81,9 @@ async function seed(name: string, n: number) {
   const t = task.id
   await q(`insert into repository (full_name) values ($1)`, [name])
   await q(
-    `insert into code_session (title, repository, base_branch, work_branch, harness, mode, state)
-     values ('s', $1, 'workspace', 'code/1', 'claude-code', 'code', 'idle')`,
-    [name],
+    `insert into code_session (id, title, repository, base_branch, work_branch, harness, mode, state)
+     values ($2, 's', $1, 'workspace', 'code/1', 'claude-code', 'code', 'idle')`,
+    [name, `session-${n}`],
   )
   await q(
     `insert into dogfood_round (repository, tag, sha, mode) values ($1, 'v1', 'abc', 'trial')`,
