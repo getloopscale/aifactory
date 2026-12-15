@@ -226,6 +226,8 @@ export const en = {
     waiting: (count: number) => `${count} waiting for you`,
     wrong: (count: number) => `${count} to look at`,
     healthy: 'factory healthy',
+    setupMissing: 'setup not ready',
+    setupUnknown: 'setup not read yet',
   },
   palette: {
     open: 'Search the factory',
@@ -1004,6 +1006,12 @@ export const en = {
     loading: 'Loading…',
     findings: 'Findings',
     nothingWrong: 'Nothing is wrong with the factory right now.',
+    setupMissing: {
+      title: 'The setup is not ready',
+      detail: 'The factory cannot take work until the setup it needs is done.',
+      open: 'Open Setup',
+    },
+    setupUnknown: 'Setup has not said yet whether the factory is ready to take work.',
     since: (when: string) => `since ${when}`,
     task: (id: number) => `Task ${id}`,
     kind: {

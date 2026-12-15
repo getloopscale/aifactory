@@ -1043,9 +1043,71 @@ describe('health metrics', () => {
   })
 })
 
+const setupReady = {
+  ready: true,
+  items: [{ id: 'webhook', label: 'Webhook', status: 'warn', detail: '' }],
+}
+const setupMissing = {
+  ready: false,
+  items: [{ id: 'app', label: 'GitHub App', status: 'missing', detail: '' }],
+}
+
+function renderHealth() {
+  render(
+    <MemoryRouter>
+      <HealthPage />
+    </MemoryRouter>,
+  )
+}
+
+describe('health and the setup', () => {
+  it('points to Setup instead of the all-clear when the setup is not ready', async () => {
+    serve({ 'GET /api/panel/health': report(), 'GET /api/panel/setup': setupMissing })
+    renderHealth()
+    await waitFor(() => expect(screen.getByText('The setup is not ready')).toBeDefined())
+    expect(screen.getByRole('link', { name: 'Open Setup' }).getAttribute('href')).toBe('/setup')
+    expect(screen.queryByText('Nothing is wrong with the factory right now.')).toBeNull()
+  })
+
+  it('points to Setup alongside the other findings', async () => {
+    serve({
+      'GET /api/panel/health': report({ findings: [found({})] }),
+      'GET /api/panel/setup': setupMissing,
+    })
+    renderHealth()
+    await waitFor(() => expect(screen.getByText('The setup is not ready')).toBeDefined())
+    expect(screen.getByText(en.health.kind.run)).toBeDefined()
+  })
+
+  it('keeps the all-clear for a ready setup, even with optional warnings', async () => {
+    serve({ 'GET /api/panel/health': report(), 'GET /api/panel/setup': setupReady })
+    renderHealth()
+    await waitFor(() =>
+      expect(screen.getByText('Nothing is wrong with the factory right now.')).toBeDefined(),
+    )
+    expect(screen.queryByText('The setup is not ready')).toBeNull()
+  })
+
+  it('says nothing is wrong only once Setup was read: not while it loads, nor after it failed', async () => {
+    serve({
+      'GET /api/panel/health': report(),
+      'GET /api/panel/setup': () => new Promise(() => {}),
+    })
+    renderHealth()
+    await waitFor(() => expect(screen.getByText(en.health.setupUnknown)).toBeDefined())
+    expect(screen.queryByText('Nothing is wrong with the factory right now.')).toBeNull()
+    cleanup()
+
+    serve({ 'GET /api/panel/health': report() })
+    renderHealth()
+    await waitFor(() => expect(screen.getByText(en.health.setupUnknown)).toBeDefined())
+    expect(screen.queryByText('Nothing is wrong with the factory right now.')).toBeNull()
+  })
+})
+
 describe('health', () => {
   it('shows what the factory costs, per agent and role, and says when an agent reports no cost', async () => {
-    serve({ 'GET /api/panel/health': report() })
+    serve({ 'GET /api/panel/health': report(), 'GET /api/panel/setup': setupReady })
     render(
       <MemoryRouter>
         <HealthPage />
@@ -1320,7 +1382,10 @@ describe('health', () => {
     expect(screen.queryByText('Nothing is wrong with the factory right now.')).toBeNull()
     cleanup()
 
-    serve({ 'GET /api/panel/health': report({ assistProvider: null }) })
+    serve({
+      'GET /api/panel/health': report({ assistProvider: null }),
+      'GET /api/panel/setup': setupReady,
+    })
     render(
       <MemoryRouter>
         <HealthPage />
