@@ -90,7 +90,11 @@ describe('the lens', () => {
 
 describe('the agents that could start now', () => {
   it('lists every agent the factory knows, ready or not', () => {
-    expect(engineOptions(nothingSaved).map((o) => o.id)).toEqual(['claude-code', 'codex'])
+    expect(engineOptions(nothingSaved).map((o) => o.id)).toEqual([
+      'claude-code',
+      'codex',
+      'loopcode',
+    ])
   })
 
   it('says what is missing for one that cannot start, instead of hiding it', () => {

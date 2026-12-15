@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest'
 import { providerRefusal } from './harness'
 import { parseClaudeResult } from './harness-claude'
 import { parseCodexResult } from './harness-codex'
+import { parseLoopcodeResult } from './harness-loopcode'
+import { loopcodeEvents } from './transcript'
 
 /**
  * What the pinned CLIs printed for a refusal of the provider, recorded on 2026-11-29 and kept verbatim
@@ -38,6 +40,49 @@ describe('a refusal recorded from Codex 0.166.0 (#1063)', () => {
     ['5xx', 'transient'],
   ] as const)('reads the recorded %s as %s', (name, refusal) => {
     const result = parseCodexResult(1, recorded(`codex-0.166.0-${name}`), '')
+    expect(result.ok).toBe(false)
+    expect(providerRefusal(result)).toBe(refusal)
+  })
+})
+
+/**
+ * What lpzcode 0.29.3 printed on 2026-12-15, kept verbatim. Each is the CLI's answer to a local server standing in
+ * for OpenRouter (`OPENROUTER_API_BASE_URL`): a model that calls `update_plan` and then answers, and the API's 401,
+ * 429 and 500. No real model was called to record them.
+ */
+describe('a pass recorded from LoopCode 0.29.3', () => {
+  it('yields the tool call, its result and the message as events, and reads the result', () => {
+    const stdout = recorded('loopcode-0.29.3-tool')
+    const events = stdout.split('\n').flatMap(loopcodeEvents)
+    expect(events).toEqual([
+      { kind: 'tool_use', tool: 'update_plan', content: '' },
+      { kind: 'tool_result', tool: 'update_plan', content: 'update_plan completed' },
+      { kind: 'message', content: 'The README says: hello from the fixture.' },
+      { kind: 'cost', content: '2407 tokens in, 67 out' },
+    ])
+    expect(parseLoopcodeResult(0, stdout, '')).toEqual({
+      ok: true,
+      summary: 'The README says: hello from the fixture.',
+      sessionId: 'exec-4b699a08-bb63-4d42-851a-4c71c7f0aad2',
+      tokensIn: 2407,
+      tokensOut: 67,
+    })
+  })
+
+  it('resumes the same session', () => {
+    const result = parseLoopcodeResult(0, recorded('loopcode-0.29.3-resume'), '')
+    expect(result).toMatchObject({
+      ok: true,
+      sessionId: 'exec-4b699a08-bb63-4d42-851a-4c71c7f0aad2',
+    })
+  })
+
+  it.each([
+    ['unauthorized', 'unauthorized'],
+    ['quota', 'quota'],
+    ['5xx', 'transient'],
+  ] as const)('reads the recorded %s as %s', (name, refusal) => {
+    const result = parseLoopcodeResult(1, recorded(`loopcode-0.29.3-${name}`), '')
     expect(result.ok).toBe(false)
     expect(providerRefusal(result)).toBe(refusal)
   })

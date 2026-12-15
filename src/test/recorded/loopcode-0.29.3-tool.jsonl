@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"exec-4b699a08-bb63-4d42-851a-4c71c7f0aad2"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"call-edeccc1d-5581-4c8e-a7a0-bf58ab196255","type":"command_execution","command":"update_plan","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"call-edeccc1d-5581-4c8e-a7a0-bf58ab196255","type":"command_execution","command":"update_plan","status":"completed"}}
+{"type":"item.completed","item":{"id":"item_msg","type":"agent_message","text":"The README says: hello from the fixture."}}
+{"type":"turn.completed","usage":{"input_tokens":2407,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":67,"reasoning_output_tokens":0}}
