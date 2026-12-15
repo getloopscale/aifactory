@@ -190,6 +190,34 @@ describe('the side of the task page', () => {
     expect(frame()?.getAttribute('data-side')).toBe('narrow')
     expect(screen.getByRole('tab', { name: /^Runs/ }).getAttribute('aria-selected')).toBe('true')
   })
+
+  it('keeps every tab label on one line and scrolls the bar instead, in Portuguese (#1121)', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'pt-BR')
+    serve({ 'GET /api/panel/tasks/5': detail() })
+    render(
+      <MemoryRouter initialEntries={['/tasks/5']}>
+        <CopyProvider>
+          <Routes>
+            <Route path="/tasks/:id" element={<TaskPage />} />
+          </Routes>
+        </CopyProvider>
+      </MemoryRouter>,
+    )
+    const timeline = await screen.findByRole('tab', { name: /^Linha do tempo/ })
+    window.localStorage.clear()
+    expect(frame()?.getAttribute('data-side')).toBe('narrow')
+    expect(screen.getByRole('tablist').className).toContain('overflow-x-auto')
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab.className).toContain('whitespace-nowrap')
+      expect(tab.className).toContain('shrink-0')
+      expect(tab.className).not.toContain('flex-1')
+    }
+    expect(timeline.getAttribute('aria-selected')).toBe('true')
+    fireEvent.click(screen.getByRole('tab', { name: /^Execuções/ }))
+    expect(screen.getByRole('tab', { name: /^Execuções/ }).getAttribute('aria-selected')).toBe(
+      'true',
+    )
+  })
 })
 
 describe('the task page when only the id in the address changes', () => {
@@ -1718,6 +1746,7 @@ describe('inbox', () => {
 describe('login', () => {
   it('sends the token and shows a wrong one as an error', async () => {
     const calls = serve({
+      'GET /api/panel/login': { configured: true },
       'POST /api/panel/login': () =>
         new Response(JSON.stringify({ error: 'login_refused', message: 'wrong token' }), {
           status: 401,
@@ -1735,7 +1764,11 @@ describe('login', () => {
     fireEvent.click(button)
 
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('wrong token'))
-    expect(calls[0]).toMatchObject({ url: '/api/panel/login', body: { token: 'guess' }, csrf: '1' })
+    expect(calls.find((c) => c.method === 'POST')).toMatchObject({
+      url: '/api/panel/login',
+      body: { token: 'guess' },
+      csrf: '1',
+    })
   })
 })
 
