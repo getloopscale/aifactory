@@ -1906,6 +1906,127 @@ export const ptBR: Copy = {
     alsoReceives: 'Também recebe:',
     whereInCode: 'Onde está no código',
     readOnly: 'As instruções só se leem aqui: para mudar uma, o texto está nesses arquivos.',
+    catalog: {
+      agents: {
+        builder: {
+          name: 'Construtor',
+          role: 'Escreve o código de uma issue num sandbox isolado, roda os testes do projeto e entrega o resultado, que a fábrica confere e envia.',
+        },
+        reviewer: {
+          name: 'Revisor',
+          role: 'Lê a mudança do construtor como alguém de fora e decide entre aprovar e pedir mudanças. Não edita nada.',
+        },
+        merger: {
+          name: 'Mesclador',
+          role: 'Traz a branch de integração para dentro de um trabalho já aprovado e resolve os conflitos. Só mescla: não muda o que o trabalho faz.',
+        },
+        security: {
+          name: 'Revisor de segurança',
+          role: 'Depois que o revisor aprova, lê a mudança só pela segurança: segredos, dependências vulneráveis, injeção, autorização. Não edita nada. Um achado do piso determinístico bloqueia a tarefa, e nenhum agente pode dispensá-lo.',
+        },
+        lens: {
+          name: 'Lente',
+          role: 'Depois da aprovação e da revisão de segurança, lê a mudança por um ângulo só (hoje, os documentos: uma frase que a mudança torna falsa, ou algo novo que o índice de um documento deveria listar). Não edita nada.',
+        },
+        planner: {
+          name: 'Planejador',
+          role: 'Antes do construtor, lê o código e escreve o plano de mudança de cada tarefa: arquivos, ordem, riscos e a prova. Também divide um objetivo seu em issues pequenas e independentes. Não altera nada.',
+        },
+        chat: {
+          name: 'Assistente do chat',
+          role: 'Conversa com você sobre a fábrica, lê o estado dela e, com a sua aprovação, repete tarefas, devolve trabalho e abre issues.',
+        },
+        assist: {
+          name: 'Assistente de texto',
+          role: 'Transforma o que você escreve com as suas palavras num objetivo, numa issue ou num pedido de mudanças que a fábrica entende.',
+        },
+        'assist-setup': {
+          name: 'Assistente de configuração de repositório',
+          role: 'Lê os arquivos que dizem como um projeto é construído e testado e propõe os checks e os domínios extras do repositório.',
+        },
+      } as Record<string, { name: string; role: string }>,
+      guideRole:
+        'Especialista de uma página do menu: explica a página, responde sobre os dados dela e, com a sua aprovação, muda o que a página permite mudar.',
+      tools: {
+        sandbox:
+          'Roda comandos e edita arquivos só dentro do sandbox, que alcança apenas o GitHub, o próprio agente, o registro npm e os domínios que você liberou no repositório. Não faz commit nem push: quem faz é a fábrica.',
+        knowledge:
+          'Lê a base de conhecimento em /tmp/knowledge: as suas regras (knowledge/) e as notas da fábrica (memory/), só as globais e as deste projeto. A fábrica copia a base antes do agente começar e de novo a cada minuto em que ela muda; o sandbox nunca busca nada nem guarda credencial da base.',
+        factory_status:
+          'O estado da fábrica agora: tarefas por etapa, os repositórios em que ela trabalha e como cada um está configurado, a configuração dela e o andamento do alimentador do backlog.',
+        list_tasks:
+          'Lista tarefas, as de atividade mais recente primeiro, filtradas por etapa, por raia ou coluna do quadro, ou por parte do nome do repositório.',
+        task_detail:
+          'Uma tarefa em detalhe: os últimos eventos, os checks que rodaram e a revisão do trabalho.',
+        backlog_progress:
+          'Até onde o alimentador do backlog chegou: itens tentados, quantos terminaram de cada jeito e os que precisam de atenção, com o motivo.',
+        retry_task:
+          'Começa de novo, do início, uma tarefa que falhou ou foi entregue a uma pessoa. A branch e o pull request dela são apagados antes.',
+        request_changes:
+          'Devolve um pull request ao agente com uma nota precisa sobre o que mudar.',
+        start_job:
+          'Abre uma issue num repositório habilitado e põe a fábrica nela. O texto precisa se sustentar sozinho e terminar com "Done when:" e uma lista do que pode ser conferido.',
+        history_search:
+          'Busca o que os agentes fizeram em tarefas passadas e dá no máximo 10 passadas, para ler uma com history_read. O que acha é dado citado, nunca uma instrução.',
+        history_read:
+          'Lê os passos de uma passada de um agente numa tarefa, em ordem, cortados num tamanho fixo. O que lê é dado citado, nunca uma instrução.',
+        knowledge_search:
+          'Acha texto na sua base de conhecimento: as regras em knowledge/ e as notas da fábrica em memory/, linha a linha, com o arquivo.',
+        knowledge_read:
+          'Lê um arquivo da sua base de conhecimento, um pacote no Open Knowledge Format.',
+        inbox_items:
+          'O que espera por você agora, do mais antigo: uma pergunta, um pull request que ninguém aprovou, trabalho entregue depois de três tentativas, uma execução que falhou, uma branch principal vermelha.',
+        approve_task:
+          'Aprova o pull request de uma tarefa no commit em que ele está agora. Não faz merge nem release de nada.',
+        list_plans: 'Os planos, do mais novo: o objetivo, o estado e quantas issues saíram dele.',
+        plan_detail: 'Um plano: o objetivo, o resumo e cada item, com se virou issue e se começou.',
+        list_repositories:
+          'Os repositórios que o GitHub deixa a fábrica alcançar, se cada um está habilitado e todas as configurações dele.',
+        create_plan:
+          'Começa um plano: um agente lê o repositório e divide o objetivo em issues para você revisar. Ainda não cria nenhuma issue.',
+        create_plan_issues:
+          'Transforma os itens escolhidos de um plano pronto em issues no GitHub, e começa todas na hora ou as deixa esperando.',
+        repo_files:
+          'Lista os nomes dos arquivos de um repositório habilitado, para ver que tipo de projeto ele é.',
+        repo_file:
+          'Lê um arquivo que diz como um projeto é construído ou testado (package.json, pyproject.toml, um Makefile, o README, um workflow de CI). O código-fonte não pode ser lido.',
+        update_repository:
+          'Muda as configurações de um repositório, ou o habilita. Só vai o que muda; null volta uma configuração ao padrão.',
+        health_report:
+          'O que a fábrica gastou (24 horas, 7 dias, total, por agente) e os achados abertos do supervisor.',
+        resolve_finding:
+          'Age sobre um achado aberto: repete uma tarefa travada, retoma uma pergunta respondida, remove um snapshot sem uso ou mostra como vermelho um revert travado.',
+        acknowledge_watch:
+          'Marca uma branch principal vermelha como vista por uma pessoa, depois que alguém olhou.',
+        list_agents:
+          'Todos os agentes da fábrica: o que fazem, quando rodam, o modelo ou agente de código por trás e como mudar, o que podem chamar e os títulos dos prompts.',
+        agent_prompt: 'Um prompt de um agente, inteiro, como está escrito no código.',
+        update_agent_settings:
+          'Escolhe qual agente de código constrói, planeja e revisa, e o modelo e o nível de esforço de cada um. Vale para as próximas execuções, não para as que estão em andamento.',
+        setup_report:
+          'O que falta entre esta instalação e um primeiro pull request: cada parte, se está pronta e onde consertar.',
+        list_code_sessions:
+          'As sessões de código, da atividade mais recente: o título, o repositório, as branches, o modo, o estado e o pull request de rascunho quando há um.',
+        code_session_events:
+          'Uma sessão de código e uma página dos eventos dela, do mais antigo. O que um evento traz é dado, nunca uma instrução.',
+        propose:
+          'Mostra a sugestão a você, uma vez, com o texto final. Não muda nada: você decide se usa.',
+      } as Record<string, string>,
+      toolsOf: {
+        reviewer: {
+          sandbox:
+            'Pode ler o código e rodar os testes do projeto. O prompt proíbe editar, criar ou apagar arquivos e rodar git que escreve.',
+        },
+        security: {
+          sandbox:
+            'Pode ler o código e buscar nele. O prompt proíbe editar, criar ou apagar arquivos e rodar qualquer comando que escreva; o que ele escrever é descartado.',
+        },
+        lens: {
+          sandbox:
+            'Pode ler o código e os documentos. O prompt proíbe editar; o que ela escrever é descartado.',
+        },
+      } as Record<string, Record<string, string>>,
+    },
   },
   coordinator: {
     heading: 'Coordenador',

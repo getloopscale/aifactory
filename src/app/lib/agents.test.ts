@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import type { AgentEntry } from '../../shared/panel'
 
-import { filterAgents, markCount, pieces } from './agents'
+import { agentCatalog } from '../../server/factory/agent-catalog'
+
+import { filterAgents, localizeAgents, markCount, pieces } from './agents'
+import { DICTIONARIES } from './copy'
 
 const agent = (over: Partial<AgentEntry>): AgentEntry => ({
   id: 'a',
@@ -111,5 +114,116 @@ describe('markCount', () => {
   it('counts the places a task fills in', () => {
     expect(markCount('‹a› and ‹b› and ‹a›')).toBe(3)
     expect(markCount('none')).toBe(0)
+  })
+})
+
+describe('localizeAgents (#1095)', () => {
+  const server = [
+    agent({
+      id: 'builder',
+      group: 'factory',
+      name: 'Construtor',
+      role: 'Escreve o código',
+      tools: [{ name: 'sandbox', description: 'Roda comandos', effect: 'sandbox' }],
+    }),
+    agent({
+      id: 'reviewer',
+      tools: [{ name: 'sandbox', description: 'Pode ler', effect: 'sandbox' }],
+    }),
+    agent({ id: 'guide-board', name: 'Guia do Quadro', role: 'Especialista' }),
+    agent({
+      id: 'someday',
+      name: 'Novo',
+      role: 'Ainda sem cópia',
+      tools: [{ name: 'new_tool', description: 'Faz algo', effect: 'asks' }],
+    }),
+  ]
+  const names = DICTIONARIES.en.guides.names
+
+  it('names each agent, says what it does and describes its tools in the language of the panel', () => {
+    const [builder, reviewer, guide] = localizeAgents(server, DICTIONARIES.en.agents.catalog, names)
+    expect(builder.name).toBe('Builder')
+    expect(builder.role).toBe(DICTIONARIES.en.agents.catalog.agents.builder.role)
+    expect(builder.tools[0].description).toBe(DICTIONARIES.en.agents.catalog.tools.sandbox)
+    expect(reviewer.tools[0].description).toBe(
+      DICTIONARIES.en.agents.catalog.toolsOf.reviewer.sandbox,
+    )
+    expect(guide.name).toBe('Guide of the Board')
+    expect(guide.role).toBe(DICTIONARIES.en.agents.catalog.guideRole)
+  })
+
+  it('keeps the prompts, the model and every other field the server sent', () => {
+    const [builder] = localizeAgents(server, DICTIONARIES.en.agents.catalog, names)
+    const sandbox = DICTIONARIES.en.agents.catalog.tools.sandbox
+    expect(builder).toEqual({
+      ...server[0],
+      name: 'Builder',
+      role: DICTIONARIES.en.agents.catalog.agents.builder.role,
+      tools: [{ name: 'sandbox', description: sandbox, effect: 'sandbox' }],
+    })
+  })
+
+  it('keeps the words of the server for an agent or a tool it has no copy of', () => {
+    const someday = localizeAgents(server, DICTIONARIES.en.agents.catalog, names)[3]
+    expect([someday.name, someday.role, someday.tools[0].description]).toEqual([
+      'Novo',
+      'Ainda sem cópia',
+      'Faz algo',
+    ])
+  })
+
+  it('finds an agent by the name it has in the language of the panel', () => {
+    const shown = filterAgents(
+      localizeAgents(server, DICTIONARIES.en.agents.catalog, names),
+      'guide of the',
+    )
+    expect(shown.map((a) => a.id)).toEqual(['guide-board'])
+  })
+
+  describe.each(['en', 'pt-BR'] as const)('the real catalog in %s', (language) => {
+    const catalog = agentCatalog({}, () => 'context').agents
+    const copy = DICTIONARIES[language].agents.catalog
+    const localized = localizeAgents(catalog, copy, DICTIONARIES[language].guides.names)
+
+    it('has a name and a role of its own for every agent', () => {
+      for (const [index, agent] of catalog.entries()) {
+        const guide = agent.id.startsWith('guide-')
+        expect(guide || agent.id in copy.agents, agent.id).toBe(true)
+        const names = DICTIONARIES[language].guides.names as Record<string, string>
+        if (guide) expect(localized[index].name, agent.id).toBe(names[agent.id.slice(6)])
+      }
+    })
+
+    it('has a description of its own for every tool of every agent', () => {
+      for (const agent of catalog)
+        for (const tool of agent.tools)
+          expect(
+            copy.toolsOf[agent.id]?.[tool.name] ?? copy.tools[tool.name],
+            `${agent.id}/${tool.name}`,
+          ).toBeTruthy()
+    })
+  })
+
+  it('says the same tools in English and in Portuguese', () => {
+    expect(Object.keys(DICTIONARIES.en.agents.catalog.tools).sort()).toEqual(
+      Object.keys(DICTIONARIES['pt-BR'].agents.catalog.tools).sort(),
+    )
+    expect(Object.keys(DICTIONARIES.en.agents.catalog.agents).sort()).toEqual(
+      Object.keys(DICTIONARIES['pt-BR'].agents.catalog.agents).sort(),
+    )
+  })
+
+  it('leaves no Portuguese name or role in English', () => {
+    const catalog = agentCatalog({}, () => 'context').agents
+    const english = localizeAgents(
+      catalog,
+      DICTIONARIES.en.agents.catalog,
+      DICTIONARIES.en.guides.names,
+    )
+    for (const agent of english) {
+      expect(agent.name).not.toMatch(/Construtor|Revisor|Assistente|Guia /)
+      expect(agent.role).not.toMatch(/ não | uma | você /)
+      for (const tool of agent.tools) expect(tool.description).not.toMatch(/ não | uma | você /)
+    }
   })
 })
