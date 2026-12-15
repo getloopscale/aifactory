@@ -227,19 +227,32 @@ function Shell() {
   const location = useLocation()
   const navigate = useNavigate()
   const onLogin = location.pathname === '/login'
+  // Who is there is read once, and kept fresh only for the owner: the stream and the rest of the panel's API
+  // refuse everyone else, so nothing below is asked before a session exists (#1106). The login reloads the page.
+  const [owner, setOwner] = useState(false)
   const me = useResource<{ owner: boolean; name?: string; language?: string }>('/api/panel/me', {
-    everyMs: 60_000,
+    everyMs: owner ? 60_000 : 0,
+    stream: false,
   })
-  const inbox = useResource<{ items: InboxItem[]; alerts?: unknown[] }>('/api/panel/inbox')
-  const health = useResource<HealthReport>('/api/panel/health', { everyMs: 60_000 })
-  const pulse = useResource<PulseReport>('/api/panel/pulse')
+  const signedIn = me.data?.owner === true
+  useEffect(() => setOwner(signedIn), [signedIn])
+  const inbox = useResource<{ items: InboxItem[]; alerts?: unknown[] }>('/api/panel/inbox', {
+    enabled: signedIn,
+  })
+  const health = useResource<HealthReport>('/api/panel/health', {
+    everyMs: 60_000,
+    enabled: signedIn,
+  })
+  const pulse = useResource<PulseReport>('/api/panel/pulse', { enabled: signedIn })
   const repositories = useResource<RepositoriesView>('/api/panel/repositories', {
     everyMs: 60_000,
     stream: false,
+    enabled: signedIn,
   })
   const setupReport = useResource<SetupReport>('/api/panel/setup', {
     everyMs: 30_000,
     stream: false,
+    enabled: signedIn,
   })
   const setup = setupCount(setupReport)
   const [menuHidden, setMenuHidden] = useMenuHidden()
@@ -264,7 +277,6 @@ function Shell() {
     if (me.data && !me.data.owner && !onLogin) void navigate('/login', { replace: true })
   }, [me.data, onLogin, navigate])
 
-  const signedIn = me.data?.owner === true
   const [palette, setPalette] = useState(false)
   const openPalette = useCallback(() => setPalette(true), [])
   const goTo = useCallback((path: string) => void navigate(path), [navigate])
