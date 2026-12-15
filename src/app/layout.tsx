@@ -37,7 +37,7 @@ import { useEscape, useShortcuts } from './lib/keys'
 /** The title and the favicon say how many items wait, for a tab the owner is not looking at. */
 function useTabSigns(count: number) {
   useEffect(() => {
-    document.title = count > 0 ? `(${count}) aifactory` : 'aifactory'
+    document.title = count > 0 ? `(${count}) LoopFactory` : 'LoopFactory'
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
     if (!link) {
       link = document.createElement('link')

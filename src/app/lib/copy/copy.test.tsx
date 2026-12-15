@@ -30,6 +30,13 @@ describe('the dictionaries', () => {
     const extra: Copy = { ...ptBR, extra: 'x' }
     expect([missing, extra]).toHaveLength(2)
   })
+
+  it('name the product LoopFactory in both languages', () => {
+    for (const copy of [en, ptBR]) {
+      expect(copy.attention.notificationTitle).toBe('LoopFactory')
+      expect(copy.agents.metaTitle).toMatch(/ · LoopFactory$/)
+    }
+  })
 })
 
 describe('the run limit field', () => {

@@ -10,7 +10,7 @@ export default function Page() {
   const { chatId } = useParams()
   return (
     <>
-      <Metadata title="aifactory" description={t.chat.metaDescription} />
+      <Metadata title="LoopFactory" description={t.chat.metaDescription} />
       <ChatView key={chatId} chatId={chatId} />
     </>
   )

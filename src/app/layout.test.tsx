@@ -554,14 +554,14 @@ describe('the owner is told when something waits', () => {
   it('puts the count in the title and a dot on the favicon', async () => {
     serve({ ...signedIn, 'GET /api/panel/inbox': { items: [entry(1), entry(2)] } })
     renderAt('/')
-    await waitFor(() => expect(document.title).toBe('(2) aifactory'))
+    await waitFor(() => expect(document.title).toBe('(2) LoopFactory'))
     expect(document.querySelector('link[rel="icon"]')?.getAttribute('href')).toBe(
       '/favicon-attention.svg',
     )
     cleanup()
     serve({ ...signedIn, 'GET /api/panel/inbox': { items: [] } })
     renderAt('/')
-    await waitFor(() => expect(document.title).toBe('aifactory'))
+    await waitFor(() => expect(document.title).toBe('LoopFactory'))
     expect(document.querySelector('link[rel="icon"]')?.getAttribute('href')).toBe('/favicon.svg')
   })
 
@@ -583,6 +583,7 @@ describe('the owner is told when something waits', () => {
     await give([entry(1)])
     await waitFor(() => expect(FakeNotification.made).toHaveLength(1))
     expect(FakeNotification.made[0]?.options?.body).toBe('pergunta 1')
+    expect(FakeNotification.made[0]?.title).toBe('LoopFactory')
     await give([entry(1)])
     expect(FakeNotification.made).toHaveLength(1)
     act(() => FakeNotification.made[0]?.onclick?.())
@@ -606,7 +607,7 @@ describe('the owner is told when something waits', () => {
       renderAt('/')
       await waitFor(() => expect(screen.getByText('the chat')).toBeDefined())
       await give([entry(1)])
-      await waitFor(() => expect(document.title).toBe('(1) aifactory'))
+      await waitFor(() => expect(document.title).toBe('(1) LoopFactory'))
       expect(FakeNotification.made).toHaveLength(0)
       expect(FakeNotification.requestPermission).not.toHaveBeenCalled()
     },

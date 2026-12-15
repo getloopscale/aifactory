@@ -1937,7 +1937,7 @@ export const ptBR: Copy = {
     outOfScope: 'Fora do escopo',
   },
   agents: {
-    metaTitle: 'Agentes · aifactory',
+    metaTitle: 'Agentes · LoopFactory',
     metaDescription: 'Os agentes da fábrica e os prompts de cada um.',
     heading: 'Agentes',
     intro:
@@ -2143,7 +2143,7 @@ export const ptBR: Copy = {
   attention: {
     one: (summary) => `Esperando por você: ${summary}`,
     many: (count, summary) => `${count} itens esperam por você. O primeiro: ${summary}`,
-    notificationTitle: 'aifactory',
+    notificationTitle: 'LoopFactory',
     openTask: 'Abrir a tarefa',
     dismiss: 'Dispensar',
     notify: 'Me avise',

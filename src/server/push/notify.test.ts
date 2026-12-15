@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { AssistProviderRefusal, InboxItem } from '../../shared/panel'
 
 import { alertIdentity, departed, newMessages } from './notify'
+import { testMessage } from './pass'
 
 const item = (id: number, kind: InboxItem['kind'], at: string, summary = 's'): InboxItem =>
   ({ task: { id }, kind, summary, at }) as InboxItem
@@ -103,5 +104,16 @@ describe('a refused key of the assistants (#1137)', () => {
       'assist:openrouter:auth',
       'assist:anthropic:auth',
     ])
+  })
+})
+
+describe('testMessage', () => {
+  it('is titled LoopFactory and links to the panel', () => {
+    expect(testMessage(ORIGIN)).toEqual({
+      title: 'LoopFactory',
+      body: 'Notifications are on for this device.',
+      url: ORIGIN,
+      tag: 'push-test',
+    })
   })
 })
