@@ -21,7 +21,7 @@ import { Rail } from './components/shell/Rail'
 import { setupAttention } from './components/shell/SetupCount'
 import { Palette } from './components/shell/Palette'
 import { Sidebar } from './components/shell/Sidebar'
-import { StatusBar } from './components/shell/StatusBar'
+import { readiness, StatusBar } from './components/shell/StatusBar'
 import { inWork, TopBar } from './components/shell/TopBar'
 import { post } from './lib/api'
 import { nextAttention, type Announcement } from './lib/attention'
@@ -363,7 +363,12 @@ function Shell() {
                   />
                 </main>
                 {signedIn && !compact ? (
-                  <StatusBar pulse={pulseNow} waiting={waiting} wrong={wrong} />
+                  <StatusBar
+                    pulse={pulseNow}
+                    waiting={waiting}
+                    wrong={wrong}
+                    setup={readiness(setupReport)}
+                  />
                 ) : null}
               </div>
               {signedIn ? <GuidePanel /> : null}

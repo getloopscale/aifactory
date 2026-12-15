@@ -1,11 +1,17 @@
 import { useRef, useState } from 'react'
 import { Button } from '@getloopscale/ui'
-import { CircleDollarSign, KeyRound, Stethoscope, TriangleAlert } from 'lucide-react'
+import { CircleDollarSign, KeyRound, Settings2, Stethoscope, TriangleAlert } from 'lucide-react'
 import { Link } from 'react-router'
 
-import type { AssistProviderRefusal, FindingView, HealthReport } from '../../shared/panel'
+import type {
+  AssistProviderRefusal,
+  FindingView,
+  HealthReport,
+  SetupReport,
+} from '../../shared/panel'
 import { AgentIcon } from '../components/floor/AgentIcon'
 import { MetricsSection } from '../components/MetricsSection'
+import { readiness } from '../components/shell/StatusBar'
 import {
   PageHeader,
   Pane,
@@ -150,6 +156,24 @@ function AssistProviderRow({ refusal }: { refusal: AssistProviderRefusal }) {
   )
 }
 
+/** A factory whose setup is not ready takes no work, whatever else is fine: one row that leads to Setup. */
+function SetupMissingRow() {
+  const { t } = useCopy()
+  const s = t.health.setupMissing
+  return (
+    <Row
+      lead={<RowIcon icon={Settings2} tone="destructive" />}
+      title={s.title}
+      detail={s.detail}
+      trail={
+        <Link to="/setup" className="text-foreground underline underline-offset-2">
+          {s.open}
+        </Link>
+      }
+    />
+  )
+}
+
 /** Some runs reported a cost and some did not. */
 const partlyReported = (g: { reportedRuns: number; runs: number }) =>
   g.reportedRuns !== 0 && g.reportedRuns < g.runs
@@ -160,7 +184,12 @@ export default function HealthPage() {
   const { t } = useCopy()
   const h = t.health
   const report = useResource<HealthReport>('/api/panel/health')
+  const setup = readiness(
+    useResource<SetupReport>('/api/panel/setup', { everyMs: 30_000, stream: false }),
+  )
   const data = report.data
+  const notReady = setup === 'not_ready'
+  const rows = (data?.findings.length ?? 0) + (data?.assistProvider ? 1 : 0) + (notReady ? 1 : 0)
   return (
     <Workbench
       columns={data ? 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)]' : undefined}
@@ -178,15 +207,12 @@ export default function HealthPage() {
       ) : (
         <>
           <Pane>
-            <Surface
-              title={h.findings}
-              icon={Stethoscope}
-              count={data.findings.length + (data.assistProvider ? 1 : 0)}
-            >
-              {data.findings.length === 0 && !data.assistProvider ? (
-                <Quiet>{h.nothingWrong}</Quiet>
+            <Surface title={h.findings} icon={Stethoscope} count={rows}>
+              {rows === 0 ? (
+                <Quiet>{setup === 'ready' ? h.nothingWrong : h.setupUnknown}</Quiet>
               ) : (
                 <Rows>
+                  {notReady ? <SetupMissingRow /> : null}
                   {data.assistProvider ? <AssistProviderRow refusal={data.assistProvider} /> : null}
                   {data.findings.map((f) => (
                     <FindingRow key={f.id} finding={f} onDone={report.reload} />
