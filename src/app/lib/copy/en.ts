@@ -8,6 +8,7 @@ export const en = {
     ownerRole: 'factory owner',
   },
   places: {
+    automations: 'Automations',
     history: 'History',
     dogfood: 'Dogfooding',
     selfImprovement: 'Self-improvement',
@@ -1801,6 +1802,66 @@ export const en = {
     notifyDenied:
       'Notifications are off. Your browser refused them: allow them for this site in the browser settings (the lock next to the address), then reload.',
     notifyUnsupported: 'This browser cannot show notifications.',
+  },
+  automations: {
+    heading: 'Automations',
+    intro:
+      'What the factory does on its own: each cron and each step of a run with a mode of its own, the mode in force and the newest decision it recorded. This page only reads; a mode is changed in the environment.',
+    crons: 'Crons',
+    steps: 'Steps of every run',
+    everyRun: 'every run',
+    sources: {
+      environment: 'set in the environment',
+      default: 'default, nothing set',
+      saved: 'saved on its page',
+    },
+    invalid: (raw: string) => `invalid value "${raw}": the factory refuses it`,
+    overrides: (n: number) =>
+      n === 1 ? '1 repository chooses its own' : `${n} repositories choose their own`,
+    lastDecision: 'Newest decision',
+    noDecision: 'No decision recorded yet.',
+    noHistory: 'Records no decisions of its own.',
+    timeNote:
+      'The time is that of the newest decision recorded, not of the last pass: a pass that decides nothing records nothing.',
+    about: {
+      coordinate:
+        'Handles the exceptions of tasks (red checks, handoffs, conflicts, a red base) with one action each, and runs the release train.',
+      schedule:
+        'Orders the queued runs and has a judge hold back an issue that is not ready to be worked on.',
+      improve:
+        'Once a day, proposes at most one small maintenance issue for each enabled repository.',
+      'knowledge-curator':
+        'Groups the knowledge notes that say the same thing, to merge them or propose them as rules.',
+      dogfood:
+        'After each release of the factory, has agents use it on staging and files what they reproduce.',
+      'self-improve':
+        'Has judges score a sample of finished agent passes, and turns failures that repeat into one issue.',
+      'watch-promotions':
+        'Watches the promotion pull requests and stops the line when one goes red.',
+      lens: 'Reviews approved work read-only before it merges, for a document the change makes false.',
+      'integrate-after-ci':
+        'Finishes the integrations and releases that wait for required checks, and sends back work whose check failed.',
+      'publish-changesets':
+        'Carries a changesets release: merges the Version Packages pull request and closes the released issues.',
+      'watch-main':
+        'Watches the default branch after a release and opens a revert when its merge commit goes red.',
+      'retry-due': 'Runs again the failed tasks whose wait is over, a few at a time.',
+      'catch-up':
+        'Asks GitHub for the webhooks that did not get through while the factory was down.',
+      'poll-answers': 'Looks for answers to the questions agents asked on issues.',
+      supervise:
+        'Checks the factory itself: work that stopped moving, and things waiting for something that is gone. It reports and never acts.',
+      measure: 'Measures the factory’s indicators as daily points, with their control bands.',
+      'knowledge-sync':
+        'Keeps the knowledge base current: fetches the owner’s rules and pushes the factory’s notes.',
+      'push-attention':
+        'Sends a notification to the owner’s devices for each new item of the inbox.',
+      'conversation-recover':
+        'Queues again the delivery of the owner’s messages to a stopped agent when no worker holds it.',
+      'code-idle': 'Closes the workspace of a Code Mode session nobody used for a while.',
+      'prune-transcripts': 'Deletes the stored steps of agent passes past their retention.',
+      'prune-ingress': 'Deletes the ignored webhook deliveries older than the catch-up window.',
+    },
   },
   dogfood: {
     heading: 'Dogfooding',

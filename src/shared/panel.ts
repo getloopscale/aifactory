@@ -1534,3 +1534,34 @@ export type SelfImprovementBoard = {
   /** What the owner asked to judge again, newest first. */
   backfills: ScorerBackfillView[]
 }
+
+/** Where the value of a setting of an automation comes from (#1099). */
+export type AutomationModeSource = 'environment' | 'default' | 'saved'
+
+/** One setting of an automation, as it is in force: the variable that sets it, its value and where that came from. */
+export type AutomationModeView = {
+  variable: string
+  /** The value in force; `invalid` when the variable holds a word the factory refuses. */
+  value: string
+  /** What the variable holds when its value is `invalid`. */
+  raw?: string
+  source: AutomationModeSource
+  /** How many repositories choose a value of their own over this one (the release mode). */
+  overrides?: number
+}
+
+/** The newest decision an automation recorded, from its own decision table. */
+export type AutomationDecisionView = { table: string; at: string; summary: string; reason?: string }
+
+/** One automation of the factory: a cron, or a step of every run, with its settings and its last decision. */
+export type AutomationView = {
+  id: string
+  kind: 'cron' | 'step'
+  /** The cron expression, for a cron. */
+  schedule?: string
+  modes: AutomationModeView[]
+  /** Undefined when the automation records no decisions; null when it records them and has none yet. */
+  lastDecision?: AutomationDecisionView | null
+}
+
+export type AutomationsView = { automations: AutomationView[] }

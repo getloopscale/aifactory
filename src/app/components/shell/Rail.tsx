@@ -15,6 +15,7 @@ import {
   Search,
   Settings2,
   SquarePen,
+  Workflow,
 } from 'lucide-react'
 import type { ComponentType, ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
@@ -65,7 +66,7 @@ function Place({
   count,
   attention,
 }: {
-  id: GuideId | 'history' | 'dogfood' | 'selfImprovement' | 'floor' | 'code'
+  id: GuideId | 'history' | 'dogfood' | 'selfImprovement' | 'automations' | 'floor' | 'code'
   to: string
   icon: Icon
   label: string
@@ -82,6 +83,7 @@ function Place({
     id === 'history' ||
     id === 'dogfood' ||
     id === 'selfImprovement' ||
+    id === 'automations' ||
     id === 'floor' ||
     id === 'code'
       ? pathname.startsWith(to)
@@ -182,6 +184,7 @@ export function Rail({
           icon={Gauge}
           label={t.places.selfImprovement}
         />
+        <Place id="automations" to="/automations" icon={Workflow} label={t.places.automations} />
         <Place id="code" to="/code" icon={Code} label={t.places.code} />
         <Rule />
         <Place

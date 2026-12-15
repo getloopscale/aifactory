@@ -1,0 +1,121 @@
+// @vitest-environment jsdom
+import { cleanup, render as rtlRender, screen, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { MemoryRouter } from 'react-router'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { automationsView } from '../../server/panel/automations'
+import type { AutomationsView } from '../../shared/panel'
+import { CopyProvider, LANGUAGE_KEY } from '../lib/copy'
+import { en } from '../lib/copy/en'
+import { ptBR } from '../lib/copy/pt-BR'
+import Page from './page'
+
+const render = (ui: ReactElement) =>
+  rtlRender(<MemoryRouter>{ui}</MemoryRouter>, { wrapper: CopyProvider })
+
+const at = new Date(Date.now() - 3 * 60_000).toISOString()
+const VIEW: AutomationsView = automationsView(
+  { FACTORY_IMPROVER_MODE: 'auto', FACTORY_COORDINATOR_MODE: 'yes' },
+  {
+    releaseOverrides: 2,
+    latest: {
+      dogfood_round: { table: 'dogfood_round', at, summary: 'v1.2.0 · trial · passed · o/f' },
+      improver_decision: {
+        table: 'improver_decision',
+        at,
+        summary: 'skipped · auto · o/r · missing_test',
+        reason: 'a task is running',
+      },
+    },
+  },
+)
+
+const serve = (answer: () => Response) =>
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => answer()),
+  )
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  window.localStorage.clear()
+})
+
+const rowOf = async (id: string) =>
+  within((await screen.findByText(id, { selector: 'span.font-mono' })).closest('li')!)
+
+describe('the automations page (#1099)', () => {
+  it('lists every automation with what it does, under crons or steps', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    serve(() => Response.json(VIEW))
+    render(<Page />)
+
+    const crons = within(await screen.findByRole('list', { name: en.automations.crons }))
+    const steps = within(screen.getByRole('list', { name: en.automations.steps }))
+    for (const a of VIEW.automations) {
+      const group = a.kind === 'cron' ? crons : steps
+      expect(
+        group.getByText(en.automations.about[a.id as keyof typeof en.automations.about]),
+      ).toBeTruthy()
+    }
+    expect(steps.getByText(en.automations.everyRun)).toBeTruthy()
+    expect(crons.getByText('17 4 * * *')).toBeTruthy()
+  })
+
+  it('shows each mode in force, the variable that sets it and where it came from', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    serve(() => Response.json(VIEW))
+    render(<Page />)
+
+    const improve = await rowOf('improve')
+    const modes = within(improve.getByRole('list', { name: 'improve' }))
+    expect(modes.getByText('FACTORY_IMPROVER_MODE')).toBeTruthy()
+    expect(modes.getByText('auto')).toBeTruthy()
+    expect(modes.getByText(en.automations.sources.environment)).toBeTruthy()
+
+    const coordinate = within((await rowOf('coordinate')).getByRole('list', { name: 'coordinate' }))
+    expect(coordinate.getByText(en.automations.invalid('yes'))).toBeTruthy()
+    expect(coordinate.getByText('manual')).toBeTruthy()
+    expect(coordinate.getByText(`· ${en.automations.overrides(2)}`)).toBeTruthy()
+    expect(coordinate.getAllByText(en.automations.sources.default).length).toBeGreaterThan(0)
+  })
+
+  it('shows the newest decision, says when none was recorded, and when an automation records none', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    serve(() => Response.json(VIEW))
+    render(<Page />)
+
+    const improve = await rowOf('improve')
+    expect(improve.getByText(en.automations.lastDecision, { exact: false })).toBeTruthy()
+    expect(
+      improve.getByText('· skipped · auto · o/r · missing_test', { exact: false }),
+    ).toBeTruthy()
+    expect(improve.getByText('a task is running')).toBeTruthy()
+    expect(improve.getByText(en.time.minutesAgo(3), { exact: false })).toBeTruthy()
+    expect((await rowOf('schedule')).getByText(en.automations.noDecision)).toBeTruthy()
+    expect((await rowOf('supervise')).getByText(en.automations.noHistory)).toBeTruthy()
+    expect(screen.getByText(en.automations.timeNote)).toBeTruthy()
+  })
+
+  it('says it loads, then the error the server gave', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    serve(() => Response.json({ message: 'database is down' }, { status: 500 }))
+    render(<Page />)
+
+    expect(screen.getAllByText(en.layout.loading).length).toBe(2)
+    expect((await screen.findByRole('alert')).textContent).toBe('database is down')
+    expect(screen.queryByText(en.layout.loading)).toBeNull()
+  })
+
+  it('speaks Portuguese', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'pt-BR')
+    serve(() => Response.json(VIEW))
+    render(<Page />)
+
+    expect(await screen.findByRole('heading', { name: ptBR.automations.heading })).toBeTruthy()
+    expect(screen.getByText(ptBR.automations.about.improve)).toBeTruthy()
+    expect((await rowOf('schedule')).getByText(ptBR.automations.noDecision)).toBeTruthy()
+  })
+})
