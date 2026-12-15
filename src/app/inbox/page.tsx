@@ -1,8 +1,8 @@
-import { Inbox, Maximize2 } from 'lucide-react'
+import { Inbox, KeyRound, Maximize2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
-import type { InboxItem } from '../../shared/panel'
+import type { AssistProviderRefusal, InboxItem, InboxReport } from '../../shared/panel'
 import { StageBadge } from '../components/Badges'
 import { INBOX_ICON } from '../components/floor/icons'
 import { NotifyButton } from '../components/NotifyButton'
@@ -17,6 +17,7 @@ import {
   TONE_DOT,
   type Tone,
 } from '../components/ui/Surface'
+import { providerName } from '../lib/assist'
 import { useCopy } from '../lib/copy'
 import { ItemId } from '../components/ui/ItemId'
 import { ago, money } from '../lib/format'
@@ -33,13 +34,33 @@ const TONE: Record<InboxItem['kind'], Tone> = {
   main_red: 'destructive',
 }
 
+/** A provider refusing the assistants' key (#1137): no task, so the row leads to the health page. */
+function KeyRefusedRow({ alert }: { alert: AssistProviderRefusal }) {
+  const { t } = useCopy()
+  const provider = providerName(alert.provider)
+  return (
+    <Row
+      to="/health"
+      lead={<RowIcon icon={KeyRound} tone="destructive" />}
+      title={t.inbox.keyRefused}
+      meta={
+        <>
+          {provider} · {ago(alert.since, Date.now(), t.time)}
+        </>
+      }
+      detail={t.inbox.keyRefusedDetail(provider)}
+    />
+  )
+}
+
 /** With more items than this, the list offers to show one kind at a time. */
 const FILTER_FROM = 8
 
 export default function InboxPage() {
   const { t } = useCopy()
-  const inbox = useResource<{ items: InboxItem[] }>('/api/panel/inbox')
+  const inbox = useResource<InboxReport>('/api/panel/inbox')
   const all = inbox.data?.items
+  const alerts = inbox.data?.alerts ?? []
   const [only, setOnly] = useState<InboxItem['kind']>()
   const kinds = [...new Set((all ?? []).map((item) => item.kind))]
   const filtered = (all?.length ?? 0) > FILTER_FROM && kinds.length > 1
@@ -62,7 +83,7 @@ export default function InboxPage() {
       { replace: true },
     )
   }, [beside, picked, first, setParams])
-  const count = filtered && only ? items?.length : all?.length
+  const count = filtered && only ? items?.length : all && all.length + alerts.length
   return (
     <div
       data-layout={beside ? 'workbench' : 'stack'}
@@ -118,10 +139,13 @@ export default function InboxPage() {
           <div className={beside ? 'min-h-0 flex-1 overflow-y-auto' : undefined}>
             {!items ? (
               <Quiet>{t.layout.loading}</Quiet>
-            ) : items.length === 0 ? (
+            ) : items.length + alerts.length === 0 ? (
               <Quiet>{t.inbox.nothing}</Quiet>
             ) : (
               <Rows>
+                {alerts.map((alert) => (
+                  <KeyRefusedRow key={alert.provider} alert={alert} />
+                ))}
                 {items.map(({ task, kind, summary, coordinatorReason, at }) => (
                   <Row
                     key={`${task.id}:${kind}:${at}`}

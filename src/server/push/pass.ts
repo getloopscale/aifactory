@@ -1,10 +1,10 @@
 import type { Pool } from 'pg'
 
 import type { Database } from '../db'
-import { inbox } from '../panel/queries'
+import { inbox, inboxAlerts } from '../panel/queries'
 
 import type { PushConfig } from './config'
-import { departed, identityOf, newMessages } from './notify'
+import { alertIdentity, departed, identityOf, newMessages } from './notify'
 import type { PushSender } from './send'
 import { isGone } from './send'
 import {
@@ -49,10 +49,11 @@ export async function pushPass(deps: PushPassDeps): Promise<PushPassResult | und
       const subscriptions = await listSubscriptions(db)
       if (subscriptions.length === 0) return result
       const items = await inbox(db)
+      const alerts = await inboxAlerts(db)
       for (const sub of subscriptions) {
         const delivered = await deliveredTo(db, sub.id)
-        await forgetDelivered(db, sub.id, departed(items, delivered))
-        const messages = newMessages(items, delivered, config.origin)
+        await forgetDelivered(db, sub.id, departed(items, delivered, alerts))
+        const messages = newMessages(items, delivered, config.origin, alerts)
         for (const message of messages) {
           const outcome = await sender(sub, message.payload)
           if (outcome.ok) {
@@ -89,6 +90,9 @@ export async function pushPass(deps: PushPassDeps): Promise<PushPassResult | und
 export async function baselineSubscription(db: Database, subscriptionId: number): Promise<void> {
   for (const item of await inbox(db)) {
     await recordDelivery(db, subscriptionId, identityOf(item), item.at)
+  }
+  for (const alert of await inboxAlerts(db)) {
+    await recordDelivery(db, subscriptionId, alertIdentity(alert), alert.since)
   }
 }
 

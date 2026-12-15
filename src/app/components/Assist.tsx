@@ -38,7 +38,7 @@ function useProviderRefusal(failed: Error | undefined): AssistProviderRefusal | 
     if (!failed) return
     let live = true
     get<HealthReport>('/api/panel/health').then(
-      (report) => live && setRefusal(report.assistProvider ?? null),
+      (report) => live && setRefusal(report.assistProviders?.[0] ?? null),
       () => live && setRefusal(null),
     )
     return () => {

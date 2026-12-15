@@ -970,7 +970,7 @@ const report = (over: Partial<HealthReport> = {}): HealthReport => ({
     ],
   },
   findings: [],
-  assistProvider: null,
+  assistProviders: [],
   ...over,
 })
 
@@ -1412,12 +1412,15 @@ describe('health', () => {
   it('reports a provider that refuses the assistants for credit once, and nothing once it answers again', async () => {
     serve({
       'GET /api/panel/health': report({
-        assistProvider: {
-          provider: 'anthropic',
-          reason: 'credit',
-          since: '2026-11-28T10:00:00Z',
-          lastAt: '2026-11-28T10:40:00Z',
-        },
+        assistProviders: [
+          {
+            provider: 'anthropic',
+            reason: 'credit',
+            since: '2026-11-28T10:00:00Z',
+            lastAt: '2026-11-28T10:40:00Z',
+            assistants: [],
+          },
+        ],
       }),
     })
     render(
@@ -1437,7 +1440,7 @@ describe('health', () => {
     cleanup()
 
     serve({
-      'GET /api/panel/health': report({ assistProvider: null }),
+      'GET /api/panel/health': report({ assistProviders: [] }),
       'GET /api/panel/setup': setupReady,
     })
     render(
@@ -1449,6 +1452,43 @@ describe('health', () => {
       expect(screen.getByText('Nothing is wrong with the factory right now.')).toBeDefined(),
     )
     expect(screen.queryByText("The assistants' model provider is refusing calls")).toBeNull()
+  })
+
+  it('reports a refused key apart from a refusal for credit, one row per provider', async () => {
+    serve({
+      'GET /api/panel/health': report({
+        assistProviders: [
+          {
+            provider: 'anthropic',
+            reason: 'credit',
+            since: '2026-11-28T10:00:00Z',
+            lastAt: '2026-11-28T10:40:00Z',
+            assistants: [],
+          },
+          {
+            provider: 'openrouter',
+            reason: 'auth',
+            since: '2026-12-12T08:00:00Z',
+            lastAt: '2026-12-15T08:00:00Z',
+            assistants: ['scorer-efficiency', 'readiness-judge'],
+          },
+        ],
+      }),
+    })
+    render(
+      <MemoryRouter>
+        <HealthPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() =>
+      expect(screen.getAllByText("The assistants' model provider is refusing calls")).toHaveLength(
+        2,
+      ),
+    )
+    expect(screen.getByText(/OpenRouter refuses the key itself \(HTTP 401\)/)).toBeDefined()
+    expect(screen.getByText('Refused: scorer-efficiency, readiness-judge.')).toBeDefined()
+    expect(screen.getByText(/Anthropic refuses the panel's assistants/)).toBeDefined()
   })
 
   it('shows a stalled queue with what holds it, and no action, since it resolves once its runs start', async () => {
@@ -1766,6 +1806,32 @@ describe('inbox', () => {
       </MemoryRouter>,
     )
     await waitFor(() => expect(screen.getByText('Nothing waits for you.')).toBeDefined())
+  })
+
+  it('lists a refused key of the assistants, with no task, leading to the health page', async () => {
+    serve({
+      'GET /api/panel/inbox': {
+        items: [],
+        alerts: [
+          {
+            provider: 'openrouter',
+            reason: 'auth',
+            since: '2026-12-12T08:00:00Z',
+            lastAt: '2026-12-15T08:00:00Z',
+            assistants: [],
+          },
+        ],
+      },
+    })
+    render(
+      <MemoryRouter>
+        <InboxPage />
+      </MemoryRouter>,
+    )
+    const row = await screen.findByRole('link', { name: /An assistant's key is refused/ })
+    expect(row.getAttribute('href')).toBe('/health')
+    expect(row.textContent).toContain('OpenRouter refuses the key of the assistants')
+    expect(screen.queryByText('Nothing waits for you.')).toBeNull()
   })
 })
 

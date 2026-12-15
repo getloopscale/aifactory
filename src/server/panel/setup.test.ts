@@ -4,8 +4,15 @@ import type { AppEvents, AppHooks, AppRepos, HookDelivery } from '../github/app'
 
 import type { KnowledgeStatus } from '../../shared/knowledge'
 
-import { chatItem, eventsItem, knowledgeItem, sandboxItem, setupReport } from './setup'
-import { openrouterCredit } from './setup-probes'
+import {
+  chatItem,
+  eventsItem,
+  knowledgeItem,
+  sandboxItem,
+  setupReport,
+  type KeyCheck,
+} from './setup'
+import { openrouterCredit, openrouterKey, providerSaid } from './setup-probes'
 
 const full = {
   GITHUB_APP_SLUG: 'my-app',
@@ -279,6 +286,134 @@ describe('the writing assistant', () => {
   it('never carries the key', async () => {
     const shown = await assistant({ ANTHROPIC_API_KEY: 'sk-ant-VERY-SECRET' })
     expect(JSON.stringify(shown)).not.toContain('VERY-SECRET')
+  })
+})
+
+describe('a key OpenRouter refuses (#1137)', () => {
+  const refused = { state: 'refused' as const, status: 401, said: 'User not found.' }
+  const report = (env: NodeJS.ProcessEnv, check: KeyCheck | undefined) => {
+    const asked: string[] = []
+    return {
+      asked,
+      run: () =>
+        setupReport({
+          env: { ...full, ...env },
+          github: app(),
+          enabledRepositories: 1,
+          probes: {
+            openrouterKey: async (key) => {
+              asked.push(key)
+              return check
+            },
+            openrouterCredit: async () => 12,
+          },
+        }),
+    }
+  }
+
+  it('is reported on the chat and on a writing assistant on OpenRouter, with what OpenRouter said, asked once', async () => {
+    const { asked, run } = report(
+      { OPENROUTER_API_KEY: 'sk-or-SECRET', FACTORY_ASSIST_MODEL: 'openrouter/x/y' },
+      refused,
+    )
+    const out = await run()
+    expect(asked).toHaveLength(1)
+    for (const id of ['chat', 'assistant']) {
+      const line = item(out, id)
+      expect(line.status, id).toBe('warn')
+      expect(line.detail, id).toContain('OpenRouter refuses')
+      expect(line.detail, id).toContain('HTTP 401: User not found.')
+      expect(line.link?.href, id).toBe('https://openrouter.ai/settings/keys')
+    }
+    expect(JSON.stringify(out)).not.toContain('SECRET')
+    expect(out.ready).toBe(true)
+  })
+
+  it('leaves a writing assistant on another provider as it was', async () => {
+    const { run } = report({ OPENROUTER_API_KEY: 'k', ANTHROPIC_API_KEY: 'a' }, refused)
+    const out = await run()
+    expect(item(out, 'assistant').status).toBe('ok')
+    expect(item(out, 'chat').status).toBe('warn')
+  })
+
+  it('stays as before when the key is taken or OpenRouter could not be asked', async () => {
+    for (const check of [{ state: 'accepted' } as const, undefined]) {
+      const { run } = report(
+        { OPENROUTER_API_KEY: 'k', FACTORY_ASSIST_MODEL: 'openrouter/x/y' },
+        check,
+      )
+      const out = await run()
+      expect(item(out, 'chat')).toMatchObject({
+        status: 'ok',
+        detail: 'The OpenRouter key has $12.00 left.',
+      })
+      expect(item(out, 'assistant').status).toBe('ok')
+    }
+  })
+
+  it('is not asked without a key', async () => {
+    const { asked, run } = report({ OPENROUTER_API_KEY: '' }, refused)
+    await run()
+    expect(asked).toEqual([])
+  })
+
+  it('says the status alone when OpenRouter said nothing readable', async () => {
+    const line = await chatItem({ OPENROUTER_API_KEY: 'k' }, {}, { state: 'refused', status: 401 })
+    expect(line.detail).toContain('(HTTP 401)')
+  })
+})
+
+describe('asking OpenRouter whether it takes the key', () => {
+  const answer = (status: number, body: string) =>
+    (async () => new Response(body, { status })) as unknown as typeof fetch
+
+  it('tells a refused key, with what OpenRouter said, from an accepted one', async () => {
+    expect(await openrouterKey('k', answer(200, '{"data":{}}'))).toEqual({ state: 'accepted' })
+    expect(
+      await openrouterKey('k', answer(401, '{"error":{"message":"User not found.","code":401}}')),
+    ).toEqual({ state: 'refused', status: 401, said: 'User not found.' })
+    expect(await openrouterKey('k', answer(401, 'not json'))).toEqual({
+      state: 'refused',
+      status: 401,
+    })
+  })
+
+  it('says nothing of the key for another answer, or none', async () => {
+    for (const status of [403, 429, 500, 502]) {
+      expect(await openrouterKey('k', answer(status, '{"error":{"message":"x"}}'))).toBeUndefined()
+    }
+    expect(
+      await openrouterKey('k', (async () => {
+        throw new Error('timeout')
+      }) as unknown as typeof fetch),
+    ).toBeUndefined()
+  })
+
+  it('sends the key only as a header, and never shows it back', async () => {
+    let url = ''
+    let seen: RequestInit | undefined
+    const check = await openrouterKey('sk-or-SECRET', (async (u: string, init: RequestInit) => {
+      url = u
+      seen = init
+      return new Response(
+        JSON.stringify({ error: { message: 'Key sk-or-SECRET\n  is not valid' } }),
+        { status: 401 },
+      )
+    }) as unknown as typeof fetch)
+    expect(url).toBe('https://openrouter.ai/api/v1/key')
+    expect((seen?.headers as Record<string, string>).authorization).toBe('Bearer sk-or-SECRET')
+    expect(seen?.signal).toBeDefined()
+    expect(JSON.stringify(check)).not.toContain('SECRET')
+    expect(check).toEqual({ state: 'refused', status: 401, said: 'Key [key] is not valid' })
+  })
+
+  it('keeps what the provider said to one short line', () => {
+    const said = providerSaid(JSON.stringify({ error: { message: 'x'.repeat(500) } }), 'k')
+    expect(said).toHaveLength(200)
+    expect(said?.endsWith('…')).toBe(true)
+    expect(providerSaid(JSON.stringify({ error: { message: '   ' } }), 'k')).toBeUndefined()
+    expect(providerSaid(JSON.stringify({ error: { message: 3 } }), 'k')).toBeUndefined()
+    expect(providerSaid('null', 'k')).toBeUndefined()
   })
 })
 
