@@ -551,7 +551,7 @@ abre o PR `develop → <branch de release>`.
 
 **Repositório que publica com changesets.** Quando `develop` tem `.changeset/config.json` (os quatro
 repositórios do loopzero), a versão não é da fábrica: vem dos arquivos `.changeset/*.md`, e quem publica no
-npm e cria as tags (`@theokit/ui@1.13.0`) é o workflow de release do próprio repositório, ao mergear o PR
+npm e cria as tags (`@getloopscale/ui@1.13.0`) é o workflow de release do próprio repositório, ao mergear o PR
 "Version Packages" que ele abre a partir de `changeset-release/main`. Nesse caso o `release()`:
 
 - um changeset só conta como esperando quando a API de comparação entre a branch de release e `develop` o
@@ -821,15 +821,16 @@ por caso. Nos 30 casos que as duas têm, a de Opus passou 27 e levou em média 2
 antes da revisão de segurança, o que a regra de então contava como falha (#714).
 
 O conjunto rápido sai da baseline (`markQuick`: em cada repositório, o caso mais curto que passou), então
-mudou com ela: `aifactory-playground#63`, `theokit-ui#178`, `theokit#1690`, `theokit-sdk#981` e
-`theokit-plugins#235`, que na baseline levaram 1, 5, 8, 13 e 15 minutos. A checagem com esse conjunto, em
+mudou com ela: `paulohenriquevn/aifactory-playground#63`, `loopscale-evals/ui#178`, um caso do repositório do próprio
+framework, `loopscale-evals/sdk#981` e `loopscale-evals/plugins#235`, que na baseline levaram 1, 5, 8, 13 e 15
+minutos. A checagem com esse conjunto, em
 2026-11-28 às 04:21 UTC com o host em carga 1, passou cinco de cinco em 14 min 48 s, dentro da meta de 20
 minutos (#695). Com o conjunto anterior, que tinha
-`theokit-sdk#938` e `theokit-gateways#354`, a checagem levou 35 min 46 s em 2026-11-27 e 35 a 43 minutos em
+`loopscale-evals/sdk#938` e um caso do repositório dos gateways, a checagem levou 35 min 46 s em 2026-11-27 e 35 a 43 minutos em
 cinco rodadas de 2026-11-28, com o host em carga 1 a 3, acima da meta de 20 minutos (#688, #695). O tempo
-por etapa (#711) mostra de onde vinha: em `theokit-sdk#938`, 8 minutos de checagens, duas vezes, e 14 minutos
+por etapa (#711) mostra de onde vinha: em `loopscale-evals/sdk#938`, 8 minutos de checagens, duas vezes, e 14 minutos
 da prova de teste, que roda a suíte do repositório de novo (#721), contra menos de 4 minutos de agentes.
-`theokit-gateways#354` caiu de 35 a 43 minutos para 18,6 quando um critério de aceite que só um commit
+O caso dos gateways caiu de 35 a 43 minutos para 18,6 quando um critério de aceite que só um commit
 publicado prova deixou de bloquear a revisão (#718).
 
 ## O painel

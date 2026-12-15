@@ -294,7 +294,7 @@ export type GithubApi = {
   createRelease(repo: string, token: string, release: ReleaseInput): Promise<CreatedRelease>
   /**
    * Every tag whose name starts with `v`, where the factory's own versions are. Not the latest release: in
-   * a repository that publishes with changesets that is a package's tag (`@theokit/ui@1.13.0`).
+   * a repository that publishes with changesets that is a package's tag (`@getloopscale/ui@1.13.0`).
    */
   versionTags(repo: string, token: string): Promise<string[]>
   /**
