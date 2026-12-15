@@ -108,6 +108,18 @@ export default function SetupPage() {
                 description={t.setup.notReadyDescription}
               />
             )}
+            {data.ready ? null : (
+              <Alert
+                intent="info"
+                title={t.setup.sampleTitle}
+                description={t.setup.sampleDescription}
+                action={
+                  <Button asChild size="sm">
+                    <Link to="/sample">{t.setup.watchSample}</Link>
+                  </Button>
+                }
+              />
+            )}
             <Surface label={t.setup.title}>
               <Rows>
                 {data.items.map((item) => (
