@@ -886,6 +886,10 @@ export const en = {
     inReach: (count: number) => `${count} repositories are in reach.`,
     enableBelow: 'Enable the repositories you want below.',
     githubFailed: 'GitHub could not be asked',
+    notConnectedTitle: 'The GitHub App is not connected',
+    notConnectedDescription:
+      'The factory has no GitHub App yet, so it cannot list repositories. Connect it on the Setup page.',
+    openSetup: 'Open Setup',
     installationsLabel: 'Installations',
     installation: {
       installedOn: 'Installed on',

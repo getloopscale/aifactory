@@ -1185,6 +1185,10 @@ export const ptBR: Copy = {
     inReach: (count: number) => `${count} repositórios estão ao alcance.`,
     enableBelow: 'Ative abaixo os repositórios que você quer.',
     githubFailed: 'Não deu para consultar o GitHub',
+    notConnectedTitle: 'O GitHub App não está conectado',
+    notConnectedDescription:
+      'A fábrica ainda não tem um GitHub App, então não consegue listar repositórios. Conecte-o na página de Configuração.',
+    openSetup: 'Abrir Configuração',
     installationsLabel: 'Instalações',
     installation: {
       installedOn: 'Instalado em',
