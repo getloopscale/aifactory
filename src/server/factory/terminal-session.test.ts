@@ -66,7 +66,7 @@ vi.mock('../knowledge/feed', () => ({
 }))
 
 import { attachesGithubCredential } from './credential-renewal'
-import { FakeSandbox, type TerminalFakeBackend } from './fake-sandbox'
+import { FakeSandbox, type FakeTerminal, type TerminalFakeBackend } from './fake-sandbox'
 import { claudeCodeHarness } from './harness-claude'
 import type { RunTaskDeps } from './run-types'
 import {
@@ -134,6 +134,24 @@ describe('openTerminalSession', () => {
     expect(seen).toEqual(['echo hi\n'])
     await handle.resize(100, 30)
     expect(term?.sizes.at(-1)).toEqual({ cols: 100, rows: 30 })
+    await handle.close()
+  })
+
+  it("relays the CLI's first screen, printed before the session listens (#1155)", async () => {
+    const { deps, sandbox } = build()
+    const backend = sandbox.backend as TerminalFakeBackend
+    const open = backend.openTerminal
+    backend.openTerminal = async (command, options) => {
+      const terminal = await open(command, options)
+      ;(terminal as FakeTerminal).print('Welcome')
+      return terminal
+    }
+    const seen: string[] = []
+    const handle = await openTerminalSession(
+      deps,
+      input((d) => seen.push(d)),
+    )
+    expect(seen).toEqual(['Welcome'])
     await handle.close()
   })
 
