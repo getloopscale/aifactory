@@ -116,6 +116,16 @@ export type CommitChecks = {
  */
 export type PullRequest = { number: number; url: string; draft?: boolean; title?: string }
 
+/** A commit `createCommit` makes: its parent, its message and the whole text of each file it writes. */
+export type NewCommit = {
+  parent: string
+  message: string
+  files: { path: string; content: string }[]
+}
+
+/** An open pull request as `openPullRequestsInto` lists it. */
+export type TitledPullRequest = OpenPullRequest & { title: string }
+
 /** A pull request `openPullRequest` opened or found, with the branch it goes into and where its head lives. */
 export type OpenedPullRequest = PullRequest & {
   /** The branch it goes into. */
@@ -328,6 +338,8 @@ export type GithubApi = {
     head: string,
     base: string,
   ): Promise<OpenPullRequest[]>
+  /** The open pull requests into `base`, with their titles. */
+  openPullRequestsInto(repo: string, token: string, base: string): Promise<TitledPullRequest[]>
   /** Merges a pull request only if its head is still `sha`. Returns the merge commit. */
   mergePullRequest(
     repo: string,
@@ -405,6 +417,11 @@ export type GithubApi = {
   ): Promise<BranchAhead | undefined>
   /** Creates a branch at a commit. */
   createBranch(repo: string, token: string, branch: string, sha: string): Promise<void>
+  /**
+   * Makes one commit on top of `parent` that writes `files` (the rest of the tree as `parent` has it), and returns
+   * it. It moves no branch: `createBranch` points one at it.
+   */
+  createCommit(repo: string, token: string, commit: NewCommit): Promise<string>
   /**
    * Merges `head` (a branch or a commit) into the branch `base`, on GitHub. `sha` is where `base` is
    * afterwards, and `changed` is false when `base` already had everything in `head`. A conflict, or a
@@ -854,6 +871,33 @@ export function createGithubApi(
         : undefined
     },
 
+    async openPullRequestsInto(repo, token, base) {
+      const found = await listPages<{
+        number: number
+        html_url: string
+        title: string
+        draft: boolean
+        head: { sha: string; ref: string; repo: { full_name: string } | null }
+        base: { ref: string }
+      }>(
+        repo,
+        token,
+        `/pulls?state=open&base=${encodeURIComponent(base)}`,
+        `listing the open pull requests of ${repo} into ${base}`,
+        (pr) => String(pr.number),
+      )
+      return found.map((pr) => ({
+        number: pr.number,
+        url: pr.html_url,
+        title: pr.title,
+        headSha: pr.head.sha,
+        headRef: pr.head.ref,
+        headRepo: pr.head.repo?.full_name,
+        baseRef: pr.base.ref,
+        draft: pr.draft,
+      }))
+    },
+
     async openPullRequestsBetween(repo, token, head, base) {
       const owner = repo.split('/')[0]
       const query = `state=open&head=${owner}:${encodeURIComponent(head)}&base=${encodeURIComponent(base)}&per_page=100`
@@ -1043,6 +1087,49 @@ export function createGithubApi(
         `creating the branch ${branch} of ${repo}`,
         [201],
       )
+    },
+
+    async createCommit(repo, token, commit) {
+      const parent = (await (
+        await ensure(
+          await call(repo, token, `/git/commits/${commit.parent}`),
+          `reading the commit ${commit.parent} of ${repo}`,
+          [200],
+        )
+      ).json()) as { tree: { sha: string } }
+      const tree = (await (
+        await ensure(
+          await call(repo, token, '/git/trees', {
+            method: 'POST',
+            body: JSON.stringify({
+              base_tree: parent.tree.sha,
+              tree: commit.files.map((file) => ({
+                path: file.path,
+                mode: '100644',
+                type: 'blob',
+                content: file.content,
+              })),
+            }),
+          }),
+          `writing a tree on ${repo}`,
+          [201],
+        )
+      ).json()) as { sha: string }
+      const made = (await (
+        await ensure(
+          await call(repo, token, '/git/commits', {
+            method: 'POST',
+            body: JSON.stringify({
+              message: commit.message,
+              tree: tree.sha,
+              parents: [commit.parent],
+            }),
+          }),
+          `writing a commit on ${repo}`,
+          [201],
+        )
+      ).json()) as { sha: string }
+      return made.sha
     },
 
     async mergeBranch(repo, token, base, head) {
