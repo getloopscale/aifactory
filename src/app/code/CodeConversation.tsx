@@ -1,4 +1,4 @@
-import { ChatMessageResponse } from '@getloopscale/loopzero-ui'
+import { ChatMessageResponse } from 'loopzero-ui'
 import { Button, Textarea } from '@getloopscale/ui'
 import {
   ArrowUp,

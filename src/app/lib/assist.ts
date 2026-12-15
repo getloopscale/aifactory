@@ -1,4 +1,4 @@
-import type { UIMessage } from '@getloopscale/loopzero/client'
+import type { UIMessage } from 'loopzero/client'
 
 import type { AssistProviderRefusal } from '../../shared/panel'
 

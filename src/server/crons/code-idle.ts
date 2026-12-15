@@ -1,4 +1,4 @@
-import { defineCron } from '@getloopscale/loopzero/server/cron'
+import { defineCron } from 'loopzero/server/cron'
 
 import { CODE_IDLE_MS, closeIdleWorkspaces } from '../code/idle'
 import { clearWorkspace, closeIdleSession, endedWithWorkspace, idleSessions } from '../code/store'

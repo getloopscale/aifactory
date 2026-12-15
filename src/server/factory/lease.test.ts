@@ -1,4 +1,4 @@
-import { JobLeaseLostError } from '@getloopscale/loopzero/server/jobs'
+import { JobLeaseLostError } from 'loopzero/server/jobs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { withLeaseHeartbeat } from './lease'

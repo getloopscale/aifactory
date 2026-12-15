@@ -1,4 +1,4 @@
-import { useTheme } from '@getloopscale/loopzero-ui'
+import { useTheme } from 'loopzero-ui'
 import { CommandPalette } from '@getloopscale/ui'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'

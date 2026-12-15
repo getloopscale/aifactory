@@ -1,4 +1,4 @@
-import { defineCron } from '@getloopscale/loopzero/server/cron'
+import { defineCron } from 'loopzero/server/cron'
 
 import { coordinate } from '../coordinator/coordinate'
 import { maintainHolds } from '../coordinator/queue-hold'

@@ -1598,3 +1598,85 @@ export const dogfoodFinding = pgTable(
     index('dogfood_finding_signature').on(t.signature),
   ],
 )
+
+/**
+ * One judge's verdict on one finished agent pass (`scoring/`, #1098). A scorer judges a pass at most once.
+ * `judged` is false for a label that says the judge could not tell and for an answer that did not parse, so
+ * neither counts in the pass rate. `proposal_id` names the proposal that covers a failed verdict.
+ */
+export const scorerVerdict = pgTable(
+  'scorer_verdict',
+  {
+    id: serial('id').primaryKey(),
+    runId: integer('run_id')
+      .notNull()
+      .references(() => agentRun.id),
+    taskId: integer('task_id')
+      .notNull()
+      .references(() => task.id),
+    scorer: text('scorer').notNull(),
+    role: text('role').notNull(),
+    outcome: text('outcome', { enum: ['judged', 'error'] }).notNull(),
+    /** The label the judge answered; null for an error. */
+    label: text('label'),
+    score: real('score'),
+    judged: boolean('judged').notNull(),
+    /** A judged label under the passing score. */
+    failed: boolean('failed').notNull(),
+    reason: text('reason').notNull(),
+    cause: text('cause'),
+    /** The model that judged, and what the verdict cost. */
+    judgeModel: text('judge_model').notNull(),
+    costUsd: real('cost_usd'),
+    proposalId: integer('proposal_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('scorer_verdict_run_scorer').on(t.runId, t.scorer),
+    index('scorer_verdict_scorer_role').on(t.scorer, t.role, t.id),
+  ],
+)
+
+/**
+ * A request of the owner to judge the passes of a period with one scorer (#1101), at a sample of its own. The
+ * cron takes it a few verdicts a pass; `done_at` is set once no pass of the period is left for it to judge.
+ */
+export const scorerBackfill = pgTable(
+  'scorer_backfill',
+  {
+    id: serial('id').primaryKey(),
+    scorer: text('scorer').notNull(),
+    fromAt: timestamp('from_at', { withTimezone: true }).notNull(),
+    toAt: timestamp('to_at', { withTimezone: true }).notNull(),
+    sample: integer('sample').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+  },
+  (t) => [index('scorer_backfill_pending').on(t.doneAt, t.id)],
+)
+
+export const PROPOSAL_OUTCOMES = ['proposed', 'skipped', 'error'] as const
+
+/**
+ * A proposal the failures of one scorer and role led to (#1100): in `auto` an issue on the factory's own
+ * repository, in `trial` only this row. `verdict_ids` are the failed verdicts it lists.
+ */
+export const improvementProposal = pgTable(
+  'improvement_proposal',
+  {
+    id: serial('id').primaryKey(),
+    scorer: text('scorer').notNull(),
+    role: text('role').notNull(),
+    mode: text('mode', { enum: ['trial', 'auto'] }).notNull(),
+    outcome: text('outcome', { enum: PROPOSAL_OUTCOMES }).notNull(),
+    reason: text('reason').notNull(),
+    /** `self-improve:<scorer>:<role>:<oldest verdict>`, the claim its issue is filed by. */
+    signature: text('signature').notNull(),
+    issueNumber: integer('issue_number'),
+    verdictIds: jsonb('verdict_ids').$type<number[]>().notNull(),
+    /** The share of judged verdicts of the scorer and role that passed when it was proposed. */
+    passRate: real('pass_rate'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('improvement_proposal_scorer_role').on(t.scorer, t.role, t.id)],
+)

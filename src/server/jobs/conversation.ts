@@ -1,4 +1,4 @@
-import { defineJob } from '@getloopscale/loopzero/server/jobs'
+import { defineJob } from 'loopzero/server/jobs'
 import { z } from 'zod'
 
 import { deliverPending, failStoppedDeliveries } from '../factory/conversation'

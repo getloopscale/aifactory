@@ -1,6 +1,6 @@
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import pg from 'pg'
-import { getStorageManager, type PostgresFactory } from '@getloopscale/loopzero/server/storage'
+import { getStorageManager, type PostgresFactory } from 'loopzero/server/storage'
 
 import { DATABASE_NAME, LEASE_DATABASE_NAME, readLeaseUrl } from './config'
 import * as schema from './schema'

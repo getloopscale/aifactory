@@ -1,11 +1,11 @@
 /**
- * JobRegistry augmentation: typed `ctx.queue.enqueue`. The registry lives in `@getloopscale/loopzero/server/jobs`,
+ * JobRegistry augmentation: typed `ctx.queue.enqueue`. The registry lives in `loopzero/server/jobs`,
  * the module `QueueClient` comes from.
  *
  * Each job is a file `src/server/jobs/<name>.ts` exporting `defineJob('<name>', ...)`, with its
  * input listed here.
  */
-declare module '@getloopscale/loopzero/server/jobs' {
+declare module 'loopzero/server/jobs' {
   interface JobRegistry {
     /** Runs one task end to end: sandbox, agent, push of `factory/<issue>`. */
     'run-task': {
@@ -45,9 +45,9 @@ declare module '@getloopscale/loopzero/server/jobs' {
 }
 
 // `ctx.queue` exists on every route because `loopzero.config.ts` sets `jobs.backend`.
-declare module '@getloopscale/loopzero/server/define' {
+declare module 'loopzero/server/define' {
   interface RouteContext {
-    queue: import('@getloopscale/loopzero/server/jobs').QueueClient
+    queue: import('loopzero/server/jobs').QueueClient
   }
 }
 

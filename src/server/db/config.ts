@@ -1,4 +1,4 @@
-import type { StorageConfig } from '@getloopscale/loopzero/server/storage'
+import type { StorageConfig } from 'loopzero/server/storage'
 import { z } from 'zod'
 
 const databaseEnvSchema = z.object({

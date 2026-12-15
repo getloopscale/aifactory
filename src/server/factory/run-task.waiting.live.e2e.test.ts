@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 
 import { eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import { getStorageManager } from '@getloopscale/loopzero/server/storage'
+import { getStorageManager } from 'loopzero/server/storage'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { getDb, getPool } from '../db'

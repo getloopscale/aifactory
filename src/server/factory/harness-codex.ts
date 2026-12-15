@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from 'loopzero-agents/sandbox'
 
 import type { FetchLike } from '../github/app'
 

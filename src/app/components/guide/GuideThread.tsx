@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useAgent } from '@getloopscale/loopzero/client'
+import { useAgent } from 'loopzero/client'
 
 import { guidePath } from '../../../shared/guides'
 import type { ChatMessageView, ChatModel } from '../../../shared/panel'

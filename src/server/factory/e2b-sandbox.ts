@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { SandboxBackend, shellEscapePosix } from '@getloopscale/loopzero-agents/sandbox'
+import { SandboxBackend, shellEscapePosix } from 'loopzero-agents/sandbox'
 import {
   ALL_TRAFFIC,
   CommandExitError,

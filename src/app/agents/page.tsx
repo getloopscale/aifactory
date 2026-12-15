@@ -2,13 +2,13 @@ import { Alert, Input } from '@getloopscale/ui'
 import { Search } from 'lucide-react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { Metadata } from '@getloopscale/loopzero/client'
+import { Metadata } from 'loopzero/client'
 
 import type { AgentsView, RoleModels } from '../../shared/panel'
 import { AgentDetail } from '../components/agents/AgentDetail'
 import { AgentList } from '../components/agents/AgentList'
 import { PageHeader, Pane, Quiet, Surface, Workbench } from '../components/ui/Surface'
-import { filterAgents } from '../lib/agents'
+import { filterAgents, localizeAgents } from '../lib/agents'
 import { useCopy } from '../lib/copy'
 import { useResource } from '../lib/live'
 
@@ -26,7 +26,8 @@ export default function AgentsPage() {
   const [params, setParams] = useSearchParams()
   const [query, setQuery] = useState('')
 
-  const shown = data ? filterAgents(data.agents, query) : []
+  const agents = data ? localizeAgents(data.agents, t.agents.catalog, t.guides.names) : []
+  const shown = filterAgents(agents, query)
   const wanted = params.get('agent')
   const selected = shown.find((a) => a.id === wanted) ?? shown[0]
 

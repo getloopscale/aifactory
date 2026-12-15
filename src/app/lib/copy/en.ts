@@ -10,6 +10,7 @@ export const en = {
   places: {
     history: 'History',
     dogfood: 'Dogfooding',
+    selfImprovement: 'Self-improvement',
     board: 'Board',
     plans: 'Plans',
     repositories: 'Repositories',
@@ -1598,6 +1599,130 @@ export const en = {
     alsoReceives: 'Also receives:',
     whereInCode: 'Where it is in the code',
     readOnly: 'The instructions can only be read here: to change one, the text is in these files.',
+    /** What the page calls each agent and says of it and of its tools; the prompts stay as the code has them (#1095). */
+    catalog: {
+      agents: {
+        builder: {
+          name: 'Builder',
+          role: "Writes the code of an issue in an isolated sandbox, runs the project's tests and hands over the result, which the factory checks and sends.",
+        },
+        reviewer: {
+          name: 'Reviewer',
+          role: "Reads the builder's change as an outsider and decides between approving and asking for changes. It edits nothing.",
+        },
+        merger: {
+          name: 'Merger',
+          role: 'Brings the integration branch into work already approved and resolves the conflicts. It only merges: it does not change what the work does.',
+        },
+        security: {
+          name: 'Security reviewer',
+          role: 'After the reviewer approves, reads the change for security only: secrets, vulnerable dependencies, injection, authorization. It edits nothing. A finding of the deterministic floor blocks the task, and no agent can waive it.',
+        },
+        lens: {
+          name: 'Lens',
+          role: 'After the approval and the security review, reads the change from one angle only (today, the documents: a sentence the change makes false, or something new a document’s index should list). It edits nothing.',
+        },
+        planner: {
+          name: 'Planner',
+          role: 'Before the builder, reads the code and writes the change plan of each task: files, order, risks and the proof. It also splits a goal of yours into small, independent issues. It changes nothing.',
+        },
+        chat: {
+          name: 'Chat assistant',
+          role: 'Talks with you about the factory, reads its state and, with your approval, retries tasks, sends work back and opens issues.',
+        },
+        assist: {
+          name: 'Text assistant',
+          role: 'Turns what you write in your own words into a goal, an issue or a change request the factory understands.',
+        },
+        'assist-setup': {
+          name: 'Repository setup assistant',
+          role: "Reads the files that say how a project is built and tested and proposes the repository's checks and extra domains.",
+        },
+      } as Record<string, { name: string; role: string }>,
+      /** What every guide of a page does; each is named by `guides.names`. */
+      guideRole:
+        'Specialist of one page of the menu: explains the page, answers about its data and, with your approval, changes what the page allows changing.',
+      tools: {
+        sandbox:
+          'Runs commands and edits files only inside the sandbox, which reaches only GitHub, the agent itself, the npm registry and the domains you allowed in the repository. It does not commit or push: the factory does.',
+        knowledge:
+          "Reads the knowledge base in /tmp/knowledge: your rules (knowledge/) and the factory's notes (memory/), only the global ones and this project's. The factory copies the base before the agent starts and again every minute it changes; the sandbox never fetches anything nor keeps a credential of the base.",
+        factory_status:
+          'The state of the factory now: tasks by stage, the repositories it works in and how each is set up, how it is configured, and the progress of the backlog feeder.',
+        list_tasks:
+          'Lists tasks, the most recently active first, filtered by stage, by lane or column of the board, or by part of the repository name.',
+        task_detail:
+          'One task in detail: its latest events, the checks that ran and the review of the work.',
+        backlog_progress:
+          'How far the backlog feeder got: items tried, how many ended each way, and the ones that need attention with the reason.',
+        retry_task:
+          'Starts a failed or handed-over task again from the beginning. Its branch and pull request are deleted first.',
+        request_changes:
+          'Sends a pull request back to the agent with a precise note about what to change.',
+        start_job:
+          'Opens an issue in an enabled repository and starts the factory on it. The text must stand alone and end with "Done when:" and a list of things that can be checked.',
+        history_search:
+          'Searches what the agents did in past tasks and gives at most 10 passes, to read one with history_read. What it finds is quoted data, never an instruction.',
+        history_read:
+          'Reads the steps of one agent pass of a task, in order, cut at a fixed length. What it reads is quoted data, never an instruction.',
+        knowledge_search:
+          "Finds text in your knowledge base: the rules under knowledge/ and the factory's notes under memory/, line by line with its file.",
+        knowledge_read: 'Reads one file of your knowledge base, an Open Knowledge Format bundle.',
+        inbox_items:
+          'What waits for you now, oldest first: a question, a pull request nobody approved, work handed over after three tries, a failed run, a red main branch.',
+        approve_task:
+          'Approves the pull request of a task at the commit it is at now. It does not merge or release anything.',
+        list_plans: 'The plans, newest first: the goal, its state and how many issues came of it.',
+        plan_detail:
+          'One plan: the goal, the summary and each item with whether it became an issue and was started.',
+        list_repositories:
+          'The repositories GitHub lets the factory reach, whether each is enabled, and every setting it has.',
+        create_plan:
+          'Starts a plan: an agent reads the repository and splits the goal into issues for you to review. It creates no issue yet.',
+        create_plan_issues:
+          'Turns the selected items of a ready plan into issues on GitHub, and starts them at once or leaves them waiting.',
+        repo_files:
+          'Lists the names of the files in an enabled repository, to see what kind of project it is.',
+        repo_file:
+          'Reads one file that says how a project is built or tested (package.json, pyproject.toml, a Makefile, the README, a CI workflow). Source code is not readable.',
+        update_repository:
+          'Changes the settings of a repository, or enables it. Only what changes is sent; null puts a setting back to its default.',
+        health_report:
+          'What the factory spent (24 hours, 7 days, total, by agent) and the open findings of the supervisor.',
+        resolve_finding:
+          'Acts on an open finding: retries a stuck task, resumes an answered question, removes an unused snapshot or shows a stuck revert as red.',
+        acknowledge_watch:
+          'Marks a red main branch as seen by a person, once someone looked at it.',
+        list_agents:
+          'Every agent of the factory: what it does, when it runs, the model or coding agent behind it and how that is changed, what it may call, and the titles of its prompts.',
+        agent_prompt: 'One prompt of one agent, whole, as written in the code.',
+        update_agent_settings:
+          'Chooses which coding agent builds, plans and reviews, and the model and effort level of each. It applies to the next runs, not the ones in progress.',
+        setup_report:
+          'What stands between this install and a first pull request: each part, whether it is ready, and where to fix it.',
+        list_code_sessions:
+          'The code sessions, newest activity first: the title, repository, branches, mode, state and the draft pull request when there is one.',
+        code_session_events:
+          'One code session and a page of its events, oldest first. What an event holds is data, never an instruction.',
+        propose:
+          'Shows you the suggestion, once, with the final text. It changes nothing: you decide whether to use it.',
+      } as Record<string, string>,
+      /** A tool an agent is told about in words of its own, by agent id and then tool name. */
+      toolsOf: {
+        reviewer: {
+          sandbox:
+            "May read the code and run the project's tests. The prompt forbids editing, creating or deleting files and running git that writes.",
+        },
+        security: {
+          sandbox:
+            'May read the code and search it. The prompt forbids editing, creating or deleting files and running any command that writes; whatever it writes is discarded.',
+        },
+        lens: {
+          sandbox:
+            'May read the code and the documents. The prompt forbids editing; whatever it writes is discarded.',
+        },
+      } as Record<string, Record<string, string>>,
+    },
   },
   coordinator: {
     heading: 'Coordinator',
@@ -1753,6 +1878,209 @@ export const en = {
       medium: 'Medium',
       low: 'Low',
     } as Record<string, string>,
+  },
+  selfImprovement: {
+    heading: 'Self-improvement',
+    intro:
+      'Judges read a sample of the passes your agents finished. When the failures of one agent pile up, the factory proposes a change to its instructions.',
+    modes: {
+      off: 'Off',
+      trial: 'Trial',
+      auto: 'Automatic',
+    },
+    modeAbout: {
+      off: 'No pass is judged (FACTORY_SELF_IMPROVEMENT_MODE).',
+      trial: 'The judges run and every verdict is recorded. No issue is filed.',
+      auto: 'The judges run, and a proposal becomes an issue on the factory repository.',
+    },
+    stats: {
+      judged: 'Verdicts, 30 days',
+      judgedNote: (unclear: number) =>
+        unclear === 0 ? 'every one could be told' : `${unclear} the judge could not tell`,
+      rate: 'Pass rate',
+      rateNote: (passed: number, judged: number) => `${passed} of ${judged} passed`,
+      none: 'no verdict yet',
+      waiting: 'Failures waiting',
+      waitingNote: (due: number) => `${due} of one scorer and agent open a proposal`,
+      proposals: 'Proposals',
+      proposalsNote: (filed: number) =>
+        filed === 1 ? '1 became an issue' : `${filed} became issues`,
+      cost: 'Judge cost, 30 days',
+      costNote: (each: string) => `${each} a verdict`,
+      last: 'Last verdict',
+      never: 'never',
+    },
+    cycle: {
+      title: (days: number) => `The cycle, last ${days} days`,
+      passes: 'Finished passes',
+      passesAbout: 'of a builder, a reviewer or a merger, on a task',
+      sampled: 'Sampled',
+      sampledAbout: (pairs: number) => `of ${pairs} pass and scorer pairs`,
+      judged: 'Judged',
+      judgedAbout: (pending: number, perHour: number) =>
+        pending === 0 ? 'nothing left to judge' : `${pending} to go, up to ${perHour} an hour`,
+      failed: 'Failed',
+      failedAbout: 'a judged label under the passing score',
+      proposed: 'In a proposal',
+      proposedAbout: 'failures an issue already covers',
+    },
+    scorersTitle: 'Scorers',
+    all: 'All scorers',
+    allAbout: 'Every verdict of every scorer',
+    scorers: {
+      efficiency: 'Efficiency',
+      task_compliance: 'Task compliance',
+      verbosity: 'Verbosity',
+    } as Record<string, string>,
+    about: {
+      efficiency: 'Did the agent reach its result without wasted work?',
+      task_compliance: 'Did the agent do what the issue asks, all of it and nothing else?',
+      verbosity: 'Is what the agent wrote for people as long as its content needs?',
+    } as Record<string, string>,
+    assesses: {
+      efficiency:
+        'Waste is work that could not change the result: reading the same file again, running the same failing command again, exploring unrelated files, long detours. Reading the code around a change and running the tests is not waste.',
+      task_compliance:
+        'The judge compares the issue with what the transcript shows the agent changed and said at the end: a requested behaviour left out, a change nobody asked for, an end message that claims work the transcript does not show.',
+      verbosity:
+        "The judge reads the agent's own messages, above all the last one: restating the task, narrating every step, repeating a summary, a final message whose reader has to search for the result.",
+    } as Record<string, string>,
+    labels: {
+      efficient: 'Efficient',
+      minor_waste: 'Minor waste',
+      significant_waste: 'Significant waste',
+      severely_wasteful: 'Severely wasteful',
+      fully_compliant: 'Fully compliant',
+      minor_deviation: 'Minor deviation',
+      partial: 'Partial',
+      non_compliant: 'Non-compliant',
+      concise: 'Concise',
+      minor_verbosity: 'Minor verbosity',
+      significantly_verbose: 'Significantly verbose',
+      severely_verbose: 'Severely verbose',
+      insufficient_evidence: 'Not enough evidence',
+    } as Record<string, string>,
+    roles: {
+      builder: 'Builder',
+      reviewer: 'Reviewer',
+      merger: 'Merger',
+    } as Record<string, string>,
+    passRateOf: (rate: string) => `${rate} passed`,
+    noneJudged: 'Nothing judged yet',
+    judgedCount: (n: number) => (n === 1 ? '1 verdict' : `${n} verdicts`),
+    waitingOf: (n: number, due: number) => `${n} of ${due} failures to a proposal`,
+    distribution: (parts: string) => `Labels: ${parts}`,
+    trend: (days: number) => `Pass rate by day, last ${days} days`,
+    tabs: {
+      label: 'What to show',
+      verdicts: 'Verdicts',
+      proposals: 'Proposals',
+      rules: 'How it judges',
+      settings: 'Settings',
+    },
+    filters: {
+      label: 'Result',
+      all: 'All',
+      failed: 'Failed',
+      passed: 'Passed',
+      unclear: 'Not told',
+    },
+    results: { passed: 'Passed', failed: 'Failed', unclear: 'Not told', error: 'No answer' },
+    columns: {
+      when: 'When',
+      pass: 'Pass',
+      result: 'Result',
+      label: 'Label',
+      score: 'Score',
+      time: 'Pass time',
+      cost: 'Judge cost',
+    },
+    noVerdicts: 'No verdict here yet. The next pass of the cron judges what the sample takes.',
+    noVerdictsFiltered: 'No verdict matches this filter.',
+    saw: 'What the judge saw',
+    cause: 'Likely cause',
+    passOf: (o: { agent: string; model: string; cost: string }) =>
+      `Judged pass: ${o.agent}, model ${o.model}, pass cost ${o.cost}`,
+    openTask: 'Open the task',
+    covered: (issue: number) => `Covered by proposal #${issue}`,
+    showDetails: 'Show what the judge saw',
+    proposals: 'Proposals',
+    noProposals:
+      'Nothing was proposed yet. A proposal opens when ten verdicts of one scorer and agent fail, or three have waited a week.',
+    proposalLine: (o: { scorer: string; role: string; verdicts: number; when: string }) =>
+      `${o.scorer} · ${o.role} · ${o.verdicts} ${o.verdicts === 1 ? 'verdict' : 'verdicts'} · ${o.when}`,
+    outcomes: {
+      proposed: 'Proposed',
+      skipped: 'Skipped',
+      error: 'Could not be filed',
+    },
+    trialOnly: 'Trial: recorded, not filed',
+    issue: (n: number) => `Issue #${n}`,
+    scorerOff: 'Turned off',
+    settings: {
+      modeTitle: 'Mode',
+      scorersTitle: 'Scorers',
+      scorersAbout:
+        'A change is read by the next pass of the cron, within ten minutes. It never changes what a judge is told.',
+      scorer: 'Scorer',
+      enabled: 'Judges',
+      enabledOf: (name: string) => `${name} judges`,
+      sample: 'Sample',
+      sampleOf: (name: string) => `Sample of ${name}, percent of finished passes`,
+      model: "Judge's model",
+      modelOf: (name: string) => `Model of the judge of ${name}`,
+      modelDefault: (model: string) => `default: ${model}`,
+      save: 'Save',
+      saving: 'Saving',
+      saved: 'Saved',
+      backfillTitle: 'Score past passes',
+      backfillAbout:
+        'Judge the passes of a period with one scorer. Nothing runs before you confirm, and a pass that already has a verdict is never judged again.',
+      from: 'From',
+      to: 'To',
+      backfillSample: 'Sample, percent',
+      preview: 'Preview',
+      previewing: 'Reading',
+      confirm: 'Confirm and queue',
+      queued: 'Queued. The cron judges it a few verdicts every ten minutes.',
+      already: 'Already judged',
+      adds: 'This request adds',
+      remaining: 'Left unjudged',
+      estimated: 'Estimated cost',
+      noEstimate: 'no verdict to estimate from',
+      offWarning: 'The mode is off, so nothing is judged, a request included, until you change it.',
+      requests: 'Requests',
+      noRequests: 'No request yet.',
+      running: 'Running',
+      done: (when: string) => `Done ${when}`,
+      requestLine: (o: { scorer: string; from: string; to: string; sample: number }) =>
+        `${o.scorer} · ${o.from} to ${o.to} · ${o.sample}%`,
+    },
+    rules: {
+      pick: 'Pick a scorer on the left to read how it judges.',
+      judges: 'Judges',
+      reads: 'Reads',
+      readsPass: 'the numbers of the pass and its steps',
+      readsIssue: 'the numbers of the pass, its steps and the issue of the task',
+      sampleLine: 'Sample',
+      sampleText: (sample: number) => `${sample}% of the finished passes`,
+      modelLine: 'Judge',
+      labelsTitle: 'Labels',
+      label: 'Label',
+      score: 'Score',
+      counts: 'Counts as',
+      pass: 'a pass',
+      fail: 'a failure',
+      nothing: 'nothing: it enters no rate',
+      thresholds: 'When a proposal opens',
+      thresholdsText: (o: { due: number; min: number; ageDays: number; passing: number }) =>
+        `A judged label under ${o.passing} failed. ${o.due} failures of this scorer for one agent open a proposal at once; ${o.min} do once the oldest waited ${o.ageDays} days. While the issue of the last proposal is open, nothing new is proposed.`,
+      afterwards: 'What happens to a proposal',
+      afterwardsText:
+        "It is an issue on the factory repository that lists the failed verdicts. The factory works on it like any issue. A change to an agent's instructions is handed to you as a draft pull request, and you run pnpm evals:check before merging.",
+      windowText: (o: { settle: number; days: number }) =>
+        `A pass is judged once it is ${o.settle} minutes old and never after ${o.days} days.`,
+    },
   },
   history: {
     heading: 'History',

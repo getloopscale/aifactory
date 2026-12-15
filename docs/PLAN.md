@@ -77,7 +77,7 @@ local inspecionado em 2026-11-03.
 | M6b   | Vigia da `main`                                                 | Depois de um release, uma `main` vermelha gera um PR de revert (nunca um merge sozinho)                                                                                                                                 | Concluído    |
 | M7    | Saúde e qualidade                                               | Custo por execução, achados tipados do supervisor como `stalled` e `orphaned`, gates CRAP, duplicação e mutação                                                                                                         | Concluído    |
 | M8    | Operação contínua                                               | A fábrica volta sozinha depois de um reboot, recupera webhooks perdidos e tem backup restaurável do banco                                                                                                               | Concluído    |
-| M9    | Painel com os componentes do LoopZero UI                        | O painel usa `@getloopscale/ui` e `@getloopscale/loopzero-ui`, com quadro e lista, painel lateral e tela cheia                                                                                                          | Concluído    |
+| M9    | Painel com os componentes do LoopZero UI                        | O painel usa `@getloopscale/ui` e `loopzero-ui`, com quadro e lista, painel lateral e tela cheia                                                                                                                        | Concluído    |
 | M10   | Repositórios e configurações                                    | Só repositórios habilitados geram task; agentes, checks, domínios e release por repositório; primeiro projeto real                                                                                                      | Parcial      |
 | M11   | Novo job pelo painel                                            | O painel abre a issue com a label e a task nasce pelo caminho normal do webhook                                                                                                                                         | Concluído    |
 | M12   | Transcrição ao vivo                                             | O painel mostra o que o agente faz enquanto faz, e o transcript fica gravado                                                                                                                                            | Concluído    |
@@ -148,8 +148,8 @@ Critérios de aceite:
 ### M9: painel com os componentes do LoopZero UI
 
 `@getloopscale/ui` traz a estrutura (shell, navegação, tabela, diálogo, abas, aviso, estado vazio) e
-`@getloopscale/loopzero-ui` traz as peças de agente (`RunStatusPill`, `AgentTimeline`, `ApprovalCard`, `ChatThread`,
-`ChatComposer`). Hoje o `@getloopscale/loopzero-ui` só está instalado porque o Tailwind do LoopZero depende dele: nenhuma
+`loopzero-ui` traz as peças de agente (`RunStatusPill`, `AgentTimeline`, `ApprovalCard`, `ChatThread`,
+`ChatComposer`). Hoje o `loopzero-ui` só está instalado porque o Tailwind do LoopZero depende dele: nenhuma
 tela usa um componente. O M9 troca o Tailwind escrito à mão pelos componentes, com o tema da biblioteca, e
 acrescenta o que o painel do `marshal-factory` tem de útil: quadro ou lista, painel lateral da task com
 tela cheia e filtro por repositório (o filtro só ganha opções no M10).
@@ -302,7 +302,7 @@ já estourou o plano Hobby uma vez; só o `waiting` continua usando snapshot. O 
 - Uma mensagem não amplia a saída do sandbox nem o tempo da execução.
 
 **Interface.** O detalhe da task ganha uma aba Conversa, com `ChatThread` e `ChatComposer` do
-`@getloopscale/loopzero-ui`: mostra o transcript do M12 com as mensagens do Paulo no meio, o estado da instância
+`loopzero-ui`: mostra o transcript do M12 com as mensagens do Paulo no meio, o estado da instância
 (trabalhando, parada, esperando você), o botão Interromper, o seletor Perguntar ou Orientar, e uma aba
 para o builder e outra para o reviewer. A pergunta de uma task em `waiting` pode ser respondida no mesmo
 compositor, além de pelo comentário na issue; a primeira resposta vence.
@@ -586,7 +586,7 @@ commit_refs`), que não se repetiu; o push agora tenta até três vezes.
   primeiro, com checks e review de novo, e a aprovação antiga deixou de valer para o commit novo. Um
   pedido que não exigia mudança fez a task voltar a `done` com a resposta do agente na issue, em vez de
   falhar. Os testes que escrevem no banco passaram a usar `<nome>_test`, porque apagavam as tasks
-  reais. O Tailwind só funciona com `@getloopscale/loopzero-ui` instalado, que agora é dependência.
+  reais. O Tailwind só funciona com `loopzero-ui` instalado, que agora é dependência.
 - M6a: a entrega virou pré-release. Para todo commit com checks verdes que chegou a um PR, aprovado ou
   entregue a uma pessoa, a fábrica cria uma tag `pre/<issue>-<sha7>`, marcada como pré-release, com os
   checks, o veredito do review, as tentativas e o custo nas notas. Isso não pede licença e não mexe na
@@ -664,7 +664,7 @@ commit_refs`), que não se repetiu; o push agora tenta até três vezes.
   reboot de verdade da máquina: o `linger`, o Docker habilitado e as unidades habilitadas cobrem o
   caminho, mas ele não foi exercitado.
 - M9, painel com os componentes do LoopZero UI: `@getloopscale/ui` (estrutura: `Button`, `Badge`, `Card`,
-  `Table`, `Sheet`, `Input`, `Textarea`, `EmptyState`) e `@getloopscale/loopzero-ui` (`ThemeProvider`, `ThemeSwitcher`)
+  `Table`, `Sheet`, `Input`, `Textarea`, `EmptyState`) e `loopzero-ui` (`ThemeProvider`, `ThemeSwitcher`)
   no lugar do Tailwind escrito à mão, com os tokens do tema. Quadro ou lista (a escolha fica guardada),
   painel lateral da task (`?task=7`), tela cheia (`?task=7&full=1`, Esc volta ao quadro) e o endereço
   `/tasks/7` mantido. Um achado de contraste: o `text-primary` dos links dava 2,9 sobre o cartão no
@@ -794,7 +794,7 @@ exceeded`, com reset em 2026-12-01, e nenhum sandbox novo pôde ser criado: o al
   teste, e remover o webhook do playground, que pede o escopo `admin:repo_hook` que o `gh` desta máquina não
   tem.
 - Readiness sem `DATABASE_URL`: o servidor sobe e `/api/ready` responde 503 com o motivo. Com
-  uma URL que não é `postgres://`, o `@getloopscale/loopzero` recusa iniciar.
+  uma URL que não é `postgres://`, o `loopzero` recusa iniciar.
 
 ## Próximas ações para concluir M0
 

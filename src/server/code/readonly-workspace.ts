@@ -1,4 +1,4 @@
-import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from 'loopzero-agents/sandbox'
 
 /** A path the checkout reports as changed, with the two status letters git gave it. */
 export type Changed = { status: string; path: string }

@@ -1,4 +1,4 @@
-import { tool } from '@getloopscale/loopzero/server/define'
+import { tool } from 'loopzero/server/define'
 import { z } from 'zod'
 
 /**

@@ -1,4 +1,4 @@
-import { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { SandboxBackend } from 'loopzero-agents/sandbox'
 import { APIError, Sandbox, Snapshot, type NetworkPolicy } from '@vercel/sandbox'
 
 import type { IsolatedSandbox, IsolatedSandboxProvider, SandboxSpec } from './sandbox'

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ThemeProvider, builtinThemes } from '@getloopscale/loopzero-ui'
+import { ThemeProvider, builtinThemes } from 'loopzero-ui'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,8 +17,20 @@ beforeEach(() => {
   window.localStorage.clear()
   window.localStorage.setItem('aifactory.language', 'pt-BR')
   t = ptBR
+  // The owner's system asks for dark, which is where every test of the theme starts.
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn((query: string) => ({
+      matches: query.includes('prefers-color-scheme: dark'),
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })),
+  )
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 const Where = () => <p aria-label="where">{useLocation().pathname}</p>
 

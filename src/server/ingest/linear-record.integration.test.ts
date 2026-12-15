@@ -1,6 +1,6 @@
 import { count, eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import { getStorageManager } from '@getloopscale/loopzero/server/storage'
+import { getStorageManager } from 'loopzero/server/storage'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { storageFromUrl } from '../db/config'

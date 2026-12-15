@@ -5,7 +5,7 @@
 // but a missing or malformed key, getloopscale/loopzero has no hook for an agent's provider failure). The profile's
 // `transform.fetch` sees the response before the SDK reads it, so the factory classifies it there, keeps only that
 // classification and hands the response on untouched. Nothing of the body, and never the key, is kept or logged.
-import type { Plugin } from '@getloopscale/loopzero-agents'
+import type { Plugin } from 'loopzero-agents'
 import { and, eq, lt } from 'drizzle-orm'
 
 import type { AssistProviderRefusal } from '../../shared/panel'

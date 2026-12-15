@@ -1,4 +1,4 @@
-import { defineCron } from '@getloopscale/loopzero/server/cron'
+import { defineCron } from 'loopzero/server/cron'
 
 import { getDb } from '../db'
 import { mainProcessOnly } from '../factory/worker-only'

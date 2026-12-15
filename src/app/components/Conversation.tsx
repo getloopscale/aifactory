@@ -2,7 +2,7 @@ import { ArrowUp, ChevronRight, MessagesSquare, SquareTerminal } from 'lucide-re
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { FOLLOWING, follows } from './chat/FollowScroll'
 
-import { ChatMessageResponse } from '@getloopscale/loopzero-ui'
+import { ChatMessageResponse } from 'loopzero-ui'
 import { Button, Textarea } from '@getloopscale/ui'
 
 import type { RunView, TaskDetail, TerminalView, TranscriptEvent } from '../../shared/panel'

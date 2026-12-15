@@ -4,8 +4,8 @@ import {
   compileAgentDefinition,
   Provider,
   type ContextualTool,
-} from '@getloopscale/loopzero-agents'
-import { resolveProvider } from '@getloopscale/loopzero/server/agent'
+} from 'loopzero-agents'
+import { resolveProvider } from 'loopzero/server/agent'
 import { z } from 'zod'
 
 import { onlyTools } from '../agents/hooks/only-tools'

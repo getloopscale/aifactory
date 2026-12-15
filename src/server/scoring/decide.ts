@@ -1,0 +1,171 @@
+import { createHash } from 'node:crypto'
+
+import type { ScoredRole, ScorerKey } from './scorers'
+
+/** Pure: which passes are judged and which failures are due a proposal. It reads nothing. */
+
+const DAY_MS = 24 * 60 * 60_000
+
+/** A pass is judged once it has been finished this long, so a pass still being recorded is never read. */
+export const SETTLE_MS = 30 * 60_000
+/** A pass older than this is never judged: its verdict would say nothing about the agent as it is now. */
+export const JUDGE_WINDOW_MS = 7 * DAY_MS
+/** The most verdicts one pass of the cron records, and how many passes it makes an hour. */
+export const PER_PASS = 10
+export const PASSES_PER_HOUR = 6
+/** How many of a pass's verdicts a requested backfill takes before the hourly sample gets its turn. */
+export const BACKFILL_FIRST = 5
+/** Failures of one scorer and role that nobody proposed for yet: this many are due a proposal at once. */
+export const FAILURES_DUE = 10
+/** Fewer failures are due only once the oldest waited this long, and never fewer than `FAILURES_MIN`. */
+export const FAILURES_AGE_MS = 7 * DAY_MS
+export const FAILURES_MIN = 3
+/** The most verdicts one proposal lists. */
+export const PROPOSAL_MAX = 25
+/** In `trial` a group gets one recorded proposal in this long, since nothing marks its verdicts as covered. */
+export const TRIAL_REPEAT_MS = 7 * DAY_MS
+
+/** The sample rate, a whole percentage from 0 to 100; anything else is an error, not a default. */
+export function sampleRate(env: NodeJS.ProcessEnv): number {
+  const raw = env.FACTORY_SCORER_SAMPLE
+  if (raw === undefined || raw === '') return 10
+  const rate = Number(raw)
+  if (!Number.isInteger(rate) || rate < 0 || rate > 100) {
+    throw new Error(`FACTORY_SCORER_SAMPLE must be a whole number from 0 to 100, got ${raw}`)
+  }
+  return rate
+}
+
+/**
+ * Whether a scorer judges a pass at `rate` percent. It depends only on the pass and the scorer, so every pass
+ * of the cron picks the same passes and a pass left out is never picked later by chance.
+ */
+export function sampled(runId: number, scorer: ScorerKey, rate: number): boolean {
+  if (rate <= 0) return false
+  if (rate >= 100) return true
+  const digest = createHash('sha256').update(`${runId}:${scorer}`).digest()
+  return digest.readUInt32BE(0) % 100 < rate
+}
+
+/** A failed verdict no proposal covers yet. */
+export type OpenFailure = { id: number; scorer: ScorerKey; role: ScoredRole; at: Date }
+
+export type GroupFacts = {
+  scorer: ScorerKey
+  role: ScoredRole
+  /** The issue the last proposal of this scorer and role filed: open, closed (null) or not read. */
+  openIssue: { number: number } | null | 'unread'
+  /** When a `trial` proposal was last recorded for it. */
+  lastTrialAt: Date | null
+}
+
+export type GroupDecision =
+  | { action: 'propose'; scorer: ScorerKey; role: ScoredRole; verdictIds: number[] }
+  | { action: 'wait'; scorer: ScorerKey; role: ScoredRole; reason: WaitReason }
+
+export type WaitReason = 'too_few' | 'issue_open' | 'issue_unread' | 'trial_recorded'
+
+const key = (scorer: string, role: string) => `${scorer}:${role}`
+
+/** Whether the failures of one group are enough: many at once, or a few that waited long. */
+function enough(failures: readonly OpenFailure[], now: Date): boolean {
+  if (failures.length >= FAILURES_DUE) return true
+  if (failures.length < FAILURES_MIN) return false
+  const oldest = Math.min(...failures.map((f) => f.at.getTime()))
+  return now.getTime() - oldest >= FAILURES_AGE_MS
+}
+
+/**
+ * One decision for each scorer and role that has open failures. A group whose last issue is still open, or
+ * could not be read, waits: a second proposal for it would ask for the same change twice.
+ */
+export function decideGroups(
+  failures: readonly OpenFailure[],
+  facts: readonly GroupFacts[],
+  mode: 'trial' | 'auto',
+  now: Date,
+): GroupDecision[] {
+  const groups = new Map<string, OpenFailure[]>()
+  for (const failure of failures) {
+    const k = key(failure.scorer, failure.role)
+    groups.set(k, [...(groups.get(k) ?? []), failure])
+  }
+  return [...groups.values()].map((group): GroupDecision => {
+    const { scorer, role } = group[0]!
+    const wait = (reason: WaitReason): GroupDecision => ({ action: 'wait', scorer, role, reason })
+    if (!enough(group, now)) return wait('too_few')
+    const fact = facts.find((f) => f.scorer === scorer && f.role === role)
+    if (fact?.openIssue === 'unread') return wait('issue_unread')
+    if (fact?.openIssue) return wait('issue_open')
+    if (
+      mode === 'trial' &&
+      fact?.lastTrialAt &&
+      now.getTime() - fact.lastTrialAt.getTime() < TRIAL_REPEAT_MS
+    ) {
+      return wait('trial_recorded')
+    }
+    const verdictIds = group
+      .map((f) => f.id)
+      .sort((a, b) => a - b)
+      .slice(0, PROPOSAL_MAX)
+    return { action: 'propose', scorer, role, verdictIds }
+  })
+}
+
+/** The signature a proposal is filed under: its scorer, its role and the oldest verdict it lists. */
+export const proposalSignature = (scorer: ScorerKey, role: ScoredRole, verdictIds: number[]) =>
+  `self-improve:${scorer}:${role}:${Math.min(...verdictIds)}`
+
+/** A finished pass a scorer may judge. */
+export type JudgeablePass = { runId: number; role: ScoredRole }
+export type Pair = { runId: number; role: ScoredRole; scorer: ScorerKey }
+
+/**
+ * The pairs of pass and scorer left to judge: every scorer of the pass's role that samples it and has no verdict
+ * on it yet, in the order the passes came in.
+ */
+export function pairsToJudge(
+  passes: readonly JudgeablePass[],
+  scorers: readonly { key: ScorerKey; roles: readonly ScoredRole[] }[],
+  judged: ReadonlySet<string>,
+  rate: (scorer: ScorerKey) => number,
+): Pair[] {
+  const pairs: Pair[] = []
+  for (const pass of passes) {
+    for (const scorer of scorers) {
+      if (!scorer.roles.includes(pass.role)) continue
+      if (!sampled(pass.runId, scorer.key, rate(scorer.key))) continue
+      if (judged.has(pairKey(pass.runId, scorer.key))) continue
+      pairs.push({ runId: pass.runId, role: pass.role, scorer: scorer.key })
+    }
+  }
+  return pairs
+}
+
+export const pairKey = (runId: number, scorer: string) => `${runId}:${scorer}`
+
+/** What judging the passes of a period again would do, before anything runs. */
+export type BackfillPreview = {
+  /** Pairs of the period that already have a verdict. */
+  already: number
+  /** Pairs this request would judge. */
+  adds: number
+  /** Pairs the sample leaves without a verdict. */
+  remaining: number
+}
+
+/**
+ * What a backfill of one scorer at `sample` percent adds over the passes of a period: every pass of a role the
+ * scorer judges is a pair; one with a verdict is `already`, one the sample takes is added, the rest remain.
+ */
+export function backfillPreview(
+  passes: readonly JudgeablePass[],
+  judged: ReadonlySet<string>,
+  scorer: { key: ScorerKey; roles: readonly ScoredRole[] },
+  sample: number,
+): BackfillPreview {
+  const own = passes.filter((pass) => scorer.roles.includes(pass.role))
+  const already = own.filter((pass) => judged.has(pairKey(pass.runId, scorer.key))).length
+  const adds = pairsToJudge(own, [scorer], judged, () => sample).length
+  return { already, adds, remaining: own.length - already - adds }
+}

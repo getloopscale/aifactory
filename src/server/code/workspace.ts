@@ -1,4 +1,4 @@
-import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from 'loopzero-agents/sandbox'
 import { sql } from 'drizzle-orm'
 
 import type { CodeDiff, CodeSession } from '../../shared/code'

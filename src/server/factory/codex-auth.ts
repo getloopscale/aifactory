@@ -14,8 +14,8 @@ import {
   type CredentialStoreConfig,
   type OAuthTokens,
   type StoredOAuthCredential,
-} from '@getloopscale/loopzero-agents/auth'
-import { withFileLock } from '@getloopscale/loopzero-sdk/persistence'
+} from 'loopzero-agents/auth'
+import { withFileLock } from 'loopzero-sdk/persistence'
 
 /**
  * The factory's own Codex login, kept in LoopZero's credential store. It is not the Codex login of the owner's

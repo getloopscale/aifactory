@@ -1,4 +1,4 @@
-import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from 'loopzero-agents/sandbox'
 
 import type { CodePullRequestResponse, CodeSession } from '../../shared/code'
 import type { GithubStep } from '../factory/credential-renewal'

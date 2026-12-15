@@ -1,4 +1,4 @@
-import { ToolCallCard } from '@getloopscale/loopzero-ui'
+import { ToolCallCard } from 'loopzero-ui'
 import { useEffect, useState } from 'react'
 
 import type { TranscriptEvent, TranscriptPage } from '../../shared/panel'

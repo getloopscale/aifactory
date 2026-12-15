@@ -1,4 +1,4 @@
-import { config } from '@getloopscale/loopzero'
+import { config } from 'loopzero'
 
 import { storageFromEnv } from './src/server/db/config'
 import { JOB_SHUTDOWN_WAIT_MS } from './src/server/factory/drain'

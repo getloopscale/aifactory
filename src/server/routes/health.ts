@@ -1,4 +1,4 @@
-import { route } from '@getloopscale/loopzero/server/define'
+import { route } from 'loopzero/server/define'
 
 export const GET = route()
   // A liveness probe answers the same thing to everyone, so it is genuinely open.
