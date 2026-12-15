@@ -53,8 +53,8 @@ task needs them all:
 | "Help me say it" buttons | `ANTHROPIC_API_KEY`                                                                                                                  |
 
 The agents and the sandboxes are billed by their providers; the Health page shows what each run
-cost. There is no way yet to watch a task run without these accounts
-([#1107](https://github.com/getloopscale/aifactory/issues/1107)).
+cost. To see a task run before you have any of these accounts, finish the quick start and press
+"Watch the sample run" on the Setup page: it replays a recorded task, from the issue to the release.
 
 ## Quick start
 
@@ -91,16 +91,18 @@ The GitHub App scripts, the end to end tests and the evals read `.env.local` ins
 
 ## First steps, from the panel
 
-1. The Setup page shows what is missing and takes you to the page that fixes it.
-2. In Repositories, the "Install on GitHub" button opens GitHub, where you choose the account or the
+1. On the Setup page, press "Watch the sample run" to see a recorded task go from the issue to the
+   release, with nothing connected.
+2. The Setup page shows what is missing and takes you to the page that fixes it.
+3. In Repositories, the "Install on GitHub" button opens GitHub, where you choose the account or the
    organization and what the App can reach, and the panel notices when the installation finishes.
    Enable the repositories the factory may work on and adjust the checks, the domains and the
    agents of each one. When you enable a repository, the doctor examines it and says what blocks
    it (Issues turned off, silent CI, a required check with no counterpart in the factory), with the
    repair and the link.
-3. In Plans, write the goal, review the issues the agent proposes and create them, started or not.
-4. The New job button on the board opens a single issue.
-5. Follow the work on the board, approve, request changes and release.
+4. In Plans, write the goal, review the issues the agent proposes and create them, started or not.
+5. The New job button on the board opens a single issue.
+6. Follow the work on the board, approve, request changes and release.
 
 Every text box has a "Help me say it" button (or "Set this up for me", on a repository's checks):
 say what you want in your own words and the assistant writes what the factory needs. Nothing
