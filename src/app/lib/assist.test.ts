@@ -231,6 +231,7 @@ const refusal = {
   reason: 'credit' as const,
   since: '2026-11-28T10:00:00Z',
   lastAt: '2026-11-28T10:40:00Z',
+  assistants: [],
 }
 
 describe('assistProblem with what the factory recorded of the provider', () => {

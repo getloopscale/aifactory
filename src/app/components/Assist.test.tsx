@@ -62,6 +62,7 @@ const creditRefusal = {
   reason: 'credit',
   since: '2026-11-28T10:00:00Z',
   lastAt: '2026-11-28T10:40:00Z',
+  assistants: [],
 }
 
 const mount = (over: Partial<Parameters<typeof Assist>[0]> = {}) => {

@@ -417,6 +417,8 @@ export type AssistProviderRefusal = {
   /** When the refusals started, and when the latest one came. */
   since: string
   lastAt: string
+  /** The assistants it refused, by name; one built without a name is not listed. */
+  assistants: string[]
 }
 
 export type CiState = 'running' | 'passed' | 'failed'

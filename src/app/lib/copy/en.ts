@@ -1051,6 +1051,7 @@ export const en = {
       title: "The assistants' model provider is refusing calls",
       detail: (provider: string) =>
         `${provider} refuses the panel's assistants because the account behind its key has no credit left. Add credit to that account, or set FACTORY_ASSIST_MODEL to another provider.`,
+      assistants: (names: string) => `Refused: ${names}.`,
       authDetail: (provider: string) =>
         `${provider} refuses the key itself (HTTP 401), so every assistant on it fails: the chat, the guides, the coordinator, the readiness judge and the scorers. Replace the key on the server; Setup shows what ${provider} said.`,
     },

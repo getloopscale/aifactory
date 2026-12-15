@@ -1364,6 +1364,7 @@ describe('health', () => {
             reason: 'credit',
             since: '2026-11-28T10:00:00Z',
             lastAt: '2026-11-28T10:40:00Z',
+            assistants: [],
           },
         ],
       }),
@@ -1408,12 +1409,14 @@ describe('health', () => {
             reason: 'credit',
             since: '2026-11-28T10:00:00Z',
             lastAt: '2026-11-28T10:40:00Z',
+            assistants: [],
           },
           {
             provider: 'openrouter',
             reason: 'auth',
             since: '2026-12-12T08:00:00Z',
             lastAt: '2026-12-15T08:00:00Z',
+            assistants: ['scorer-efficiency', 'readiness-judge'],
           },
         ],
       }),
@@ -1430,6 +1433,7 @@ describe('health', () => {
       ),
     )
     expect(screen.getByText(/OpenRouter refuses the key itself \(HTTP 401\)/)).toBeDefined()
+    expect(screen.getByText('Refused: scorer-efficiency, readiness-judge.')).toBeDefined()
     expect(screen.getByText(/Anthropic refuses the panel's assistants/)).toBeDefined()
   })
 
@@ -1760,6 +1764,7 @@ describe('inbox', () => {
             reason: 'auth',
             since: '2026-12-12T08:00:00Z',
             lastAt: '2026-12-15T08:00:00Z',
+            assistants: [],
           },
         ],
       },

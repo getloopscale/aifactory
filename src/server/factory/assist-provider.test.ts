@@ -3,13 +3,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   ASSIST_PROVIDER_KEY,
+  ASSISTANTS_KEPT,
+  AUTH_REFUSALS_IN_FORCE,
+  inForce,
   isCreditRefusal,
+  nextRefusal,
   parseRefusal,
+  readStored,
   refusalKey,
   refusalReason,
   watchedFetch,
   watchedProviders,
   type RefusalStore,
+  type StoredRefusal,
 } from './assist-provider'
 
 const KEY = 'sk-ant-api03-SENTINEL-KEY'
@@ -34,13 +40,19 @@ const authBody = JSON.stringify({ error: { message: 'User not found.', code: 401
 
 /** The store as `settingStore` keeps it: one refusal per provider, cleared only by an answer of that provider. */
 function memoryStore() {
-  const calls: { kind: 'refused' | 'accepted'; provider: string; at: Date; reason?: string }[] = []
-  const refusals = new Map<string, { since: Date; at: Date; reason: string }>()
+  const calls: {
+    kind: 'refused' | 'accepted'
+    provider: string
+    at: Date
+    reason?: string
+    assistant?: string
+  }[] = []
+  const refusals = new Map<string, StoredRefusal & { at: Date }>()
   const store: RefusalStore = {
-    async refused(provider, at, reason) {
-      calls.push({ kind: 'refused', provider, at, reason })
-      const had = refusals.get(provider)
-      refusals.set(provider, { since: had?.since ?? at, at, reason: had?.reason ?? reason })
+    async refused(provider, at, reason, assistant) {
+      calls.push({ kind: 'refused', provider, at, reason, ...(assistant ? { assistant } : {}) })
+      const next = nextRefusal(refusals.get(provider) ?? null, provider, reason, at, assistant)
+      refusals.set(provider, { ...next, at })
     },
     async accepted(provider, startedAt) {
       calls.push({ kind: 'accepted', provider, at: startedAt })
@@ -221,7 +233,7 @@ describe('watchedFetch', () => {
     clock = 3_000
     release()
     await slow
-    expect(current()?.since.getTime()).toBe(1_000)
+    expect(current()?.since).toBe(new Date(1_000).toISOString())
 
     clock = 4_000
     await watchedFetch('anthropic', store, answer(200, '{}'), now)('u')
@@ -248,7 +260,7 @@ describe('watchedProviders', () => {
   it('wraps the fetch of the watched providers only, keeping their profile', async () => {
     const { store, calls } = memoryStore()
     const builtins = Provider.builtins()
-    const watched = watchedProviders(builtins, store)
+    const watched = watchedProviders(builtins, store, 'scorer-efficiency')
 
     expect(watched.map((p) => p.name)).toEqual(builtins.map((p) => p.name))
     const openrouter = watched.find((p) => p.name === 'openrouter')
@@ -280,10 +292,127 @@ describe('watchedProviders', () => {
     } finally {
       vi.unstubAllGlobals()
     }
-    expect(calls.map((c) => [c.kind, c.provider, c.reason])).toEqual([
-      ['refused', 'anthropic', 'credit'],
-      ['refused', 'openrouter', 'auth'],
+    // Each call is recorded with the assistant the plugins were built for.
+    expect(calls.map((c) => [c.kind, c.provider, c.reason, c.assistant])).toEqual([
+      ['refused', 'anthropic', 'credit', 'scorer-efficiency'],
+      ['refused', 'openrouter', 'auth', 'scorer-efficiency'],
     ])
+  })
+})
+
+describe('nextRefusal (#1137)', () => {
+  const at = (minute: number) => new Date(Date.UTC(2026, 11, 12, 8, minute))
+
+  it('counts the same reason in a row, keeps when it started and names each assistant once', () => {
+    let stored = nextRefusal(null, 'openrouter', 'auth', at(0), 'scorer-efficiency')
+    stored = nextRefusal(stored, 'openrouter', 'auth', at(1), 'readiness-judge')
+    stored = nextRefusal(stored, 'openrouter', 'auth', at(2), 'scorer-efficiency')
+    stored = nextRefusal(stored, 'openrouter', 'auth', at(3))
+    expect(stored).toEqual({
+      provider: 'openrouter',
+      reason: 'auth',
+      since: at(0).toISOString(),
+      count: 4,
+      assistants: ['scorer-efficiency', 'readiness-judge'],
+    })
+  })
+
+  it('starts over when the reason changes, either way', () => {
+    const credit = nextRefusal(null, 'anthropic', 'credit', at(0), 'chat')
+    const auth = nextRefusal(credit, 'anthropic', 'auth', at(5), 'assist')
+    expect(auth).toEqual({
+      provider: 'anthropic',
+      reason: 'auth',
+      since: at(5).toISOString(),
+      count: 1,
+      assistants: ['assist'],
+    })
+    const back = nextRefusal(
+      nextRefusal(auth, 'anthropic', 'auth', at(6)),
+      'anthropic',
+      'credit',
+      at(7),
+    )
+    expect(back).toMatchObject({ reason: 'credit', since: at(7).toISOString(), count: 1 })
+    expect(back.assistants).toEqual([])
+  })
+
+  it('names at most ASSISTANTS_KEPT assistants, and still counts the rest', () => {
+    let stored: StoredRefusal | null = null
+    for (let i = 0; i < ASSISTANTS_KEPT + 5; i++)
+      stored = nextRefusal(stored, 'openrouter', 'auth', at(i), `guide-${i}`)
+    expect(stored?.assistants).toHaveLength(ASSISTANTS_KEPT)
+    expect(stored?.count).toBe(ASSISTANTS_KEPT + 5)
+  })
+})
+
+describe('a refused key counts only once it repeated (#1137)', () => {
+  const at = new Date('2026-12-12T08:00:00.000Z')
+
+  it('is in force from three refusals in a row, a refusal for credit at once', () => {
+    expect(AUTH_REFUSALS_IN_FORCE).toBe(3)
+    let stored: StoredRefusal | null = null
+    for (let i = 1; i < AUTH_REFUSALS_IN_FORCE; i++) {
+      stored = nextRefusal(stored, 'openrouter', 'auth', at, 'chat')
+      expect(inForce(stored), String(i)).toBe(false)
+      expect(parseRefusal(JSON.stringify(stored), at), String(i)).toBeNull()
+    }
+    stored = nextRefusal(stored, 'openrouter', 'auth', at, 'chat')
+    expect(inForce(stored)).toBe(true)
+    expect(parseRefusal(JSON.stringify(stored), at)).toEqual({
+      provider: 'openrouter',
+      reason: 'auth',
+      since: at.toISOString(),
+      lastAt: at.toISOString(),
+      assistants: ['chat'],
+    })
+    expect(inForce(nextRefusal(null, 'anthropic', 'credit', at))).toBe(true)
+  })
+
+  it('is cleared by an answer in between, so a transient 401 never counts', async () => {
+    const { store, current } = memoryStore()
+    let clock = 1_000
+    const now = () => new Date(clock++)
+    const refuse = watchedFetch('openrouter', store, answer(401, authBody), now)
+    for (let i = 1; i < AUTH_REFUSALS_IN_FORCE; i++) await refuse('u')
+    await watchedFetch('openrouter', store, answer(200, '{}'), now)('u')
+    expect(current('openrouter')).toBeNull()
+    for (let i = 1; i < AUTH_REFUSALS_IN_FORCE; i++) await refuse('u')
+    const pending = current('openrouter')
+    expect(pending?.count).toBe(AUTH_REFUSALS_IN_FORCE - 1)
+    expect(pending && inForce(pending)).toBe(false)
+    await refuse('u')
+    const refused = current('openrouter')
+    expect(refused && inForce(refused)).toBe(true)
+  })
+})
+
+describe('readStored', () => {
+  it('reads a row written before the count and the names as one refusal naming nobody', () => {
+    const value = JSON.stringify({
+      provider: 'anthropic',
+      reason: 'credit',
+      since: '2026-11-28T10:00:00.000Z',
+    })
+    expect(readStored(value)).toEqual({
+      provider: 'anthropic',
+      reason: 'credit',
+      since: '2026-11-28T10:00:00.000Z',
+      count: 1,
+      assistants: [],
+    })
+    expect(
+      readStored(
+        JSON.stringify({
+          provider: 'openrouter',
+          reason: 'auth',
+          since: 'x',
+          count: -2,
+          assistants: ['chat', 3],
+        }),
+      ),
+    ).toMatchObject({ count: 1, assistants: ['chat'] })
+    expect(readStored('null')).toBeNull()
   })
 })
 
@@ -299,6 +428,7 @@ describe('parseRefusal', () => {
       reason: 'credit',
       since: '2026-11-28T10:00:00.000Z',
       lastAt: '2026-11-28T10:40:00.000Z',
+      assistants: [],
     })
     expect(
       parseRefusal(
@@ -306,6 +436,8 @@ describe('parseRefusal', () => {
           provider: 'openrouter',
           reason: 'auth',
           since: '2026-12-12T08:00:00.000Z',
+          count: AUTH_REFUSALS_IN_FORCE,
+          assistants: ['readiness-judge'],
         }),
         undefined,
       ),
@@ -314,6 +446,7 @@ describe('parseRefusal', () => {
       reason: 'auth',
       since: '2026-12-12T08:00:00.000Z',
       lastAt: '2026-12-12T08:00:00.000Z',
+      assistants: ['readiness-judge'],
     })
     expect(parseRefusal(undefined, undefined)).toBeNull()
     expect(parseRefusal('not json', undefined)).toBeNull()

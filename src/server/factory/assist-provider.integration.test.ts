@@ -4,9 +4,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
+import { setting } from '../db/schema'
 import { inboxAlerts } from '../panel/queries'
 
-import { readRefusals, settingStore } from './assist-provider'
+import { AUTH_REFUSALS_IN_FORCE, readRefusals, settingStore } from './assist-provider'
 
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 12, 8, minute))
 
@@ -23,9 +24,20 @@ afterAll(() => getStorageManager().dispose())
 describe('the refusals every process reads (#1137)', () => {
   it('keeps one per provider, and an answer clears only its own provider', async () => {
     const store = settingStore()
-    await store.refused('anthropic', at(0), 'credit')
-    await store.refused('openrouter', at(1), 'auth')
-    await store.refused('openrouter', at(5), 'auth')
+    // A key that only looks like one of the refusals is not read as one: `_` is no wildcard here.
+    await getDb()
+      .insert(setting)
+      .values({
+        key: 'assist.providerXrefusal',
+        value: JSON.stringify({ provider: 'x', reason: 'credit', since: at(0).toISOString() }),
+      })
+    await store.refused('anthropic', at(0), 'credit', 'assist')
+    await store.refused('openrouter', at(1), 'auth', 'scorer-efficiency')
+    await store.refused('openrouter', at(2), 'auth', 'readiness-judge')
+    // Below the threshold a refused key shows nowhere.
+    expect((await readRefusals(getDb())).map((r) => r.provider)).toEqual(['anthropic'])
+    expect(await inboxAlerts(getDb())).toEqual([])
+    await store.refused('openrouter', at(5), 'auth', 'scorer-efficiency')
 
     expect(await readRefusals(getDb())).toEqual([
       {
@@ -33,12 +45,14 @@ describe('the refusals every process reads (#1137)', () => {
         reason: 'credit',
         since: at(0).toISOString(),
         lastAt: at(0).toISOString(),
+        assistants: ['assist'],
       },
       {
         provider: 'openrouter',
         reason: 'auth',
         since: at(1).toISOString(),
         lastAt: at(5).toISOString(),
+        assistants: ['scorer-efficiency', 'readiness-judge'],
       },
     ])
     // Only the refused key reaches the inbox.
@@ -52,6 +66,29 @@ describe('the refusals every process reads (#1137)', () => {
     expect((await readRefusals(getDb())).map((r) => r.provider)).toEqual(['openrouter'])
     await store.accepted('openrouter', at(6))
     expect(await readRefusals(getDb())).toEqual([])
+    expect(await inboxAlerts(getDb())).toEqual([])
+  })
+
+  it('says what a provider refuses now when the reason changes, counting again from it', async () => {
+    const store = settingStore()
+    await store.refused('anthropic', at(0), 'credit', 'chat')
+    for (let i = 1; i <= AUTH_REFUSALS_IN_FORCE; i++)
+      await store.refused('anthropic', at(i), 'auth', 'chat')
+    expect(await readRefusals(getDb())).toEqual([
+      {
+        provider: 'anthropic',
+        reason: 'auth',
+        since: at(1).toISOString(),
+        lastAt: at(AUTH_REFUSALS_IN_FORCE).toISOString(),
+        assistants: ['chat'],
+      },
+    ])
+    expect((await inboxAlerts(getDb())).map((a) => a.provider)).toEqual(['anthropic'])
+
+    await store.refused('anthropic', at(10), 'credit', 'chat')
+    expect(await readRefusals(getDb())).toMatchObject([
+      { provider: 'anthropic', reason: 'credit', since: at(10).toISOString() },
+    ])
     expect(await inboxAlerts(getDb())).toEqual([])
   })
 })

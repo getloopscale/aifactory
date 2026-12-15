@@ -60,6 +60,7 @@ describe('a refused key of the assistants (#1137)', () => {
     reason: 'auth',
     since: '2026-12-12T08:00:00.000Z',
     lastAt: '2026-12-15T08:00:00.000Z',
+    assistants: [],
   }
 
   it('is sent once, with no task, leading to the health page', () => {

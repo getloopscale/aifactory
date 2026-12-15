@@ -8,7 +8,7 @@
 // A key the provider refuses (#1137) is watched the same way: the judges, the drafter and the coordinator on
 // OpenRouter failed for days with `auth_failed (HTTP 401)` and only the service log said so.
 import type { Plugin } from 'loopzero-agents'
-import { and, eq, like, lt } from 'drizzle-orm'
+import { and, eq, like, lt, sql } from 'drizzle-orm'
 
 import type { AssistProviderRefusal, AssistRefusalReason } from '../../shared/panel'
 import { getDb, type Database } from '../db'
@@ -58,10 +58,25 @@ export function refusalReason(status: number, body: string): AssistRefusalReason
   return isCreditRefusal(status, body) ? 'credit' : null
 }
 
+/**
+ * How many refusals of the key in a row, with no answer between them, before the provider counts as refusing it: a
+ * single 401 can be a provider's hiccup, and a refused key fails every call after it. A refusal for credit counts
+ * at once, as it always did.
+ */
+export const AUTH_REFUSALS_IN_FORCE = 3
+
+/** The most assistants a refusal names; more than that are still counted, not named. */
+export const ASSISTANTS_KEPT = 20
+
 /** Where the refusal is kept, so every process reads the same one. */
 export type RefusalStore = {
-  /** The provider refused for `reason` at `at`. */
-  refused: (provider: string, at: Date, reason: AssistRefusalReason) => Promise<void>
+  /** The provider refused `assistant` (its name, when it has one) for `reason` at `at`. */
+  refused: (
+    provider: string,
+    at: Date,
+    reason: AssistRefusalReason,
+    assistant?: string,
+  ) => Promise<void>
   /** The provider answered a call that started at `startedAt`: a refusal recorded before it is over. */
   accepted: (provider: string, startedAt: Date) => Promise<void>
 }
@@ -75,6 +90,7 @@ export function watchedFetch(
   store: RefusalStore,
   base: typeof fetch = fetch,
   now: () => Date = () => new Date(),
+  assistant?: string,
 ): typeof fetch {
   return async (input, init) => {
     const startedAt = now()
@@ -84,8 +100,15 @@ export function watchedFetch(
       else {
         const reason = refusalReason(response.status, await response.clone().text())
         if (reason) {
-          await store.refused(provider, now(), reason)
-          console.log(JSON.stringify({ event: 'assist_provider_refused', provider, reason }))
+          await store.refused(provider, now(), reason, assistant)
+          console.log(
+            JSON.stringify({
+              event: 'assist_provider_refused',
+              provider,
+              reason,
+              ...(assistant ? { assistant } : {}),
+            }),
+          )
         }
       }
     } catch (error) {
@@ -102,29 +125,102 @@ export function watchedFetch(
   }
 }
 
-type Stored = { provider: string; reason: AssistRefusalReason; since: string }
+/**
+ * A provider's refusals since its last answer: why, since when, how many in a row and which assistants it refused.
+ * A row written before `count` existed is one refusal; before `assistants`, it names none.
+ */
+export type StoredRefusal = {
+  provider: string
+  reason: AssistRefusalReason
+  since: string
+  count?: number
+  assistants?: string[]
+}
 
 const REASONS: readonly AssistRefusalReason[] = ['credit', 'auth']
 
+/** A stored refusal as it was written, or nothing for anything unreadable. */
+export function readStored(value: string | undefined): StoredRefusal | null {
+  if (!value) return null
+  try {
+    const stored = JSON.parse(value) as Partial<StoredRefusal> | null
+    if (typeof stored?.provider !== 'string') return null
+    if (!REASONS.includes(stored.reason as AssistRefusalReason)) return null
+    if (typeof stored.since !== 'string') return null
+    const count = typeof stored.count === 'number' && stored.count > 0 ? stored.count : 1
+    const assistants = Array.isArray(stored.assistants)
+      ? stored.assistants.filter((a): a is string => typeof a === 'string')
+      : []
+    return {
+      provider: stored.provider,
+      reason: stored.reason as AssistRefusalReason,
+      since: stored.since,
+      count,
+      assistants,
+    }
+  } catch {
+    return null
+  }
+}
+
 /**
- * The refusals kept in `setting`, one row per provider. A repeated refusal keeps when it started and why, and moves
- * `updated_at`; an answer clears only its own provider's refusal, and only one recorded before its own call started,
- * so an older success never clears a newer refusal.
+ * The refusals after one more: the same reason counts one more in a row, keeps when it started and adds the
+ * assistant; another reason starts over from this refusal, so a key refused after a refusal for credit (or the
+ * other way round) is said as what it is now.
+ */
+export function nextRefusal(
+  stored: StoredRefusal | null,
+  provider: string,
+  reason: AssistRefusalReason,
+  at: Date,
+  assistant?: string,
+): StoredRefusal {
+  const same = stored?.reason === reason ? stored : null
+  const named = same?.assistants ?? []
+  const add = assistant && !named.includes(assistant) && named.length < ASSISTANTS_KEPT
+  return {
+    provider,
+    reason,
+    since: same?.since ?? at.toISOString(),
+    count: (same?.count ?? 0) + 1,
+    assistants: add ? [...named, assistant] : named,
+  }
+}
+
+/** Whether the refusals count as the provider refusing: a refused key only once it repeated. */
+export const inForce = (stored: StoredRefusal): boolean =>
+  stored.reason === 'credit' || (stored.count ?? 1) >= AUTH_REFUSALS_IN_FORCE
+
+/**
+ * The refusals kept in `setting`, one row per provider, as `nextRefusal` says, and `updated_at` moved to the latest.
+ * An answer clears only its own provider's refusals, and only those recorded before its own call started, so an
+ * older success never clears a newer refusal. Both hold the provider's lock, so two processes never lose a count.
  */
 export function settingStore(db: () => Database = getDb): RefusalStore {
   return {
-    async refused(provider, at, reason) {
-      const value = JSON.stringify({ provider, reason, since: at.toISOString() })
-      await db()
-        .insert(setting)
-        .values({ key: refusalKey(provider), value, updatedAt: at })
-        .onConflictDoUpdate({ target: setting.key, set: { updatedAt: at } })
+    async refused(provider, at, reason, assistant) {
+      const key = refusalKey(provider)
+      await db().transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)
+        const [row] = await tx.select().from(setting).where(eq(setting.key, key))
+        const value = JSON.stringify(
+          nextRefusal(readStored(row?.value), provider, reason, at, assistant),
+        )
+        await tx
+          .insert(setting)
+          .values({ key, value, updatedAt: at })
+          .onConflictDoUpdate({ target: setting.key, set: { value, updatedAt: at } })
+      })
     },
     async accepted(provider, startedAt) {
-      const ended = await db()
-        .delete(setting)
-        .where(and(eq(setting.key, refusalKey(provider)), lt(setting.updatedAt, startedAt)))
-        .returning({ value: setting.value })
+      const key = refusalKey(provider)
+      const ended = await db().transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`)
+        return tx
+          .delete(setting)
+          .where(and(eq(setting.key, key), lt(setting.updatedAt, startedAt)))
+          .returning({ value: setting.value })
+      })
       if (ended.length > 0) {
         console.log(JSON.stringify({ event: 'assist_provider_accepted', provider }))
       }
@@ -132,25 +228,22 @@ export function settingStore(db: () => Database = getDb): RefusalStore {
   }
 }
 
-/** What the health page says of a stored refusal; anything unreadable is nothing. */
+/**
+ * What the health page says of a stored refusal: nothing for anything unreadable, and nothing for a refused key
+ * that has not repeated yet (`inForce`).
+ */
 export function parseRefusal(
   value: string | undefined,
   lastAt: Date | undefined,
 ): AssistProviderRefusal | null {
-  if (!value) return null
-  try {
-    const stored = JSON.parse(value) as Partial<Stored>
-    if (typeof stored.provider !== 'string') return null
-    if (!REASONS.includes(stored.reason as AssistRefusalReason)) return null
-    if (typeof stored.since !== 'string') return null
-    return {
-      provider: stored.provider,
-      reason: stored.reason as AssistRefusalReason,
-      since: stored.since,
-      lastAt: (lastAt ?? new Date(stored.since)).toISOString(),
-    }
-  } catch {
-    return null
+  const stored = readStored(value)
+  if (!stored || !inForce(stored)) return null
+  return {
+    provider: stored.provider,
+    reason: stored.reason,
+    since: stored.since,
+    lastAt: (lastAt ?? new Date(stored.since)).toISOString(),
+    assistants: stored.assistants ?? [],
   }
 }
 
@@ -159,7 +252,7 @@ export async function readRefusals(db: Database): Promise<AssistProviderRefusal[
   const rows = await db
     .select()
     .from(setting)
-    .where(like(setting.key, `${ASSIST_PROVIDER_KEY}%`))
+    .where(like(setting.key, `${ASSIST_PROVIDER_KEY.replace(/_/g, '\\_')}%`))
   return rows
     .map((row) => parseRefusal(row.value, row.updatedAt ?? undefined))
     .filter((r): r is AssistProviderRefusal => r !== null)
@@ -168,11 +261,13 @@ export async function readRefusals(db: Database): Promise<AssistProviderRefusal[
 
 /**
  * The provider plugins of an assistant: every builtin, with the watched ones' fetch wrapped. The plugin's profile
- * replaces the builtin of the same name for the run, so every assistant hands over the same one.
+ * replaces the builtin of the same name for the run, so every assistant hands over the same one. `assistant` is
+ * the name a refusal records it by; an assistant built without one is counted and not named.
  */
 export function watchedProviders(
   plugins: Plugin[],
   store: RefusalStore = settingStore(),
+  assistant?: string,
 ): Plugin[] {
   return plugins.map((plugin) => {
     if (plugin.kind !== 'model-provider') return plugin
@@ -185,7 +280,7 @@ export function watchedProviders(
         ...plugin.profile,
         transform: {
           ...own,
-          fetch: (ctx) => watchedFetch(provider, store, own?.fetch?.(ctx)),
+          fetch: (ctx) => watchedFetch(provider, store, own?.fetch?.(ctx), undefined, assistant),
         },
       },
     }

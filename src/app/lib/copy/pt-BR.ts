@@ -1350,6 +1350,7 @@ export const ptBR: Copy = {
       title: 'O provedor de modelo dos assistentes está recusando as chamadas',
       detail: (provider: string) =>
         `${provider} recusa os assistentes do painel porque a conta da chave está sem crédito. Adicione crédito a essa conta ou aponte FACTORY_ASSIST_MODEL para outro provedor.`,
+      assistants: (names: string) => `Recusados: ${names}.`,
       authDetail: (provider: string) =>
         `${provider} recusa a própria chave (HTTP 401), então todo assistente nele falha: o chat, os guias, o coordenador, o juiz de prontidão e os avaliadores. Troque a chave no servidor; a Configuração mostra o que ${provider} disse.`,
     },

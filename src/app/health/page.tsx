@@ -152,9 +152,16 @@ function AssistProviderRow({ refusal }: { refusal: AssistProviderRefusal }) {
       title={h.assistProvider.title}
       meta={h.since(ago(refusal.since, Date.now(), t.time))}
       detail={
-        refusal.reason === 'auth'
-          ? h.assistProvider.authDetail(providerName(refusal.provider))
-          : h.assistProvider.detail(providerName(refusal.provider))
+        <>
+          {refusal.reason === 'auth'
+            ? h.assistProvider.authDetail(providerName(refusal.provider))
+            : h.assistProvider.detail(providerName(refusal.provider))}
+          {refusal.assistants.length ? (
+            <span className="mt-0.5 block text-muted-foreground">
+              {h.assistProvider.assistants(refusal.assistants.join(', '))}
+            </span>
+          ) : null}
+        </>
       }
     />
   )
