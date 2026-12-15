@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 
+import type { Database } from '../db'
 import type { pullRequestCi } from '../db/schema'
-import { ciOf, classifyChecks } from './pull-request-ci'
+import type { GithubApp } from '../github/app'
+import { FakeGithub } from '../../test/fake-github'
+import {
+  ciOf,
+  classifyChecks,
+  refreshPullRequestCi,
+  TOKEN_COOLDOWN_MS,
+  type DueRead,
+  type PullRequestCiStore,
+  type SnapshotValues,
+} from './pull-request-ci'
 
 type Snapshot = typeof pullRequestCi.$inferSelect
 const URL = 'https://github.com/o/r/pull/3'
@@ -89,5 +100,118 @@ describe('ciOf', () => {
         ciOf(snapshot({ pullState, checks: [{ name: 'q', state: 'running', url: null }] }), task),
       ).toBeNull()
     }
+  })
+})
+
+/** The store's rules in memory: tried longest ago first, never tried before that, a cooling repository left out. */
+function memoryStore(tasks: DueRead[]) {
+  const attempts = new Map<number, number>()
+  const cooldowns = new Map<string, Date>()
+  const saved = new Map<number, SnapshotValues>()
+  const store: PullRequestCiStore = {
+    due: async (now, limit) =>
+      tasks
+        .filter((t) => !(cooldowns.get(t.repository)! > now))
+        .sort(
+          (a, b) =>
+            (attempts.get(a.id) ?? -Infinity) - (attempts.get(b.id) ?? -Infinity) || a.id - b.id,
+        )
+        .slice(0, limit),
+    attempted: async (ids, at) => {
+      for (const id of ids) attempts.set(id, Math.max(attempts.get(id) ?? 0, at.getTime()))
+    },
+    save: async (values) => {
+      saved.set(values.taskId, values)
+    },
+    coolDown: async (repository, until) => {
+      cooldowns.set(repository, until)
+    },
+  }
+  return { store, saved, cooldowns }
+}
+
+describe('refreshPullRequestCi', () => {
+  const READABLE = 'o/readable'
+  const due = (id: number, repository: string): DueRead => ({
+    id,
+    repository,
+    url: `https://github.com/${repository}/pull/${id}`,
+  })
+  const setup = (tasks: DueRead[], refuse: (repo: string) => boolean = () => false) => {
+    const api = new FakeGithub()
+    for (const t of tasks) {
+      if (t.repository !== READABLE) continue
+      api.repo(READABLE).pullRequest({
+        number: t.id,
+        url: t.url!,
+        headRef: `factory/${t.id}`,
+        baseRef: 'workspace',
+        headSha: `sha${t.id}`,
+        autoMerge: false,
+        mergeableState: 'blocked',
+      })
+    }
+    const asked: string[] = []
+    const github = {
+      installationToken: async (repo: string) => {
+        asked.push(repo)
+        if (refuse(repo)) throw new Error(`the GitHub App is not installed on ${repo}`)
+        return { token: 't', expiresAt: new Date() }
+      },
+    } as unknown as GithubApp
+    const memory = memoryStore(tasks)
+    let clock = Date.parse('2026-12-15T10:00:00Z')
+    const pass = (at?: number) => {
+      clock = at ?? clock + 120_000
+      return refreshPullRequestCi({
+        db: {} as Database,
+        github,
+        api,
+        store: memory.store,
+        now: () => new Date(clock),
+      })
+    }
+    return { ...memory, api, asked, pass }
+  }
+
+  it('reaches a readable task behind 41 unreadable ones within two passes', async () => {
+    const tasks = [...Array.from({ length: 41 }, (_, i) => due(i + 1, 'o/gone')), due(42, READABLE)]
+    const { saved, pass } = setup(tasks)
+    const first = await pass()
+    expect(first.read).toBe(0)
+    expect(first.errors).toHaveLength(40)
+    const second = await pass()
+    expect(second.read).toBe(1)
+    expect(saved.get(42)).toMatchObject({ headSha: 'sha42', pullState: 'open' })
+  })
+
+  it('asks for one token per repository in a pass, and keeps reading with it', async () => {
+    const tasks = [due(1, READABLE), due(2, READABLE), due(3, 'o/gone'), due(4, 'o/gone')]
+    const { asked, pass } = setup(tasks, (repo) => repo === 'o/gone')
+    const result = await pass()
+    expect(asked).toEqual([READABLE, 'o/gone'])
+    expect(result.read).toBe(2)
+    expect(result.errors).toEqual(['o/gone: the GitHub App is not installed on o/gone'])
+  })
+
+  it('leaves a repository whose token was refused alone until its cooldown ends', async () => {
+    const start = Date.parse('2026-12-15T10:00:00Z')
+    const { asked, cooldowns, pass } = setup([due(1, 'o/gone')], () => true)
+    await pass(start)
+    expect(cooldowns.get('o/gone')).toEqual(new Date(start + TOKEN_COOLDOWN_MS))
+    await pass(start + TOKEN_COOLDOWN_MS - 1)
+    expect(asked).toEqual(['o/gone'])
+    await pass(start + TOKEN_COOLDOWN_MS)
+    expect(asked).toEqual(['o/gone', 'o/gone'])
+  })
+
+  it('keeps what was stored when a read fails', async () => {
+    const { saved, api, pass } = setup([due(1, READABLE)])
+    await pass()
+    const before = saved.get(1)
+    api.fail('readPullRequest', new Error('502'))
+    const result = await pass()
+    expect(result.errors).toEqual([`${READABLE}#1: 502`])
+    expect(saved.get(1)).toBe(before)
   })
 })
