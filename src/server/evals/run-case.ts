@@ -96,6 +96,7 @@ import {
   type IsolatedSandboxProvider,
   type SandboxSpec,
 } from '../factory/sandbox'
+import { redactSecrets } from '../factory/transcript'
 import { KnowledgeFeed } from '../knowledge/feed'
 import type { KnowledgeSource } from '../knowledge/source'
 
@@ -110,6 +111,7 @@ import {
   type CaseStep,
   type CaseStepName,
   type CaseTiming,
+  type FailedCheckOutput,
 } from './compare'
 import { whenSlotFree } from './sandbox-slot'
 
@@ -526,6 +528,7 @@ class CaseRun {
     return {
       stopped: `${names} failed on the case's base ${this.c.baseSha.slice(0, 7)} too, ${MEASURED_ITS_BASE}`,
       cause: 'base',
+      failedOutput: outputOf(failed),
     }
   }
 
@@ -958,6 +961,7 @@ class CaseRun {
       reviewRounds: this.reviewRounds,
       reachedVerdict: this.verdictSeen,
       reviews: this.reviews,
+      ...(end.failedOutput?.length ? { failedOutput: end.failedOutput } : {}),
     }
   }
 }
@@ -985,7 +989,12 @@ const checksFailed = (failed: CheckResult[]): CaseEnd => ({
   verdict: 'invalid',
   blockingGuards: [],
   failedChecks: names(failed),
+  failedOutput: outputOf(failed),
 })
+
+/** What each failed check printed last, redacted like any text the factory keeps (#1124). */
+const outputOf = (failed: CheckResult[]): FailedCheckOutput[] =>
+  failingChecks(failed).map((c) => ({ name: c.name, output: redactSecrets(c.output) }))
 
 /** Names this process's evaluation runs; the sandbox's metadata also carries the process, which says whether it lives. */
 const PROCESS_RUN = randomUUID()
