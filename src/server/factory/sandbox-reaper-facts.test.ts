@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 
 import { identityOf, processStart, THIS_PROCESS } from './sandbox-lease'
 import type { Database } from '../db'
-import { codeSession } from '../db/schema'
+import { codeSession, terminalSession } from '../db/schema'
 
 import { processState, readReaperFacts } from './sandbox-reaper-facts'
 
@@ -84,5 +84,51 @@ describe('readReaperFacts', () => {
     ])
     expect(facts.codeSessions.get('here')).toEqual({ state: 'ended' })
     expect(facts.codeSessions.has('gone')).toBe(false)
+  })
+  it('reads the terminal rows that task sandboxes name, with their task and whether they closed', async () => {
+    const rows = [
+      { id: 2, taskId: 7, closedAt: null },
+      { id: 3, taskId: 8, closedAt: new Date() },
+    ]
+    const db = {
+      select: () => ({
+        from: (table: unknown) => ({
+          where: async () => (table === terminalSession ? rows : []),
+        }),
+      }),
+    } as unknown as Database
+    const terminal = (taskId: number, run: string) => ({
+      id: `sbx-${run}`,
+      startedAt: new Date(),
+      metadata: { app: 'aifactory', owner: 'task', taskId: String(taskId), run },
+    })
+    const facts = await readReaperFacts(db, [
+      terminal(7, 'terminal-2'),
+      terminal(8, 'terminal-3'),
+      terminal(9, 'run-1'),
+    ])
+    expect(facts.terminals).toEqual(
+      new Map([
+        [2, { taskId: 7, closed: false }],
+        [3, { taskId: 8, closed: true }],
+      ]),
+    )
+  })
+
+  it('reads no terminal rows when the listing names none', async () => {
+    let asked = false
+    const db = {
+      select: () => ({
+        from: (table: unknown) => ({
+          where: async () => {
+            if (table === terminalSession) asked = true
+            return []
+          },
+        }),
+      }),
+    } as unknown as Database
+    const facts = await readReaperFacts(db, [owned('x')])
+    expect(asked).toBe(false)
+    expect(facts.terminals.size).toBe(0)
   })
 })
