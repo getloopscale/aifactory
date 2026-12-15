@@ -1292,6 +1292,10 @@ export const ptBR: Copy = {
     planTheWork: 'Planejar o trabalho',
     notReadyTitle: 'Ainda não está pronto',
     notReadyDescription: 'Resolva as linhas marcadas como necessário e confira de novo.',
+    sampleTitle: 'Veja uma tarefa do começo ao fim',
+    sampleDescription:
+      'Antes de conectar qualquer coisa, assista a uma execução gravada de uma tarefa real, da issue à release.',
+    watchSample: 'Assistir à execução de exemplo',
     push: {
       label: 'Notificações neste dispositivo',
       off: 'desligadas',
@@ -1310,6 +1314,20 @@ export const ptBR: Copy = {
       testResult: (sent: number) =>
         sent === 1 ? 'Enviado para 1 dispositivo.' : `Enviado para ${sent} dispositivos.`,
     },
+  },
+  sample: {
+    badge: 'Exemplo',
+    title: (title: string) => `Exemplo: ${title}`,
+    notice: 'Uma execução gravada, não um trabalho desta instalação',
+    noticeDescription: (repository: string) =>
+      `Isto repete uma execução que a fábrica fez em ${repository}. Nada aqui roda: nenhum agente, nenhum sandbox e nenhuma chamada ao GitHub, e nada é salvo.`,
+    back: 'Voltar à Configuração',
+    play: 'Reproduzir',
+    pause: 'Pausar',
+    next: 'Próximo estágio',
+    restart: 'Recomeçar',
+    progress: (step: number, total: number) => `Estágio ${step} de ${total}`,
+    source: 'De onde vem esta execução',
   },
   login: {
     title: 'Entrar',

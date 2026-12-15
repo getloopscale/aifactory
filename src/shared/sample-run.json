@@ -1,0 +1,181 @@
+{
+  "provenance": {
+    "repository": "getloopscale/aifactory",
+    "issue": "https://github.com/getloopscale/aifactory/issues/1093",
+    "pullRequest": "https://github.com/getloopscale/aifactory/pull/1117",
+    "source": "The factory's run of issue #1093 on its own public repository, on 2026-12-15. The commits, their times, the files they changed, the merges, the pre-release and the release are read from the repository's history: e5ffb63d (built), 58d02c97 (rework after the review), fb8e9f69 (the integration branch merged in), ab7e5dc0 (the pull request merged), pre/1093-e209409 and v0.23.4.",
+    "reconstructed": "The times of intake, sandbox, plan, verify and review, the length of each check, and the wording of the plan and of the reviews were written from those commits, since the stored rows of the run were not available where this recording was made. Every text went through redactSecrets, and no code of the change is quoted."
+  },
+  "task": {
+    "repository": "getloopscale/aifactory",
+    "issueNumber": 1093,
+    "title": "panel: Repositories answers 500 and stays on Loading when the GitHub App is not set"
+  },
+  "steps": [
+    { "stage": "intake", "at": "2026-12-15T11:38:00Z", "detail": null },
+    { "stage": "sandbox", "at": "2026-12-15T11:38:40Z", "detail": { "provider": "vercel" } },
+    { "stage": "plan", "at": "2026-12-15T11:39:30Z", "detail": { "harness": "codex" } },
+    {
+      "stage": "build",
+      "at": "2026-12-15T11:46:10Z",
+      "detail": { "harness": "claude-code", "attempt": 1, "planned": true }
+    },
+    { "stage": "push", "at": "2026-12-15T12:03:05Z", "detail": { "branch": "factory/1093" } },
+    {
+      "stage": "verify",
+      "at": "2026-12-15T12:03:20Z",
+      "detail": { "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1", "attempt": 1 }
+    },
+    {
+      "stage": "review",
+      "at": "2026-12-15T12:07:40Z",
+      "detail": { "reviewer": "codex", "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1" }
+    },
+    {
+      "stage": "build",
+      "at": "2026-12-15T12:11:30Z",
+      "detail": { "harness": "claude-code", "attempt": 2, "rework": true }
+    },
+    { "stage": "push", "at": "2026-12-15T12:15:51Z", "detail": { "branch": "factory/1093" } },
+    {
+      "stage": "verify",
+      "at": "2026-12-15T12:16:00Z",
+      "detail": { "sha": "58d02c972a15579cc9c3973740b3b3c14339af94", "attempt": 2 }
+    },
+    {
+      "stage": "review",
+      "at": "2026-12-15T12:18:10Z",
+      "detail": { "reviewer": "codex", "sha": "58d02c972a15579cc9c3973740b3b3c14339af94" }
+    },
+    {
+      "stage": "merge",
+      "at": "2026-12-15T12:20:19Z",
+      "detail": { "sha": "fb8e9f69ddd67a708beddf6d60466701ef84ccf1", "reviewer": "codex" }
+    },
+    { "stage": "pr", "at": "2026-12-15T12:27:30Z", "detail": null },
+    {
+      "stage": "done",
+      "at": "2026-12-15T12:28:22Z",
+      "detail": {
+        "pullRequestUrl": "https://github.com/getloopscale/aifactory/pull/1117",
+        "integratedBy": "the factory",
+        "mergedSha": "ab7e5dc0452e40d676e486f96f0cae37fba0b66a"
+      }
+    },
+    {
+      "stage": "released",
+      "at": "2026-12-15T12:30:13Z",
+      "detail": { "tag": "v0.23.4", "actor": "the factory" }
+    }
+  ],
+  "plan": {
+    "baseSha": "2c5c97343e6a80a1cd5dfe3dd7bf06014020b48f",
+    "harness": "codex",
+    "acceptance": [
+      {
+        "id": "A1",
+        "statement": "With the GitHub App not set, the repositories route answers an empty list that names the reason instead of a 500.",
+        "evidence": "src/server/panel/repositories-route.test.ts"
+      },
+      {
+        "id": "A2",
+        "statement": "The Repositories page says the App is not connected and points to Setup, instead of staying on Loading.",
+        "evidence": "src/app/repositories/page.test.tsx"
+      }
+    ],
+    "files": [
+      {
+        "path": "src/server/routes/panel/repositories.ts",
+        "why": "Answer the not-configured view before asking GitHub when the App's variables are unset."
+      },
+      {
+        "path": "src/shared/panel.ts",
+        "why": "Name the reason the list is empty in the view the page reads."
+      },
+      {
+        "path": "src/app/repositories/page.tsx",
+        "why": "Show the reason with a link to Setup, and stop showing Loading after a failed read."
+      },
+      {
+        "path": "src/app/lib/copy/en.ts",
+        "why": "The words of the new notice."
+      },
+      {
+        "path": "src/app/lib/copy/pt-BR.ts",
+        "why": "The same words in Portuguese."
+      }
+    ],
+    "order": [
+      "Add the reason to the view.",
+      "Answer it from the route when the App is not set.",
+      "Show it on the page, with tests for both."
+    ],
+    "risks": ["A suite that calls the real route with a fake App must set the App's variables."],
+    "proof": [
+      "pnpm exec vitest run src/server/panel/repositories-route.test.ts src/app/repositories/page.test.tsx"
+    ],
+    "outOfScope": ["Connecting the App from the panel."],
+    "at": "2026-12-15T11:45:50Z"
+  },
+  "checks": [
+    {
+      "name": "install",
+      "command": "corepack enable && pnpm install --frozen-lockfile",
+      "durationMs": 21000
+    },
+    { "name": "typecheck", "command": "pnpm typecheck", "durationMs": 48000 },
+    { "name": "test", "command": "pnpm test", "durationMs": 141000 },
+    { "name": "lint", "command": "pnpm lint", "durationMs": 39000 },
+    { "name": "format", "command": "pnpm format:check", "durationMs": 12000 },
+    { "name": "build", "command": "pnpm build", "durationMs": 56000 }
+  ],
+  "verifications": [
+    { "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1", "at": "2026-12-15T12:07:20Z" },
+    { "sha": "58d02c972a15579cc9c3973740b3b3c14339af94", "at": "2026-12-15T12:18:00Z" }
+  ],
+  "reviews": [
+    {
+      "round": 1,
+      "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1",
+      "reviewer": "codex",
+      "verdict": "changes",
+      "summary": "The route and the page do what the issue asks, but the integration suite of the repositories routes calls the real route with a fake App and no App variables set, so it now gets the not-configured view.",
+      "findings": [
+        {
+          "severity": "major",
+          "file": "src/server/panel/work.integration.test.ts",
+          "issue": "Set the GitHub App's variables for this suite, and restore them after each test."
+        }
+      ],
+      "at": "2026-12-15T12:11:10Z"
+    },
+    {
+      "round": 2,
+      "sha": "58d02c972a15579cc9c3973740b3b3c14339af94",
+      "reviewer": "codex",
+      "verdict": "approve",
+      "summary": "The suite now sets the App's variables before each test and restores them after. Nothing else changed.",
+      "findings": [],
+      "at": "2026-12-15T12:20:00Z"
+    }
+  ],
+  "deliveries": [
+    {
+      "kind": "prerelease",
+      "tag": "pre/1093-e209409",
+      "url": "https://github.com/getloopscale/aifactory/releases/tag/pre%2F1093-e209409",
+      "sha": "e20940985a517440351d1d715d318a1f93d34f4d",
+      "actor": "the factory",
+      "at": "2026-12-15T12:30:04Z"
+    },
+    {
+      "kind": "release",
+      "tag": "v0.23.4",
+      "url": "https://github.com/getloopscale/aifactory/releases/tag/v0.23.4",
+      "sha": "0c8fcd443a41af235b8af689df26b1ae912f048b",
+      "actor": "the factory",
+      "at": "2026-12-15T12:30:13Z"
+    }
+  ],
+  "pullRequestUrl": "https://github.com/getloopscale/aifactory/pull/1117"
+}

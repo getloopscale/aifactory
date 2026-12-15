@@ -993,6 +993,10 @@ export const en = {
     planTheWork: 'Plan the work',
     notReadyTitle: 'Not ready yet',
     notReadyDescription: 'Fix the lines marked needed, then check again.',
+    sampleTitle: 'See one task go end to end',
+    sampleDescription:
+      'Before anything is connected, watch a recorded run of a real task, from the issue to the release.',
+    watchSample: 'Watch the sample run',
     push: {
       label: 'Notifications on this device',
       off: 'off',
@@ -1011,6 +1015,20 @@ export const en = {
       remove: 'Remove',
       testResult: (sent: number) => (sent === 1 ? 'Sent to 1 device.' : `Sent to ${sent} devices.`),
     },
+  },
+  sample: {
+    badge: 'Sample',
+    title: (title: string) => `Sample: ${title}`,
+    notice: 'A recorded run, not work of this install',
+    noticeDescription: (repository: string) =>
+      `This replays a run the factory made on ${repository}. Nothing here runs: no agent, no sandbox and no GitHub call, and nothing is saved.`,
+    back: 'Back to Setup',
+    play: 'Play',
+    pause: 'Pause',
+    next: 'Next stage',
+    restart: 'Start over',
+    progress: (step: number, total: number) => `Stage ${step} of ${total}`,
+    source: 'Where this run comes from',
   },
   login: {
     title: 'Sign in',
