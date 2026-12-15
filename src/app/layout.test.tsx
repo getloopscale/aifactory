@@ -310,6 +310,56 @@ describe('the layout', () => {
   })
 })
 
+describe('the status bar and the setup', () => {
+  const item = (status: string) => ({ id: status, label: status, status, detail: '' })
+  const noFindings = { ...signedIn, 'GET /api/panel/health': { cost: {}, findings: [] } }
+  const bar = () => screen.getByRole('contentinfo', { name: t.statusBar.label })
+
+  it('links to Setup and never says healthy when the setup is not ready', async () => {
+    serve({ ...noFindings, 'GET /api/panel/setup': { ready: false, items: [item('missing')] } })
+    renderAt('/')
+    const link = await screen.findByRole('link', { name: t.statusBar.setupMissing })
+    expect(link.getAttribute('href')).toBe('/setup')
+    expect(bar().textContent).not.toContain(t.statusBar.healthy)
+  })
+
+  it('still counts the findings beside the setup that is missing', async () => {
+    serve({ ...signedIn, 'GET /api/panel/setup': { ready: false, items: [item('missing')] } })
+    renderAt('/')
+    await screen.findByRole('link', { name: t.statusBar.setupMissing })
+    await waitFor(() => expect(bar().textContent).toContain(t.statusBar.wrong(3)))
+  })
+
+  it('says healthy for a ready setup, even with an optional warning', async () => {
+    serve({ ...noFindings, 'GET /api/panel/setup': { ready: true, items: [item('warn')] } })
+    renderAt('/')
+    await waitFor(() => expect(bar().textContent).toContain(t.statusBar.healthy))
+    expect(screen.queryByRole('link', { name: t.statusBar.setupMissing })).toBeNull()
+  })
+
+  it('says nothing about health while the setup loads or after its read failed', async () => {
+    const pending = new Promise<Response>(() => {})
+    serve(noFindings)
+    const served = vi.mocked(fetch)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) =>
+        url === '/api/panel/setup' ? pending : served(url, init),
+      ),
+    )
+    renderAt('/')
+    await waitFor(() => expect(bar().textContent).toContain(t.statusBar.setupUnknown))
+    expect(bar().textContent).not.toContain(t.statusBar.healthy)
+    cleanup()
+    vi.unstubAllGlobals()
+
+    serve(noFindings)
+    renderAt('/')
+    await waitFor(() => expect(bar().textContent).toContain(t.statusBar.setupUnknown))
+    expect(bar().textContent).not.toContain(t.statusBar.healthy)
+  })
+})
+
 describe('the language of the panel', () => {
   const board = (calls: Calls) => calls.filter((c) => c.url === '/api/panel/tasks').length
 
