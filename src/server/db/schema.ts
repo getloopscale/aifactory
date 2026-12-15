@@ -1515,6 +1515,8 @@ export const dogfoodRound = pgTable(
     skippedTags: jsonb('skipped_tags').$type<string[]>().notNull().default([]),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
+    /** Why a round ended before any agent ran: staging could not be deployed or serves another commit (#1143). */
+    reason: text('reason'),
   },
   (t) => [
     uniqueIndex('dogfood_round_repository_tag').on(t.repository, t.tag),

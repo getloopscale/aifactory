@@ -1,0 +1,1 @@
+ALTER TABLE "dogfood_round" ADD COLUMN "reason" text;

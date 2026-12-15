@@ -87,6 +87,25 @@ export async function endExpiredRounds(db: Database, repository: string, now = n
   return ended.map((round) => round.id)
 }
 
+/**
+ * Ends a running round as `incomplete` before any agent ran, with why (#1143): staging could not be moved to the
+ * round's tag, or serves another commit. Its journeys stay as they were and nothing is settled. Returns whether
+ * this call ended it.
+ */
+export async function endRoundUnrun(
+  db: Database,
+  roundId: number,
+  reason: string,
+  now = new Date(),
+) {
+  const ended = await db
+    .update(dogfoodRound)
+    .set({ state: 'incomplete', endedAt: now, reason: redactSecrets(reason) })
+    .where(and(eq(dogfoodRound.id, roundId), eq(dogfoodRound.state, 'running')))
+    .returning({ id: dogfoodRound.id })
+  return ended.length > 0
+}
+
 /** One pass: end a round past its limit, then read, decide, and open the round when the newest release has none. */
 export async function dogfoodPass(
   db: Database,

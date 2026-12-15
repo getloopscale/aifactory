@@ -29,6 +29,7 @@ const round = (over: Partial<DogfoodRoundView>): DogfoodRoundView => ({
   skippedTags: [],
   startedAt: new Date().toISOString(),
   endedAt: null,
+  reason: null,
   journeys: [],
   findings: [],
   ...over,
@@ -90,6 +91,14 @@ describe('the dogfooding board', () => {
     render(<Page />)
 
     expect(await screen.findByText(text)).toBeTruthy()
+  })
+
+  it('says why a round ended before any agent ran', async () => {
+    const why = 'staging serves commit ab40351b0000, not v1.0.0 (abc)'
+    serve({ rounds: [round({ state: 'incomplete', reason: why })] })
+    render(<Page />)
+
+    expect(await screen.findByText(c.unrun(why))).toBeTruthy()
   })
 
   it('shows the newest round as a board, each journey and finding in the lane of its state', async () => {

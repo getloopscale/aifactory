@@ -46,6 +46,7 @@ export async function dogfoodBoard(
     skippedTags: round.skippedTags,
     startedAt: round.startedAt.toISOString(),
     endedAt: round.endedAt?.toISOString() ?? null,
+    reason: round.reason,
     journeys: journeys
       .filter((j) => j.roundId === round.id)
       .map((j) => {

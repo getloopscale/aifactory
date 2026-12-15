@@ -22,7 +22,7 @@ afterEach(() => {
  * Runs the real startup script from a copy of the repository layout. `pg` is a fake module whose client answers
  * `applied` (or throws `fails`) and writes down every query; pnpm, sleep and loopzero write down how they were called.
  */
-function start({ applied = '200', fails, workerOnly = false, built = true } = {}) {
+function start({ applied = '200', fails, workerOnly = false, built = true, app = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'run-server-test-'))
   roots.push(root)
   mkdirSync(join(root, 'scripts'))
@@ -30,7 +30,8 @@ function start({ applied = '200', fails, workerOnly = false, built = true } = {}
   copyFileSync(new URL('./deploy-db.mjs', import.meta.url), join(root, 'scripts', 'deploy-db.mjs'))
   writeFileSync(
     join(root, '.env.local'),
-    'DATABASE_URL=postgres://factory:secret@localhost:1/factory\n',
+    'DATABASE_URL=postgres://factory:secret@localhost:1/factory\n' +
+      (app ? 'GITHUB_APP_ID=1\nGITHUB_APP_PRIVATE_KEY_PATH=/k.pem\n' : ''),
   )
   mkdirSync(join(root, '.loopzero'))
   if (built) writeFileSync(join(root, '.loopzero', 'manifest.json'), '{}')
@@ -76,6 +77,8 @@ module.exports = { Client }
   fake(join(root, 'node_modules', '.bin', 'loopzero'), 'loopzero')
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` }
   delete env.DATABASE_URL
+  delete env.GITHUB_APP_ID
+  delete env.GITHUB_APP_PRIVATE_KEY_PATH
   if (workerOnly) env.FACTORY_WORKER_ONLY = '1'
   else delete env.FACTORY_WORKER_ONLY
   const run = spawnSync('bash', [join(root, 'scripts', 'run-server.sh')], { env, encoding: 'utf8' })
@@ -128,5 +131,14 @@ describe('the startup script', () => {
       'loopzero start',
     ])
     expect(start({ applied: '300' }).log.some((l) => l.startsWith('pnpm build'))).toBe(false)
+  })
+
+  it('says once at start that no GitHub App is configured, and starts anyway', () => {
+    const { code, output, log } = start({ applied: '300' })
+    expect(code).toBe(0)
+    expect(output.match(/no GitHub App is configured/g)).toHaveLength(1)
+    expect(log.at(-1)).toBe('loopzero start')
+
+    expect(start({ applied: '300', app: true }).output).not.toContain('no GitHub App')
   })
 })

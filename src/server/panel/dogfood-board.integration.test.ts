@@ -58,7 +58,9 @@ describe('the dogfooding board', () => {
       expected: 'A tag appears.',
       actual: 'No tag appears.',
     })
-    await getDb().update(dogfoodRound).set({ state: 'found', endedAt: new Date() })
+    await getDb()
+      .update(dogfoodRound)
+      .set({ state: 'found', endedAt: new Date(), reason: 'staging served another commit' })
     const second = await round('o/factory', 'v1.1.0')
     await round('o/other', 'v9.0.0')
 
@@ -68,6 +70,7 @@ describe('the dogfooding board', () => {
       [second, 'v1.1.0', 'running'],
       [first, 'v1.0.0', 'found'],
     ])
+    expect(board.rounds.map((r) => r.reason)).toEqual([null, 'staging served another commit'])
     expect(board.rounds[1].journeys).toEqual([
       {
         journey: 'release',
