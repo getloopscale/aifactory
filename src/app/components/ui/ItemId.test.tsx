@@ -28,11 +28,11 @@ describe('the number of an item', () => {
 
   it('opens the GitHub issue in a new tab when asked to link', () => {
     const { container } = render(
-      <ItemId item={{ issueNumber: 637, repository: 'getloopscale/aifactory' }} link />,
+      <ItemId item={{ issueNumber: 637, repository: 'getloopscale/loopfactory' }} link />,
     )
 
     expect(id(container).getAttribute('href')).toBe(
-      'https://github.com/getloopscale/aifactory/issues/637',
+      'https://github.com/getloopscale/loopfactory/issues/637',
     )
     expect(id(container).getAttribute('target')).toBe('_blank')
     expect(id(container).getAttribute('rel')).toBe('noreferrer')

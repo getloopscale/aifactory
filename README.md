@@ -59,7 +59,7 @@ cost. To see a task run before you have any of these accounts, finish the quick 
 ## Quick start
 
 ```bash
-git clone https://github.com/getloopscale/aifactory.git loopfactory && cd loopfactory
+git clone https://github.com/getloopscale/loopfactory.git loopfactory && cd loopfactory
 pnpm install
 docker compose up -d                 # Postgres 17 on port 54329 (127.0.0.1 only)
 cp .env.example .env                 # DATABASE_URL already points at Compose

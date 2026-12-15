@@ -498,7 +498,7 @@ describe('unestablishedGates', () => {
     durationMs: 1000,
     output: '',
   })
-  const own = 'getloopscale/aifactory'
+  const own = 'getloopscale/loopfactory'
 
   it('names every CI quality gate when the checks run none of them', () => {
     expect(unestablishedGates(own, [row('pnpm test')])).toEqual([

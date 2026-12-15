@@ -59,7 +59,7 @@ const verdict = (over: Partial<ScorerVerdictView> = {}): ScorerVerdictView => ({
   reason: 'It ran the same failing command nine times.',
   cause: 'Nothing tells it to stop after a repeated failure.',
   taskId: 77,
-  repository: 'getloopscale/aifactory',
+  repository: 'getloopscale/loopfactory',
   issueNumber: 906,
   createdAt: new Date().toISOString(),
   harness: 'claude-code',
@@ -74,7 +74,7 @@ const verdict = (over: Partial<ScorerVerdictView> = {}): ScorerVerdictView => ({
 const board = (over: Partial<SelfImprovementBoard> = {}): SelfImprovementBoard => ({
   mode: 'trial',
   defaultModel: 'judge/model',
-  repository: 'getloopscale/aifactory',
+  repository: 'getloopscale/loopfactory',
   limits: {
     due: 10,
     min: 3,
@@ -230,7 +230,7 @@ describe('the self-improvement page', () => {
     expect(screen.getByText('Nothing tells it to stop after a repeated failure.')).toBeDefined()
     expect(screen.getByRole('link', { name: c.openTask }).getAttribute('href')).toBe('/tasks/77')
     expect(screen.getByRole('link', { name: c.covered(1200) }).getAttribute('href')).toBe(
-      'https://github.com/getloopscale/aifactory/issues/1200',
+      'https://github.com/getloopscale/loopfactory/issues/1200',
     )
 
     fireEvent.click(within(rows[1] as HTMLElement).getByRole('button', { name: c.showDetails }))
@@ -336,7 +336,7 @@ describe('the self-improvement page', () => {
     expect(screen.getByText(c.trialOnly)).toBeDefined()
     expect(screen.getByText(c.outcomes.proposed)).toBeDefined()
     expect(screen.getByRole('link', { name: c.issue(1300) }).getAttribute('href')).toBe(
-      'https://github.com/getloopscale/aifactory/issues/1300',
+      'https://github.com/getloopscale/loopfactory/issues/1300',
     )
     expect(screen.queryByRole('table')).toBeNull()
   })

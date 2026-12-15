@@ -88,7 +88,7 @@ describe('a security exception that waits for a fix upstream, over several passe
   /** A database that answers the task's repository and keeps what is inserted. */
   const db = {
     select: () => ({
-      from: () => ({ where: async () => [{ id: 7, repository: 'getloopscale/aifactory' }] }),
+      from: () => ({ where: async () => [{ id: 7, repository: 'getloopscale/loopfactory' }] }),
     }),
     insert: () => ({
       values: (row: RecordedAction & { taskId: number }) => ({

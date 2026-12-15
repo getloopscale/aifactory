@@ -860,13 +860,13 @@ describe('pollAwaitingIntegrations', () => {
 })
 
 describe('a held integration of the factory repository', () => {
-  const OWN = 'getloopscale/aifactory'
+  const OWN = 'getloopscale/loopfactory'
 
   it('is not merged when the CI check stopped being required during the hold', async () => {
     api.repo(OWN).prepare()
     api.repo(OWN).pullRequest({
       number: 12,
-      url: 'https://github.com/getloopscale/aifactory/pull/12',
+      url: 'https://github.com/getloopscale/loopfactory/pull/12',
       headRef: 'factory/7',
       baseRef: 'workspace',
       headSha: VERIFIED,
@@ -875,7 +875,7 @@ describe('a held integration of the factory repository', () => {
     const id = await waitingTask({ repository: OWN, held: true })
     await getDb()
       .update(task)
-      .set({ pullRequestUrl: 'https://github.com/getloopscale/aifactory/pull/12' })
+      .set({ pullRequestUrl: 'https://github.com/getloopscale/loopfactory/pull/12' })
       .where(eq(task.id, id))
 
     const result = await pollAwaitingIntegrations(deps())
