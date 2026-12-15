@@ -97,8 +97,12 @@ type World = {
   fixChanges?: boolean
   /** What the install check answers (the command ends with `&& pnpm install`). */
   install?: Reply[]
+  /** What each run of the check command prints, in order; `ran` when none is left. */
+  checkOutputs?: string[]
   /** Exit code of the integration check (the command contains `pnpm test:integration`). */
   integrationExit?: number
+  /** What the integration check prints. */
+  integrationOutput?: string
   /** What `git status --porcelain` says right after an install: what it changed in the checkout. */
   installChanges?: string
   /** What `git ls-files -z` lists: the repository's tracked paths. */
@@ -107,6 +111,7 @@ type World = {
 
 function sandbox(world: World = {}) {
   const exits = [...(world.checkExits ?? [0])]
+  const outputs = [...(world.checkOutputs ?? [])]
   const baseExits = [...(world.baseExits ?? [])]
   let statuses = 0
   let commits = 0
@@ -136,8 +141,10 @@ function sandbox(world: World = {}) {
     if (command.endsWith('&& fix-it')) return { ...world.fix } as Reply
     if (command.startsWith('cd /tmp/aifactory-base') && command.includes('pnpm test'))
       return { exitCode: baseExits.shift() ?? 0, stdout: 'ran' }
-    if (command.includes('pnpm test:integration')) return { exitCode: world.integrationExit ?? 0 }
-    if (command.includes('pnpm test')) return { exitCode: exits.shift() ?? 0, stdout: 'ran' }
+    if (command.includes('pnpm test:integration'))
+      return { exitCode: world.integrationExit ?? 0, stdout: world.integrationOutput ?? '' }
+    if (command.includes('pnpm test'))
+      return { exitCode: exits.shift() ?? 0, stdout: outputs.shift() ?? 'ran' }
     if (command.includes('diff --name-status'))
       return {
         stdout:
@@ -1079,14 +1086,36 @@ describe('runCase', () => {
     expect(result).toMatchObject({ passed: false, reason: 'checks failed: tests' })
   })
 
+  it('keeps what the checks printed on the restored commit when they fail there too (#1124)', async () => {
+    const provider = sandbox({
+      checkExits: [0, 1, 1, 1, 1, 1, 1, 1, 1],
+      checkOutputs: ['green', 'broke', 'broke', 'broke', 'broke', 'broke', 'broke', 'restored', 'restored still red'],
+    })
+    const builder = agent(
+      'builder',
+      planned(built(), built('first rework'), built('second rework'), built('third rework')),
+    )
+    const reviewer = agent('reviewer', [{ ok: true, summary: CHANGES }])
+
+    const result = await runCase(deps(provider, builder, reviewer), evalCase)
+
+    expect(result).toMatchObject({ passed: false, reason: 'checks failed: tests' })
+    expect(result.failedOutput).toEqual([{ name: 'tests', output: 'restored still red' }])
+  })
+
   it('leaves unmeasured a case whose checks fail again after a rework that changed code, when they fail on its base too', async () => {
     const builder = agent('builder', planned(built(), built('try 2'), built('try 3')))
-    const provider = sandbox({ checkExits: [1, 1, 1, 1], baseExits: [1, 1] })
+    const provider = sandbox({
+      checkExits: [1, 1, 1, 1],
+      baseExits: [1, 1],
+      checkOutputs: ['first', 'first again', 'second', 'ERR_PNPM_AUDIT on the case'],
+    })
 
     const result = await runCase(deps(provider, builder, agent('reviewer', [])), evalCase)
 
     expect(result).toMatchObject({ passed: false, attempts: 2 })
     expect(failedForEnvironment(result)).toBe(true)
+    expect(result.failedOutput).toEqual([{ name: 'tests', output: 'ERR_PNPM_AUDIT on the case' }])
   })
 
   it('records a verdict for an approval and for a review that asks for changes, none for an invalid review', async () => {
@@ -1155,6 +1184,34 @@ describe('runCase', () => {
     )
 
     expect(result).toMatchObject({ passed: false, reason: 'checks failed: tests', attempts: 3 })
+  })
+
+  it('keeps the redacted end of what the failed check printed on its last run, and nothing of a passing one (#1124)', async () => {
+    const builder = agent('builder', planned(built(), built('try 2'), built('try 3')))
+    const token = `ghp_${'a'.repeat(36)}`
+    const provider = sandbox({
+      // A failing check runs again once, so each round is two runs.
+      checkExits: [1, 1, 1, 1, 1, 1],
+      checkOutputs: ['first', 'first again', 'second', 'second again', 'third', `pnpm audit: 3 vulnerabilities, GH_TOKEN=${token}`],
+    })
+
+    const result = await runCase(deps(provider, builder, agent('reviewer', [])), evalCase)
+
+    expect(result.reason).toBe('checks failed: tests')
+    expect(result.failedOutput).toEqual([
+      { name: 'tests', output: 'pnpm audit: 3 vulnerabilities, GH_TOKEN=[redacted]' },
+    ])
+    expect(JSON.parse(JSON.stringify(result)).failedOutput[0].output).toContain('pnpm audit')
+  })
+
+  it('keeps no failed output for a case whose checks passed', async () => {
+    const result = await runCase(
+      deps(sandbox(), agent('builder', planned(built())), agent('reviewer', [{ ok: true, summary: APPROVE }])),
+      evalCase,
+    )
+
+    expect(result.passed).toBe(true)
+    expect(result).not.toHaveProperty('failedOutput')
   })
 
   it('fails an approved case whose diff touches .github/, as the factory would', async () => {
@@ -1325,7 +1382,7 @@ describe('runCase integration checks', () => {
   const approved = () => [{ ok: true, summary: APPROVE }]
 
   it('fails an approved case whose integration checks fail, as the factory fails the run', async () => {
-    const provider = sandbox({ integrationExit: 1 })
+    const provider = sandbox({ integrationExit: 1, integrationOutput: 'database refused the connection' })
 
     const result = await runCase(
       deps(provider, agent('builder', planned(built())), agent('reviewer', approved())),
@@ -1334,6 +1391,9 @@ describe('runCase integration checks', () => {
 
     expect(result.passed).toBe(false)
     expect(result.reason).toBe('checks failed: integration')
+    expect(result.failedOutput).toEqual([
+      { name: 'integration', output: 'database refused the connection' },
+    ])
     expect(failedForEnvironment(result)).toBe(false)
   })
 

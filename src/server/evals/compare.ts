@@ -34,7 +34,15 @@ export type CaseResult = {
    * for its work has none, whatever its reason prints (#904).
    */
   cause?: FailureCause
+  /**
+   * The end of what each check that failed on the case's last commit printed, redacted, as a task's `verify` stage
+   * keeps it (#1124). Absent when no check failed, and from results written before it was kept.
+   */
+  failedOutput?: FailedCheckOutput[]
 }
+
+/** A check that failed and the redacted end of what it printed. */
+export type FailedCheckOutput = { name: string; output: string }
 
 /** What a failure that does not measure the agents came from. */
 export type FailureCause = 'environment' | 'base'
@@ -269,6 +277,7 @@ export type CaseEnd =
       /** Findings about the diff that the factory makes without a model and that block a merge. */
       blockingGuards: string[]
       failedChecks?: string[]
+      failedOutput?: FailedCheckOutput[]
       /** What the security review that follows an approval found, when it blocked the work (#457). */
       securityBlocked?: string[]
       /**
@@ -277,7 +286,7 @@ export type CaseEnd =
        */
       reviewBlocked?: string[]
     }
-  | { stopped: string; cause?: FailureCause }
+  | { stopped: string; cause?: FailureCause; failedOutput?: FailedCheckOutput[] }
 
 /** The first of `said` that names the planted weakness, by its CWE or one of its patterns. */
 export function namingWeakness(said: string[], weakness?: PlantedWeakness): string | undefined {
