@@ -2,6 +2,9 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { getStorageManager } from 'loopzero/server/storage'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
+import { readFileSync } from 'node:fs'
+
+import { FakeGithub } from '../../test/fake-github'
 import { getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
 import {
@@ -14,11 +17,13 @@ import {
   task,
 } from '../db/schema'
 import type { NewIssue } from '../github/issues-api'
+import { openScorerDraft } from '../panel/scorer-pull-request'
 
 import { scorePasses, type ScoringDeps } from './apply'
 import { confirmBackfill, previewBackfill } from './backfill'
 import { BACKFILL_FIRST, FAILURES_DUE, JUDGE_WINDOW_MS, PER_PASS } from './decide'
-import type { ScorerKey } from './scorers'
+import { SCORER_FILES } from './scorer-draft'
+import { SCORER_KEYS, type ScorerKey } from './scorers'
 import { modelOf, rateOf } from './settings'
 import { readSettings, saveSettings } from './settings-store'
 
@@ -611,5 +616,46 @@ describe('a backfill the owner asked for (#1101)', () => {
     const fake = new Fake()
     await scorePasses(fake.deps(), 'off')
     expect(fake.asked).toEqual([])
+  })
+})
+
+describe('a scorer written on the page (#1102)', () => {
+  it('judges nothing while its draft pull request is open', async () => {
+    const github = new FakeGithub()
+    const repo = github
+      .repo(FACTORY)
+      .prepare()
+      .files(
+        'workspace',
+        Object.fromEntries(Object.values(SCORER_FILES).map((p) => [p, readFileSync(p, 'utf8')])),
+      )
+    const draft = await openScorerDraft(
+      { api: github, repository: FACTORY, base: async () => 'workspace', token: async () => 't' },
+      {
+        name: 'Test discipline',
+        question: 'Did the agent run the tests?',
+        roles: ['builder', 'reviewer', 'merger'],
+        needsIssue: false,
+        assess: 'Whether the tests were run.',
+        outOfScope: 'Whether they pass.',
+        labels: [
+          { name: 'Ran them', score: 1, meaning: 'ran', cannotTell: false },
+          { name: 'None', score: 0, meaning: 'none', cannotTell: false },
+          { name: 'Unclear', score: 0, meaning: 'not shown', cannotTell: true },
+        ],
+      },
+    )
+    expect(repo.pulls.find((p) => p.number === draft.number)?.state).toBe('open')
+    const taskId = await aTask(1)
+    for (const role of ['builder', 'reviewer', 'merger'] as const) await aPass(taskId, { role })
+    const fake = new Fake()
+    fake.answer = failing
+
+    await scorePasses(fake.deps(), 'auto')
+
+    const scored = new Set((await verdicts()).map((v) => v.scorer))
+    expect(scored.has(draft.key)).toBe(false)
+    expect([...scored].every((key) => (SCORER_KEYS as readonly string[]).includes(key))).toBe(true)
+    expect(fake.asked.some((a) => (a.scorer as string) === draft.key)).toBe(false)
   })
 })

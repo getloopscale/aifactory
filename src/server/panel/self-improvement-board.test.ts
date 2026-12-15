@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import { SCORERS } from '../scoring/scorers'
+
+/** The scorers written by hand first: a scorer added later, on the panel included (#1102), changes none of these. */
+const FIRST_KEYS = ['efficiency', 'task_compliance', 'verbosity']
+const FIRST = SCORERS.filter((s) => FIRST_KEYS.includes(s.key))
+const first = <T extends { scorer: string }>(rows: T[]) =>
+  rows.filter((r) => FIRST_KEYS.includes(r.scorer))
 import { resolve } from '../scoring/settings'
 
 import { TREND_DAYS, funnelOf, ratesOf, rulesOf } from './self-improvement-board'
@@ -29,7 +35,7 @@ const verdict = (
 
 describe('ratesOf', () => {
   it('has one row per scorer and role it judges, with zeros where nothing was judged', () => {
-    const rates = ratesOf([], NOW)
+    const rates = first(ratesOf([], NOW))
     expect(rates.map((r) => `${r.scorer}:${r.role}`)).toEqual([
       'efficiency:builder',
       'efficiency:merger',
@@ -101,10 +107,12 @@ describe('ratesOf', () => {
 
 describe('rulesOf', () => {
   it('says who each scorer judges and which labels pass, fail or count for nothing', () => {
-    const rules = rulesOf(
-      resolve(
-        { scorers: { task_compliance: { enabled: false, sample: 35, model: 'other/judge' } } },
-        { FACTORY_SCORER_MODEL: 'vendor/judge' },
+    const rules = first(
+      rulesOf(
+        resolve(
+          { scorers: { task_compliance: { enabled: false, sample: 35, model: 'other/judge' } } },
+          { FACTORY_SCORER_MODEL: 'vendor/judge' },
+        ),
       ),
     )
     expect(rules.map((r) => r.scorer)).toEqual(['efficiency', 'task_compliance', 'verbosity'])
@@ -143,7 +151,7 @@ describe('funnelOf', () => {
 
   it('counts every pair a scorer may judge, and at a full sample the ones that have a verdict', () => {
     // builder: three scorers; reviewer: verbosity; merger: efficiency.
-    expect(funnelOf(passes, new Set(['1:efficiency', '2:verbosity']), () => 100)).toEqual({
+    expect(funnelOf(passes, new Set(['1:efficiency', '2:verbosity']), () => 100, FIRST)).toEqual({
       passes: 3,
       pairs: 5,
       sampled: 5,
@@ -154,12 +162,12 @@ describe('funnelOf', () => {
 
   it('samples each scorer at its own rate, and counts every pair whatever the rates', () => {
     expect(
-      funnelOf(passes, new Set(['1:verbosity']), (key) => (key === 'verbosity' ? 100 : 0)),
+      funnelOf(passes, new Set(['1:verbosity']), (key) => (key === 'verbosity' ? 100 : 0), FIRST),
     ).toEqual({ passes: 3, pairs: 5, sampled: 2, judged: 1, pending: 1 })
   })
 
   it('leaves out of the sample what the rate does not take, verdict or not', () => {
-    expect(funnelOf(passes, new Set(['1:efficiency']), () => 0)).toEqual({
+    expect(funnelOf(passes, new Set(['1:efficiency']), () => 0, FIRST)).toEqual({
       passes: 3,
       pairs: 5,
       sampled: 0,

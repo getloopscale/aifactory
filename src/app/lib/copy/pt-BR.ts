@@ -1032,6 +1032,7 @@ export const ptBR: Copy = {
       resolution: 'Me ajude a dizer',
       pr_title: 'Melhorar isto',
       pr_description: 'Me ajude a dizer',
+      scorer: 'Me ajude a dizer',
       setup: 'Configure para mim',
     },
     working: 'Trabalhando nisso…',
@@ -2293,6 +2294,7 @@ export const ptBR: Copy = {
       proposals: 'Propostas',
       rules: 'Como julga',
       settings: 'Ajustes',
+      create: 'Novo avaliador',
     },
     filters: {
       label: 'Resultado',
@@ -2338,6 +2340,56 @@ export const ptBR: Copy = {
     trialOnly: 'Teste: registrada, não aberta',
     issue: (n: number) => `Issue #${n}`,
     scorerOff: 'Desligado',
+    create: {
+      tab: 'Novo avaliador',
+      about:
+        'Escreva um novo juiz para as passadas dos seus agentes. Ele só vale depois que você o mescla: enviar abre um pull request em rascunho no repositório da fábrica, com o avaliador, as instruções e os nomes dele.',
+      name: 'Nome',
+      question: 'A pergunta que ele faz',
+      roles: 'Agentes que ele julga',
+      needsIssue: 'O juiz lê a issue de onde a tarefa veio',
+      assess: 'O que ele avalia',
+      outOfScope: 'O que fica de fora',
+      labels: 'Rótulos',
+      labelsAbout: (passing: number) =>
+        `Cada rótulo tem uma nota de 0 a 1. Um rótulo abaixo de ${passing} é uma falha. Um rótulo é o que o juiz responde quando não consegue dizer, e ele não entra em nenhuma taxa.`,
+      labelName: 'Rótulo',
+      labelNameOf: (n: number) => `Nome do rótulo ${n}`,
+      score: 'Nota',
+      scoreOf: (n: number) => `Nota do rótulo ${n}`,
+      meaning: 'O que significa',
+      meaningOf: (n: number) => `Significado do rótulo ${n}`,
+      cannotTell: 'Não dá para dizer',
+      cannotTellOf: (n: number) => `O rótulo ${n} é o de quando o juiz não consegue dizer`,
+      addLabel: 'Adicionar um rótulo',
+      removeLabel: 'Remover',
+      draftNote:
+        'Rode pnpm evals:check no pull request antes de mesclá-lo. Nada é julgado com este avaliador até ele ser mesclado e publicado.',
+      submit: 'Abrir o pull request',
+      submitting: 'Abrindo',
+      opened: (n: number) => `Pull request em rascunho #${n} aberto.`,
+      existing: (n: number) => `Um avaliador com este nome já espera em #${n}.`,
+      pullRequest: (n: number) => `Pull request #${n}`,
+      pendingTitle: 'Esperando sua revisão',
+      refusals: {
+        empty: () => 'Preencha o campo marcado.',
+        invalid: () => 'O nome precisa de pelo menos duas letras ou dígitos.',
+        taken: () => 'Já existe um avaliador com este nome.',
+        none: () => 'Escolha pelo menos um agente para julgar.',
+        label_name: () =>
+          'Todo rótulo precisa de um nome com duas ou mais letras e de um significado.',
+        duplicate_label: () => 'Dois rótulos têm o mesmo nome.',
+        score_range: () => 'Uma nota vai de 0 a 1.',
+        too_few_judged: () =>
+          'Dê pelo menos dois rótulos além do de quando o juiz não consegue dizer.',
+        none_failing: (passing: number) =>
+          `Dê a pelo menos um rótulo uma nota abaixo de ${passing}.`,
+        none_passing: (passing: number) =>
+          `Dê a pelo menos um rótulo uma nota de ${passing} ou mais.`,
+        cannot_tell: () =>
+          'Marque exatamente um rótulo como o de quando o juiz não consegue dizer.',
+      } as Record<string, (passing: number) => string>,
+    },
     settings: {
       modeTitle: 'Modo',
       scorersTitle: 'Avaliadores',

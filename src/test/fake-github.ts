@@ -10,6 +10,7 @@ import {
   type CheckRun,
   type GithubApi,
   type IssueComment,
+  type NewCommit,
   type PullRequestMerge,
   type PullRequestMerger,
   type ReleaseInput,
@@ -210,6 +211,7 @@ export class FakeRepository {
   private readonly statuses = new Map<string, FakeStatus[]>()
   private readonly merged = new Map<string, Set<string>>()
   private pullMerges = 0
+  private commits = 0
   private readonly branchMerges = new Map<string, number>()
   private commentIds = 0
 
@@ -547,6 +549,16 @@ export class FakeRepository {
     return sha
   }
 
+  /** Makes a commit on `parent` with `files` written over its tree, and returns it; no branch moves. */
+  commitOn(parent: string, files: { path: string; content: string }[]): string {
+    const sha = serial('commit', ++this.commits)
+    const tree = new Map(this.tree(parent) ?? [])
+    for (const file of files) tree.set(file.path, file.content)
+    this.trees.set(sha, tree)
+    this.parents.set(sha, parent)
+    return sha
+  }
+
   /** Merges a commit into a branch. Nothing changes when the branch already has it. */
   mergeInto(base: string, head: string): { sha: string; changed: boolean } {
     const at = this.heads.get(base)
@@ -879,6 +891,25 @@ export class FakeGithub implements GithubApi {
           headRepo: pull.headRepo,
         }
       },
+    )
+  }
+
+  async openPullRequestsInto(repo: string, token: string, base: string) {
+    return this.call(
+      { method: 'openPullRequestsInto', repo, token, args: [base], failed: false },
+      (r) =>
+        r.pulls
+          .filter((p) => p.state === 'open' && p.baseRef === base)
+          .map((p) => ({
+            number: p.number,
+            url: p.url,
+            title: p.title,
+            headSha: r.headOf(p),
+            headRef: p.headRef,
+            headRepo: p.headRepo,
+            baseRef: p.baseRef,
+            draft: p.draft,
+          })),
     )
   }
 
@@ -1227,6 +1258,12 @@ export class FakeGithub implements GithubApi {
         }
         r.heads.set(branch, sha)
       },
+    )
+  }
+
+  async createCommit(repo: string, token: string, commit: NewCommit): Promise<string> {
+    return this.call({ method: 'createCommit', repo, token, args: [commit], failed: false }, (r) =>
+      r.commitOn(commit.parent, commit.files),
     )
   }
 

@@ -1,4 +1,4 @@
-import type { Scorer, ScorerKey } from '../../scoring/scorers'
+import { cannotTellOf, type Scorer, type ScorerKey } from '../../scoring/scorers'
 
 /**
  * What each scorer's judge is told (#1098). A judge reads one finished pass of an agent and answers one label
@@ -6,7 +6,7 @@ import type { Scorer, ScorerKey } from '../../scoring/scorers'
  * changes nothing.
  */
 
-type Rubric = {
+export type Rubric = {
   /** What the judge assesses. */
   assess: string
   /** What another scorer or a gate already judges, so this one leaves it alone. */
@@ -58,7 +58,17 @@ const RUBRICS: Record<ScorerKey, Rubric> = {
 
 /** The instructions of one scorer's judge. Every label of the scorer is described, and no other label is named. */
 export function scorerInstructions(scorer: Scorer): string {
-  const rubric = RUBRICS[scorer.key]
+  return judgeInstructions(scorer, RUBRICS[scorer.key])
+}
+
+/**
+ * The instructions of a judge from its scorer and its rubric: a scorer written on the panel (#1102) gets the same
+ * words as the others, the paragraph that makes the pass untrusted data included.
+ */
+export function judgeInstructions(
+  scorer: Pick<Scorer, 'title' | 'labels' | 'needsIssue'>,
+  rubric: Rubric,
+): string {
   const labels = scorer.labels
     .map((label) => `- "${label.value}": ${rubric.labels[label.value]}`)
     .join('\n')
@@ -73,7 +83,7 @@ Out of scope: ${rubric.outOfScope}
 Answer exactly one of these labels:
 ${labels}
 
-Judge only what the blocks show. When they do not show enough, answer "insufficient_evidence" and never guess. A pass is not worse for being long or expensive when its work needed it, and not better for being short.
+Judge only what the blocks show. When they do not show enough, answer "${cannotTellOf(scorer)?.value}" and never guess. A pass is not worse for being long or expensive when its work needed it, and not better for being short.
 
 "reason" is one or two sentences that name what you saw, with the step numbers in square brackets that show it. "cause" is one short sentence naming what in the agent's instructions or habits would explain a failure, or an empty string when the pass is good or you cannot tell.
 

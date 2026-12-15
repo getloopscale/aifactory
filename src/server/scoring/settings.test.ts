@@ -9,6 +9,7 @@ import {
   resolve,
   withChange,
 } from './settings'
+import { SCORER_KEYS } from './scorers'
 
 const ENV = { FACTORY_SCORER_SAMPLE: '20', FACTORY_SCORER_MODEL: 'vendor/judge' }
 
@@ -16,29 +17,27 @@ describe('resolve', () => {
   it('is what the environment says when nothing is saved', () => {
     const settings = resolve({}, { ...ENV, FACTORY_SELF_IMPROVEMENT_MODE: 'auto' })
     expect(settings.mode).toBe('auto')
-    expect(settings.scorers).toEqual([
-      {
-        scorer: 'efficiency',
+    // Every scorer, in the order of SCORER_KEYS: one written on the panel too (#1102).
+    expect(settings.scorers).toEqual(
+      SCORER_KEYS.map((scorer) => ({
+        scorer,
         enabled: true,
         sample: 20,
         model: 'vendor/judge',
         modelChosen: false,
-      },
-      {
-        scorer: 'task_compliance',
-        enabled: true,
-        sample: 20,
-        model: 'vendor/judge',
-        modelChosen: false,
-      },
-      { scorer: 'verbosity', enabled: true, sample: 20, model: 'vendor/judge', modelChosen: false },
+      })),
+    )
+    expect(settings.scorers.map((s) => s.scorer).slice(0, 3)).toEqual([
+      'efficiency',
+      'task_compliance',
+      'verbosity',
     ])
   })
 
   it('is trial with a sample of 10 with nothing saved and nothing in the environment', () => {
     const settings = resolve({}, {})
     expect(settings.mode).toBe('trial')
-    expect(settings.scorers.map((s) => s.sample)).toEqual([10, 10, 10])
+    expect(settings.scorers.map((s) => s.sample)).toEqual(SCORER_KEYS.map(() => 10))
   })
 
   it('puts what was saved over the environment, field by field', () => {

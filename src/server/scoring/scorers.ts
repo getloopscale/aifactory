@@ -71,5 +71,37 @@ export const labelOf = (scorer: Scorer, value: string): ScorerLabel | undefined 
 /** Whether a label is a failure: the judge could tell, and the score is under the passing one. */
 export const failed = (label: ScorerLabel): boolean => label.judged && label.score < PASSING_SCORE
 
+/** What can be wrong with a scorer's labels, each named once in the order the rules are checked. */
+export const LABEL_PROBLEMS = [
+  'duplicate_label',
+  'score_range',
+  'too_few_judged',
+  'none_failing',
+  'none_passing',
+  'cannot_tell',
+] as const
+export type LabelProblem = (typeof LABEL_PROBLEMS)[number]
+
+/**
+ * The rules every scorer's labels keep (#1102): unique values, scores from 0 to 1, at least two judged labels,
+ * one of them failing and one passing, and exactly one label that says the judge could not tell.
+ */
+export function labelProblems(labels: readonly ScorerLabel[]): LabelProblem[] {
+  const judged = labels.filter((label) => label.judged)
+  const broken: Record<LabelProblem, boolean> = {
+    duplicate_label: new Set(labels.map((label) => label.value)).size !== labels.length,
+    score_range: labels.some((label) => !(label.score >= 0 && label.score <= 1)),
+    too_few_judged: judged.length < 2,
+    none_failing: !judged.some((label) => label.score < PASSING_SCORE),
+    none_passing: !judged.some((label) => label.score >= PASSING_SCORE),
+    cannot_tell: labels.length - judged.length !== 1,
+  }
+  return LABEL_PROBLEMS.filter((problem) => broken[problem])
+}
+
+/** The label a scorer's judge answers when it cannot tell. */
+export const cannotTellOf = (scorer: Pick<Scorer, 'labels'>): ScorerLabel | undefined =>
+  scorer.labels.find((label) => !label.judged)
+
 export const isScoredRole = (role: string): role is ScoredRole =>
   (SCORED_ROLES as readonly string[]).includes(role)

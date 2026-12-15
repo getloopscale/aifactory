@@ -1503,6 +1503,15 @@ export type ScoringFunnel = {
 }
 
 /** The self-improvement page: how it is set, the pass rates, the verdicts and what was proposed. */
+/** A scorer the owner wrote on the page whose draft pull request is open, waiting for the owner's review (#1102). */
+export type PendingScorer = { key: string; name: string; number: number; url: string }
+
+/** What `GET /api/panel/self-improvement/scorers` answers. */
+export type PendingScorers = { scorers: PendingScorer[] }
+
+/** What submitting a scorer answers: its draft, the one already open for its key when `existing`. */
+export type ScorerDraftOpened = { key: string; number: number; url: string; existing: boolean }
+
 export type SelfImprovementBoard = {
   mode: 'off' | 'trial' | 'auto'
   /** The model a scorer's judge runs on when the owner chose none. */

@@ -24,7 +24,14 @@ import {
   type JudgeablePass,
 } from '../scoring/decide'
 import { RATE_WINDOW_MS, judgeable } from '../scoring/facts'
-import { PASSING_SCORE, SCORERS, failed, scorerOf, type ScorerKey } from '../scoring/scorers'
+import {
+  PASSING_SCORE,
+  SCORERS,
+  failed,
+  scorerOf,
+  type Scorer,
+  type ScorerKey,
+} from '../scoring/scorers'
 import { rateOf, type Settings } from '../scoring/settings'
 
 const DAY_MS = 24 * 60 * 60_000
@@ -113,13 +120,14 @@ export function funnelOf(
   passes: readonly JudgeablePass[],
   judged: ReadonlySet<string>,
   rate: (scorer: ScorerKey) => number,
+  scorers: readonly Scorer[] = SCORERS,
 ): ScoringFunnel {
   const none = new Set<string>()
-  const sampled = pairsToJudge(passes, SCORERS, none, rate)
+  const sampled = pairsToJudge(passes, scorers, none, rate)
   const done = sampled.filter((pair) => judged.has(pairKey(pair.runId, pair.scorer))).length
   return {
     passes: passes.length,
-    pairs: pairsToJudge(passes, SCORERS, none, () => 100).length,
+    pairs: pairsToJudge(passes, scorers, none, () => 100).length,
     sampled: sampled.length,
     judged: done,
     pending: sampled.length - done,

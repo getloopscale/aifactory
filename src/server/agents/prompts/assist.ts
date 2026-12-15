@@ -12,6 +12,8 @@ export const KINDS = {
     'The title of a pull request whose changes are already made: the context lists the files they change. Write one short line that says what the changes do, in the words of a pull request, never a task or a request for work. Put it in both title and text. Do not name a file the context does not list.',
   pr_description:
     'The description of a pull request whose changes are already made: the context lists the files they change. Say in a few sentences or a short list what the changes do and why, as done work, never as a request for changes or work still missing. Do not name a file the context does not list, and do not invent what you cannot tell from what the owner wrote and the file names.',
+  scorer:
+    'One part of a scorer the owner is writing: a judge reads one finished pass of a coding agent (its steps and its last message) and answers one label from a closed list. The context names the part: the question the scorer asks, what the judge assesses, what is out of scope, or what one label means. Write plain sentences the judge can apply to a transcript, saying what counts and what does not. No "Done when:" list, no title, and no label the owner did not name.',
 } as const
 
 export type Kind = keyof typeof KINDS | 'setup'
