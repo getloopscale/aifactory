@@ -1,0 +1,235 @@
+{
+  "provenance": {
+    "repository": "getloopscale/aifactory",
+    "issue": "https://github.com/getloopscale/aifactory/issues/1093",
+    "pullRequest": "https://github.com/getloopscale/aifactory/pull/1117",
+    "source": "The factory's run of issue #1093 on its own public repository, on 2026-12-15, as the public record keeps it: the timeline of the issue and of pull request #1117, the body the factory wrote on that pull request (its plan, the checks it ran and their times, its review), the commits of the branch and the tags of the pre-release and the release. The plan, the checks and the review are copied from that body word for word. A stage the public record does not date has no time here."
+  },
+  "task": {
+    "repository": "getloopscale/aifactory",
+    "issueNumber": 1093,
+    "title": "panel: Repositories answers 500 and stays on Loading when the GitHub App is not set"
+  },
+  "steps": [
+    {
+      "stage": "intake",
+      "at": "2026-12-15T11:59:20Z",
+      "detail": null,
+      "source": "Issue #1093: the factory label was added at this time."
+    },
+    {
+      "stage": "sandbox",
+      "at": null,
+      "detail": null,
+      "source": "Not dated in the public record: every build runs in a sandbox."
+    },
+    {
+      "stage": "plan",
+      "at": null,
+      "detail": null,
+      "source": "Pull request #1117, its body: the Plan section."
+    },
+    {
+      "stage": "build",
+      "at": null,
+      "detail": null,
+      "source": "Commit e5ffb63 on factory/1093, the builder's change."
+    },
+    {
+      "stage": "push",
+      "at": "2026-12-15T12:03:05Z",
+      "detail": { "branch": "factory/1093" },
+      "source": "Commit e5ffb63 on factory/1093, committed at this time."
+    },
+    {
+      "stage": "verify",
+      "at": null,
+      "detail": { "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1" },
+      "source": "Pull request #1117, its body: the checks the factory ran on e5ffb63."
+    },
+    {
+      "stage": "review",
+      "at": null,
+      "detail": { "reviewer": "claude-code", "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1" },
+      "source": "Pull request #1117, its body: the independent review by claude-code, attempt 1."
+    },
+    {
+      "stage": "merge",
+      "at": null,
+      "detail": { "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1", "reviewer": "claude-code" },
+      "source": "Not dated in the public record: the factory opens the pull request of approved work from this stage."
+    },
+    {
+      "stage": "pr",
+      "at": "2026-12-15T12:07:29Z",
+      "detail": null,
+      "source": "Pull request #1117 opened, and auto-merge was enabled at 12:07."
+    },
+    {
+      "stage": "build",
+      "at": null,
+      "detail": { "rework": true },
+      "source": "Pull request #1117: auto-merge was disabled at 12:14, then commit 58d02c9, \"address requested changes\"."
+    },
+    {
+      "stage": "push",
+      "at": "2026-12-15T12:15:51Z",
+      "detail": { "branch": "factory/1093" },
+      "source": "Commit 58d02c9 on factory/1093, committed at this time."
+    },
+    {
+      "stage": "merge",
+      "at": null,
+      "detail": { "sha": "fb8e9f69ddd67a708beddf6d60466701ef84ccf1" },
+      "source": "Commit fb8e9f6 merged the integration branch into factory/1093 at 12:20, before the work was integrated."
+    },
+    {
+      "stage": "pr",
+      "at": "2026-12-15T12:23:52Z",
+      "detail": null,
+      "source": "Pull request #1117: auto-merge was enabled again at this time."
+    },
+    {
+      "stage": "done",
+      "at": "2026-12-15T12:28:23Z",
+      "detail": {
+        "pullRequestUrl": "https://github.com/getloopscale/aifactory/pull/1117",
+        "mergedSha": "ab7e5dc0452e40d676e486f96f0cae37fba0b66a"
+      },
+      "source": "Pull request #1117 merged into workspace as ab7e5dc at this time."
+    },
+    {
+      "stage": "released",
+      "at": "2026-12-15T12:30:18Z",
+      "detail": { "tag": "v0.23.4", "actor": "agent:claude-code" },
+      "source": "Issue #1093: \"Available in v0.23.4. Released by agent:claude-code\", commented at this time."
+    }
+  ],
+  "plan": {
+    "step": 2,
+    "baseSha": "2c5c97343e6a80a1cd5dfe3dd7bf06014020b48f",
+    "harness": "planner",
+    "acceptance": [
+      {
+        "id": "A1",
+        "statement": "When either required GitHub App configuration variable is unset, the owner-only repositories route returns a successful view with a named app-not-configured reason.",
+        "evidence": "src/server/panel/repositories-route.test.ts: missing GitHub App configuration cases"
+      },
+      {
+        "id": "A2",
+        "statement": "The Repositories page identifies the missing GitHub App and links to Setup in English and Portuguese.",
+        "evidence": "src/app/repositories/page.test.tsx: app-not-configured cases in both languages"
+      },
+      {
+        "id": "A3",
+        "statement": "After a repositories read fails without data, the page displays the error and no longer displays Loading.",
+        "evidence": "src/app/repositories/page.test.tsx: failed initial read case"
+      },
+      {
+        "id": "A4",
+        "statement": "A configured App continues to use the existing repository listing and GitHub failure behavior.",
+        "evidence": "src/server/panel/repositories-route.test.ts: configured delegation case; src/app/repositories/page.test.tsx: existing listing cases"
+      }
+    ],
+    "files": [
+      {
+        "path": "src/server/routes/panel/repositories.ts",
+        "why": "Return a named configuration state before constructing work dependencies when required App variables are missing."
+      },
+      {
+        "path": "src/server/panel/repositories-route.test.ts",
+        "why": "Test the route response for each missing variable and delegation when configured."
+      },
+      {
+        "path": "src/shared/panel.ts",
+        "why": "Add the named configuration reason to the repositories view contract."
+      },
+      {
+        "path": "src/app/repositories/page.tsx",
+        "why": "Render the configuration message and Setup link, and suppress loading after an ended failed read."
+      },
+      {
+        "path": "src/app/repositories/page.test.tsx",
+        "why": "Cover the missing App state in both languages and a failed initial read."
+      },
+      {
+        "path": "src/app/lib/copy/en.ts",
+        "why": "Provide the English configuration message and Setup link label."
+      },
+      { "path": "src/app/lib/copy/pt-BR.ts", "why": "Provide matching Portuguese copy." }
+    ],
+    "order": [
+      "Add route and page regression tests for the missing App and failed read.",
+      "Add the named response to the view contract and handle missing required variables before constructing dependencies.",
+      "Render the localized Setup guidance and correct the loading condition, preserving existing listing behavior.",
+      "Install dependencies as required by the owner's knowledge rule, then run only the affected unit test files."
+    ],
+    "risks": [
+      "A configuration-only response cannot include saved repositories without constructing database dependencies; use an empty view for this specific state and retain existing saved-repository behavior for GitHub read failures.",
+      "A present but unreadable private key is a separate configuration failure; limit the named state to missing required variables unless implementation reveals an existing typed way to distinguish it.",
+      "The owner's install-first rule conflicts with the issue's instruction not to run installation; follow the owner's rule in the implementation turn, as the issue directs."
+    ],
+    "proof": [
+      "pnpm exec vitest run src/server/panel/repositories-route.test.ts src/app/repositories/page.test.tsx"
+    ],
+    "outOfScope": [
+      "Changing Setup or Health behavior.",
+      "Changing GitHub authentication or repository settings actions.",
+      "Deploying or modifying files under .github/."
+    ]
+  },
+  "checks": {
+    "step": 5,
+    "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1",
+    "runs": [
+      {
+        "name": "install",
+        "command": "corepack enable && pnpm install --frozen-lockfile",
+        "durationMs": 900
+      },
+      { "name": "typecheck", "command": "pnpm typecheck", "durationMs": 27300 },
+      { "name": "test", "command": "pnpm test", "durationMs": 111000 },
+      { "name": "lint", "command": "pnpm lint", "durationMs": 14300 },
+      { "name": "format", "command": "pnpm format:check", "durationMs": 19400 },
+      { "name": "build", "command": "pnpm build", "durationMs": 13900 }
+    ]
+  },
+  "reviews": [
+    {
+      "step": 6,
+      "round": 1,
+      "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1",
+      "reviewer": "claude-code",
+      "verdict": "approve",
+      "summary": "The route returns a named empty view before building the dependencies when either GitHub App variable is unset. The page shows localized Setup guidance and stops showing Loading after a failed read. Tests cover both halves.",
+      "findings": [
+        {
+          "severity": "minor",
+          "file": "src/server/routes/panel/repositories.ts",
+          "issue": "workDeps() also builds the sandbox provider and other dependencies, which could throw the same 500 for an unset variable of their own. This is outside the issue and the plan, so treat it as follow-up work."
+        }
+      ]
+    }
+  ],
+  "deliveries": [
+    {
+      "step": 13,
+      "kind": "prerelease",
+      "tag": "pre/1093-e209409",
+      "url": "https://github.com/getloopscale/aifactory/releases/tag/pre%2F1093-e209409",
+      "sha": "e20940985a517440351d1d715d318a1f93d34f4d",
+      "actor": "loopscalefactory[bot]",
+      "at": "2026-12-15T12:30:04Z"
+    },
+    {
+      "step": 14,
+      "kind": "release",
+      "tag": "v0.23.4",
+      "url": "https://github.com/getloopscale/aifactory/releases/tag/v0.23.4",
+      "sha": "0c8fcd443a41af235b8af689df26b1ae912f048b",
+      "actor": "agent:claude-code",
+      "at": "2026-12-15T12:30:13Z"
+    }
+  ],
+  "pullRequestUrl": "https://github.com/getloopscale/aifactory/pull/1117"
+}

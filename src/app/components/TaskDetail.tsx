@@ -367,7 +367,7 @@ function PullRequestChecks({ ci }: { ci: TaskDetail['task']['ci'] }) {
 }
 
 /** The pre-releases and releases the task went out in. Nothing before the first. */
-function Deliveries({ deliveries }: { deliveries: TaskDetail['deliveries'] }) {
+export function Deliveries({ deliveries }: { deliveries: TaskDetail['deliveries'] }) {
   const { t } = useCopy()
   if (deliveries.length === 0) return null
   return (
@@ -465,15 +465,23 @@ function Runs({ runs }: { runs: RunView[] }) {
 }
 
 /** The checks that ran on the task with what each kept, and the proofs of its tests. */
-function Evidence({ detail }: { detail: TaskDetail }) {
+export function Evidence({
+  evidence,
+  testProofs = [],
+  taskId,
+}: {
+  evidence: TaskDetail['evidence']
+  testProofs?: TaskDetail['testProofs']
+  taskId: number
+}) {
   const { t } = useCopy()
   return (
     <Surface title={t.task.evidence} icon={FlaskConical}>
-      {detail.evidence.length === 0 ? (
+      {evidence.length === 0 ? (
         <Quiet>{t.task.noChecks}</Quiet>
       ) : (
         <Rows>
-          {detail.evidence.map((e) => (
+          {evidence.map((e) => (
             <Row
               key={e.id}
               lead={<RowIcon icon={FlaskConical} tone={e.passed ? 'success' : 'destructive'} />}
@@ -488,7 +496,7 @@ function Evidence({ detail }: { detail: TaskDetail }) {
                           {e.artifacts.map((a) => (
                             <li key={a.id}>
                               <a
-                                href={`/api/panel/tasks/${detail.task.id}/artifacts/${a.id}`}
+                                href={`/api/panel/tasks/${taskId}/artifacts/${a.id}`}
                                 download={a.path.split('/').pop()}
                                 className="underline"
                               >
@@ -529,9 +537,9 @@ function Evidence({ detail }: { detail: TaskDetail }) {
           ))}
         </Rows>
       )}
-      {(detail.testProofs ?? []).length > 0 ? (
+      {testProofs.length > 0 ? (
         <Rows label={t.task.testProof}>
-          {(detail.testProofs ?? []).map((p) => (
+          {testProofs.map((p) => (
             <Row
               key={p.id}
               title={t.task.testProofOutcome[p.outcome]}
@@ -546,15 +554,19 @@ function Evidence({ detail }: { detail: TaskDetail }) {
 }
 
 /** What each round of review said of the work, with the model that said it. */
-function Reviews({ detail }: { detail: TaskDetail }) {
+export function Reviews({
+  reviews,
+  runs,
+  timeline,
+}: Pick<TaskDetail, 'reviews' | 'runs' | 'timeline'>) {
   const { t } = useCopy()
   return (
     <Surface title={t.task.reviews} icon={Eye}>
-      {detail.reviews.length === 0 ? (
+      {reviews.length === 0 ? (
         <Quiet>{t.task.notReviewed}</Quiet>
       ) : (
         <Rows>
-          {detail.reviews.map((r) => (
+          {reviews.map((r) => (
             <Row
               key={r.id}
               lead={<AgentIcon agent={r.reviewer} />}
@@ -562,7 +574,7 @@ function Reviews({ detail }: { detail: TaskDetail }) {
               meta={
                 <>
                   {t.task.reviewedOn(r.reviewer, shortSha(r.sha))}
-                  {modelLine(detail.runs, detail.timeline, r, t.task)}
+                  {modelLine(runs, timeline, r, t.task)}
                 </>
               }
               detail={<span className={`block ${READABLE}`}>{r.summary}</span>}
@@ -718,12 +730,16 @@ export function TaskDetailView({
           <Runs runs={detail.runs} />
         </TaskPane>
         <TaskPane id="evidence" active={tab} split={split}>
-          <Evidence detail={detail} />
+          <Evidence
+            evidence={detail.evidence}
+            testProofs={detail.testProofs}
+            taskId={detail.task.id}
+          />
 
           <PlanSection plans={detail.plans} />
         </TaskPane>
         <TaskPane id="reviews" active={tab} split={split}>
-          <Reviews detail={detail} />
+          <Reviews reviews={detail.reviews} runs={detail.runs} timeline={detail.timeline} />
 
           <SecurityReviews reviews={detail.securityReviews} />
         </TaskPane>
