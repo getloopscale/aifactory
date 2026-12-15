@@ -266,7 +266,7 @@ export function Sidebar({
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-border pl-3 pr-2">
         <Link to="/floor" className="flex min-w-0 items-center gap-2.5">
           <BrandMark />
-          <span className="truncate text-[15px] font-semibold tracking-tight">aifactory</span>
+          <span className="truncate text-[15px] font-semibold tracking-tight">LoopFactory</span>
         </Link>
         <button
           type="button"

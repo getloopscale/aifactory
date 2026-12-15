@@ -1,6 +1,6 @@
 {
-  "name": "aifactory",
-  "short_name": "aifactory",
+  "name": "LoopFactory",
+  "short_name": "LoopFactory",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
