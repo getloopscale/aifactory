@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,6 +9,10 @@ import WorkPage from './work/page'
 import { en } from './lib/copy/en'
 import { ptBR } from './lib/copy/pt-BR'
 import { announceChange } from './lib/live'
+
+// The shell loads the owner, the counts and the conversations in several requests; on a loaded host they take
+// longer than the default second of `waitFor` and `findBy*`, which then fail with "Unable to find" (#1105).
+configure({ asyncUtilTimeout: 10_000 })
 
 // The expected text comes from the dictionary of the language the test runs in.
 let t = ptBR

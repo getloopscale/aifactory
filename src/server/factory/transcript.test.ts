@@ -4,6 +4,7 @@ import {
   claudeEvents,
   codexEvents,
   EVENT_MAX_BYTES,
+  loopcodeEvents,
   redactSecrets,
   summarizeInput,
   toStored,
@@ -160,6 +161,49 @@ describe('the transcript of Codex (exec --json)', () => {
     ]) {
       expect(codexEvents(text), text).toEqual([])
     }
+  })
+})
+
+describe('loopcodeEvents', () => {
+  const tool = (type: string, status?: string) =>
+    line({
+      type,
+      item: { type: 'command_execution', command: 'run_shell', ...(status ? { status } : {}) },
+    })
+
+  it('tells a tool call when it starts, and its result or failure when it ends', () => {
+    expect(loopcodeEvents(tool('item.started', 'in_progress'))).toEqual([
+      { kind: 'tool_use', tool: 'run_shell', content: '' },
+    ])
+    expect(loopcodeEvents(tool('item.completed', 'completed'))).toEqual([
+      { kind: 'tool_result', tool: 'run_shell', content: 'run_shell completed' },
+    ])
+    expect(loopcodeEvents(tool('item.completed', 'failed'))).toEqual([
+      { kind: 'error', tool: 'run_shell', content: 'run_shell failed' },
+    ])
+    expect(loopcodeEvents(tool('item.completed'))).toEqual([
+      { kind: 'tool_result', tool: 'run_shell', content: 'run_shell completed' },
+    ])
+  })
+
+  it('reads the message, the use and a failure as Codex does', () => {
+    expect(
+      loopcodeEvents(
+        line({ type: 'item.completed', item: { type: 'agent_message', text: 'Hi.' } }),
+      ),
+    ).toEqual([{ kind: 'message', content: 'Hi.' }])
+    expect(loopcodeEvents(line({ type: 'turn.failed', error: { message: 'turn cut' } }))).toEqual([
+      { kind: 'error', content: 'turn cut' },
+    ])
+  })
+
+  it('leaves out a tool with no name as a tool, and what is not an event', () => {
+    expect(
+      loopcodeEvents(line({ type: 'item.started', item: { type: 'command_execution' } })),
+    ).toEqual([{ kind: 'tool_use', tool: 'tool', content: '' }])
+    expect(loopcodeEvents(tool('item.updated'))).toEqual([])
+    expect(loopcodeEvents('nope')).toEqual([])
+    expect(loopcodeEvents(line({ type: 'turn.started' }))).toEqual([])
   })
 })
 

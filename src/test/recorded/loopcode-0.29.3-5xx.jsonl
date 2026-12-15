@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"exec-959dc5ce-ab62-4c03-b633-cbc492f2251e"}
+{"type":"turn.started"}
+{"type":"turn.failed","error":{"message":"openrouter API error: server_error (HTTP 500): Internal Server Error [AGENT_ERROR] — set LOOPCODE_DIAGNOSTICS=stderr to see the retry sequence and the underlying error"}}

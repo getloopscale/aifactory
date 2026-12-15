@@ -1,5 +1,6 @@
 import { claudeCodeHarness, claudeCredentialFromEnv } from './harness-claude'
 import { codexCredentialFromEnv, codexHarness } from './harness-codex'
+import { loopcodeCredentialFromEnv, loopcodeHarness } from './harness-loopcode'
 import type { HarnessOptions } from './engine-models'
 import type { CodingHarness } from './harness'
 
@@ -40,6 +41,7 @@ export function harnessRegistry(env: NodeJS.ProcessEnv = process.env): HarnessRe
   return {
     'claude-code': (options) => claudeCodeHarness(claudeCredentialFromEnv(env), options),
     codex: (options) => codexHarness(codexCredentialFromEnv(env), {}, options),
+    loopcode: (options) => loopcodeHarness(loopcodeCredentialFromEnv(env), options),
   }
 }
 

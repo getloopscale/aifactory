@@ -2,6 +2,10 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    // Half the cores, not all but one: the files share the host with whatever else runs (`tsc`, a build), and with
+    // every core taken the slowest tests waited past their limit, different ones each run (#1105). The CLI's
+    // `--maxWorkers` still overrides it.
+    maxWorkers: '50%',
     // What the quality gates read: `pnpm coverage` writes coverage/coverage-final.json.
     coverage: {
       provider: 'v8',
@@ -14,6 +18,11 @@ export default defineConfig({
       {
         test: {
           name: 'unit',
+          // The suite runs its files in parallel, one per core, and a slow file only waits for a core: on a host
+          // that is busy (a build, `tsc`) the default five seconds failed tests that were only waiting, with
+          // different ones each run, and a test that timed out left its work running into the next (#1105).
+          testTimeout: 20_000,
+          hookTimeout: 30_000,
           include: ['src/**/*.test.{ts,tsx}', 'scripts/**/*.test.mjs'],
           exclude: [
             'src/**/*.integration.test.ts',

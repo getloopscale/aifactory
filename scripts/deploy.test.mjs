@@ -197,7 +197,6 @@ esac`,
   const [command, args] = locked
     ? ['flock', [join(root, '.state', 'deploy.lock'), 'bash', script]]
     : ['bash', [script]]
-  const started = Date.now()
   const run = spawnSync(command, args, {
     env: {
       ...withoutDatabase(process.env),
@@ -210,8 +209,9 @@ esac`,
     // A deploy that hangs fails its test instead of holding the suite.
     timeout: 30_000,
   })
-  const seconds = (Date.now() - started) / 1000
   const code = run.status
+  // Set when the deploy was still running at the timeout above and was killed.
+  const killed = run.signal
   const output = `${run.stdout}${run.stderr}`
   const log = (readIfThere(calls) ?? '').trim().split('\n').filter(Boolean)
   return {
@@ -229,7 +229,7 @@ esac`,
     systemctl: log.filter((l) => l.startsWith('systemctl ')),
     backups: log.filter((l) => l.startsWith('backup ')),
     built: existsSync(join(root, 'built')),
-    seconds,
+    killed,
   }
 }
 
@@ -668,32 +668,47 @@ describe('the deploy script', () => {
     expect(after.status).toBe(0)
   })
 
+  // These two read what the deploy asked, not how long it took: on a loaded host the rest of the deploy alone can
+  // take longer than the deadline, and a limit on the whole run failed with nothing wrong (#1105).
   it('does not wait on a worker that never answers past the shared deadline', () => {
-    const { code, output, seconds } = deploy({
+    const { code, killed, output, log } = deploy({
       enabledWorkers: ['aifactory-worker@1.service', 'aifactory-worker@2.service'],
       hangingPorts: [3001],
     })
 
+    expect(killed).toBeNull()
     expect(code).not.toBe(0)
     expect(output).toMatch(/aifactory-worker@1.service did not come back on :3001/)
     expect(output).toMatch(/aifactory-worker@2.service is up/)
-    expect(seconds).toBeLessThan(15)
+    // Each ask hangs for its limit of one second and a round sleeps one more, so a deadline of two seconds leaves
+    // room for at most two rounds; a load only makes the rounds slower, so fewer.
+    expect(
+      log.filter((l) => l.startsWith('curl ') && l.includes(':3001/')).length,
+    ).toBeLessThanOrEqual(3)
   })
 
   it('waits for all the workers within one deadline, not one each, and still names each one', () => {
     const workers = [1, 2, 3, 4].map((n) => `aifactory-worker@${n}.service`)
-    const { code, output, log, seconds } = deploy({
+    const { code, killed, output, log } = deploy({
       enabledWorkers: workers,
       workersAfter: Object.fromEntries(workers.map((w) => [w, 'activating'])),
     })
 
+    expect(killed).toBeNull()
     expect(code).not.toBe(0)
     for (const w of workers) {
       expect(output).toMatch(new RegExp(`${w} did not come back`))
       expect(log).toContain(`journalctl --user -u ${w} -n 30 --no-pager`)
     }
-    // One deadline of two seconds for all four; one each would be eight.
-    expect(seconds).toBeLessThan(7)
+    // One deadline for all four asks them in rounds, each round every worker once; a deadline each would ask
+    // the first one until its deadline and only then the next.
+    const asked = log
+      .filter((l) => l.startsWith('systemctl ') && l.includes(' ActiveState '))
+      .map((l) => l.split(' ').at(-1))
+      // Only the workers: the state of any other unit the deploy may ask is not a round of the wait.
+      .filter((unit) => workers.includes(unit))
+    expect(asked.length).toBeGreaterThanOrEqual(workers.length)
+    expect(asked).toEqual(asked.map((_, i) => workers[i % workers.length]))
   })
 
   it('keeps its lock while the build runs, and gives the descriptor to none of the commands that may run long', () => {

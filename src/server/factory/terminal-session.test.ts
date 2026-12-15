@@ -160,6 +160,39 @@ describe('openTerminalSession', () => {
     expect(attachesGithubCredential(sandbox.inForce)).toBe(false)
   })
 
+  it("lets Claude's CLI reach platform.claude.com, unsigned, beside the API, at its start (#1120)", async () => {
+    const { deps, sandbox } = build()
+    const backend = sandbox.backend as TerminalFakeBackend
+    const atOpen: (typeof sandbox.inForce)[] = []
+    const open = backend.openTerminal
+    backend.openTerminal = async (command, options) => {
+      atOpen.push(sandbox.inForce)
+      return open(command, options)
+    }
+
+    const handle = await openTerminalSession(deps, input())
+
+    expect(sandbox.specs[0]!.egress).toContainEqual({ domain: 'platform.claude.com' })
+    const rules = atOpen[0]!
+    expect(rules.find((rule) => rule.domain === 'platform.claude.com')).toEqual({
+      domain: 'platform.claude.com',
+    })
+    expect(attachesGithubCredential(rules)).toBe(false)
+    await handle.close()
+  })
+
+  it('adds no host for a harness whose CLI asks for none', async () => {
+    const { deps, sandbox } = build()
+    const plain = claudeCodeHarness({ kind: 'api-key', secret: 'k' })
+    delete plain.interactiveEgress
+    ;(deps as { harness: unknown }).harness = plain
+
+    const handle = await openTerminalSession(deps, input())
+
+    expect(sandbox.specs[0]!.egress.map((rule) => rule.domain)).toEqual(['github.com'])
+    await handle.close()
+  })
+
   it('on a closed socket saves the session, stops the sandbox and closes the row once', async () => {
     const { deps, sandbox } = build()
     const handle = await openTerminalSession(deps, input())

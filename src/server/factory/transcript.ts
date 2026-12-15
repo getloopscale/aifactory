@@ -121,6 +121,28 @@ export function codexEvents(line: string): AgentEvent[] {
   return []
 }
 
+/**
+ * The events in one line of `lpzcode --json`. It follows Codex's event names, but a tool call is a
+ * `command_execution` whose `command` is the tool's name, with no output: the call is told when it starts and
+ * its result, completed or failed, when it ends. The message comes once the turn has ended.
+ */
+export function loopcodeEvents(line: string): AgentEvent[] {
+  const event = parseLine(line)
+  if (!event) return []
+  const item = isObject(event.item) ? event.item : undefined
+  if (item?.type === 'command_execution') {
+    const tool = text(item.command) || 'tool'
+    if (event.type === 'item.started') return [{ kind: 'tool_use', tool, content: '' }]
+    if (event.type === 'item.completed') {
+      return item.status === 'failed'
+        ? [{ kind: 'error', tool, content: `${tool} failed` }]
+        : [{ kind: 'tool_result', tool, content: `${tool} ${text(item.status) || 'completed'}` }]
+    }
+    return []
+  }
+  return codexEvents(line)
+}
+
 // The token formats a run can meet: GitHub (installation, personal, fine-grained), Anthropic, OpenAI
 // (projects, service accounts, classic), OpenRouter, Vercel, E2B, Linear, npm and AWS access key ids. Each
 // needs a body long enough that a word like `ghs_short` is left alone. Then the shapes of no one vendor: a
