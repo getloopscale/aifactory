@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import type { InboxItem } from '../../shared/panel'
+import type { AssistProviderRefusal, InboxItem } from '../../shared/panel'
 
-import { departed, newMessages } from './notify'
+import { alertIdentity, departed, newMessages } from './notify'
 
 const item = (id: number, kind: InboxItem['kind'], at: string, summary = 's'): InboxItem =>
   ({ task: { id }, kind, summary, at }) as InboxItem
@@ -51,5 +51,57 @@ describe('newMessages', () => {
     expect(
       newMessages([item(1, 'main_red', at), item(1, 'main_red', at)], [], ORIGIN),
     ).toHaveLength(1)
+  })
+})
+
+describe('a refused key of the assistants (#1137)', () => {
+  const refused: AssistProviderRefusal = {
+    provider: 'openrouter',
+    reason: 'auth',
+    since: '2026-12-12T08:00:00.000Z',
+    lastAt: '2026-12-15T08:00:00.000Z',
+    assistants: [],
+  }
+
+  it('is sent once, with no task, leading to the health page', () => {
+    const out = newMessages([], [], ORIGIN, [refused])
+    expect(out).toEqual([
+      {
+        identity: 'assist:openrouter:auth',
+        at: '2026-12-12T08:00:00.000Z',
+        payload: expect.objectContaining({
+          url: 'https://panel.example/health',
+          tag: 'assist-openrouter',
+        }),
+      },
+    ])
+    expect(out[0].payload.body).toContain('openrouter refuses the key')
+    expect(newMessages([], [alertIdentity(refused)], ORIGIN, [refused])).toEqual([])
+    // However often it refuses again, its later time makes no new item.
+    const later = { ...refused, lastAt: '2026-12-16T00:00:00.000Z' }
+    expect(newMessages([], [alertIdentity(refused)], ORIGIN, [later])).toEqual([])
+  })
+
+  it('leaves once the provider answers, and a later refusal is sent again', () => {
+    const delivered = [alertIdentity(refused), '7:question']
+    expect(departed([item(7, 'question', 'x')], delivered, [refused])).toEqual([])
+    const gone = departed([item(7, 'question', 'x')], delivered, [])
+    expect(gone).toEqual(['assist:openrouter:auth'])
+    const remaining = delivered.filter((d) => !gone.includes(d))
+    expect(newMessages([], remaining, ORIGIN, [refused])).toHaveLength(1)
+  })
+
+  it('is one item per provider, beside the tasks', () => {
+    const other = { ...refused, provider: 'anthropic' }
+    const out = newMessages([item(7, 'failed', '2026-01-01T00:00:00.000Z')], [], ORIGIN, [
+      refused,
+      other,
+      refused,
+    ])
+    expect(out.map((m) => m.identity)).toEqual([
+      '7:failed',
+      'assist:openrouter:auth',
+      'assist:anthropic:auth',
+    ])
   })
 })

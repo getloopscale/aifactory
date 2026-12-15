@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 
-import type { Probes } from './setup'
+import type { KeyCheck, Probes } from './setup'
 
 const ASK_MS = 4_000
 
@@ -42,7 +42,50 @@ export async function openrouterCredit(
   }
 }
 
+/** The longest part of a provider's answer the page shows. */
+const SAID_MAX = 200
+
+/**
+ * What a provider said when it refused a key, as one short line: its `error.message` when the body has one,
+ * with the key itself cut out should the provider repeat it. Nothing when it said nothing readable.
+ */
+export function providerSaid(body: string, key: string): string | undefined {
+  let said: unknown
+  try {
+    said = (JSON.parse(body) as { error?: { message?: unknown } } | null)?.error?.message
+  } catch {
+    return undefined
+  }
+  if (typeof said !== 'string') return undefined
+  const line = said.split(key).join('[key]').replace(/\s+/g, ' ').trim()
+  if (!line) return undefined
+  return line.length > SAID_MAX ? `${line.slice(0, SAID_MAX - 1)}…` : line
+}
+
+/**
+ * Whether OpenRouter takes the key (`GET /api/v1/key`): accepted, refused with HTTP 401 and what it said, or
+ * nothing when it could not be asked or answered anything else, which says nothing about the key.
+ */
+export async function openrouterKey(
+  key: string,
+  ask: typeof fetch = fetch,
+): Promise<KeyCheck | undefined> {
+  try {
+    const res = await ask('https://openrouter.ai/api/v1/key', {
+      headers: { authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(ASK_MS),
+    })
+    if (res.ok) return { state: 'accepted' }
+    if (res.status !== 401) return undefined
+    const said = providerSaid(await res.text().catch(() => ''), key)
+    return { state: 'refused', status: res.status, ...(said ? { said } : {}) }
+  } catch {
+    return undefined
+  }
+}
+
 export const realProbes: Probes = {
   docker: dockerRunning,
   openrouterCredit: (key) => openrouterCredit(key),
+  openrouterKey: (key) => openrouterKey(key),
 }
