@@ -741,6 +741,18 @@ export default function RepositoriesPage() {
         {data?.error ? (
           <Alert intent="warning" title={r.githubFailed} description={data.error} />
         ) : null}
+        {data?.notConfigured === 'github_app' ? (
+          <Alert
+            intent="warning"
+            title={r.notConnectedTitle}
+            description={r.notConnectedDescription}
+            action={
+              <Button asChild size="sm">
+                <Link to="/setup">{r.openSetup}</Link>
+              </Button>
+            }
+          />
+        ) : null}
         {data && data.installations.length > 0 ? (
           <Surface
             // The list carries the name, so the sheet around it is not a second thing called the same.
@@ -775,7 +787,7 @@ export default function RepositoriesPage() {
           </Surface>
         ) : null}
         {data ? (
-          data.repositories.length === 0 ? (
+          data.notConfigured ? null : data.repositories.length === 0 ? (
             <Alert
               intent="info"
               title={r.noneTitle}
@@ -805,7 +817,8 @@ export default function RepositoriesPage() {
               </Rows>
             </Surface>
           )
-        ) : (
+        ) : resource.error ? null : (
+          // Only while the first read is on its way: one that ended in an error says so above.
           <Surface label={r.title}>
             <Quiet>{r.loading}</Quiet>
           </Surface>
