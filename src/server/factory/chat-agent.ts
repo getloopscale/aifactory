@@ -38,4 +38,4 @@ export const CHAT_TOOLS = Object.keys(CHAT_SPEC.tools)
 export const ACTING_TOOLS = Object.keys(CHAT_SPEC.asks)
 
 /** The chat assistant on a model: OpenRouter, or the owner's ChatGPT subscription. */
-export const chatAgent = (model: string) => buildAssistant(model, CHAT_SPEC)
+export const chatAgent = (model: string) => buildAssistant(model, CHAT_SPEC, 'chat')
