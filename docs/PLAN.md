@@ -505,17 +505,17 @@ publicadas e adotadas, ele foi concluído em 2026-11-03.
 
 A sessão relatou publicação do LoopZero 0.76.0 e correções em ORM e plugins.
 O lote seguinte (#1037, #1031, #1038 e #1051 de `getloopscale/loopzero`) foi concluído
-em 2026-10-31: `theokit@0.76.1` e `create-theokit@3.0.21` foram publicados,
+em 2026-10-31: a versão 0.76.1 do framework e a 3.0.21 do seu gerador de projetos foram publicadas,
 verificados como consumidor contra PostgreSQL real e as quatro issues foram
 fechadas com evidências. Veja o [registro da release](LOOPZERO-RELEASE-0.76.1.md).
 
 Entre 2026-10-31 e 2026-11-03 a auditoria de prontidão do LoopZero abriu, corrigiu e verificou
 no pacote publicado as issues #1069 a #1079, #1086, #1096, #1097, #1100 a #1102 e #1123. A
-última versão é a `theokit@0.77.4`, que a fábrica adotou. Ficam fora da auditoria a
+última versão é a 0.77.4 do framework, que a fábrica adotou. Ficam fora da auditoria a
 documentação do site (`website#26` e `website#27`) e o que depende de contas do Paulo: a chave
 da Anthropic para o Claude Code headless e o acesso do GitHub à fábrica.
 
-Estado local confirmado em 2026-11-03, com `theokit@0.77.4`:
+Estado local confirmado em 2026-11-03, com a versão 0.77.4 do framework:
 
 - Scaffold React/LoopZero com página inicial e rotas de liveness e readiness.
 - PostgreSQL local via Compose. O pool vem de `getStorageManager().usePostgres`, e o

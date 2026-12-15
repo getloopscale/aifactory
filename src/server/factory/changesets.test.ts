@@ -271,7 +271,7 @@ describe('versionPullRequestFrom', () => {
 describe('isPackageTag', () => {
   it('recognises the tags changesets publishes, scoped or not', () => {
     expect(isPackageTag('@getloopscale/loopzero-ui@1.13.0')).toBe(true)
-    expect(isPackageTag('theokit@3.0.19')).toBe(true)
+    expect(isPackageTag('loopzero@3.0.19')).toBe(true)
     expect(isPackageTag('@getloopscale/loopzero-sdk@5.14.0-next.1')).toBe(true)
   })
 
