@@ -147,6 +147,34 @@ describe('the history entry of the menu', () => {
   })
 })
 
+describe('the automations entry of the menu (#1099)', () => {
+  it('is under Operations and marks the page it leads to', () => {
+    render(
+      <MemoryRouter initialEntries={['/automations']}>
+        <CopyProvider>
+          <Sidebar
+            onToggle={vi.fn()}
+            waiting={0}
+            wrong={0}
+            name="paulo"
+            plan="owner"
+            onSignOut={vi.fn()}
+          />
+        </CopyProvider>
+      </MemoryRouter>,
+    )
+    const link = screen.getByRole('link', { name: en.places.automations })
+    expect(link.getAttribute('href')).toBe('/automations')
+    expect(link.getAttribute('aria-current')).toBe('page')
+    // Under Operations: after the last place of that group and before the first of the factory's.
+    const hrefs = within(screen.getByRole('navigation', { name: en.menu.main }))
+      .getAllByRole('link')
+      .map((l) => l.getAttribute('href'))
+    expect(hrefs.indexOf('/automations')).toBe(hrefs.indexOf('/self-improvement') + 1)
+    expect(hrefs.indexOf('/automations')).toBeLessThan(hrefs.indexOf('/repositories'))
+  })
+})
+
 describe('the order of the menu', () => {
   it('starts with the inbox, before the entry that sets the factory up', () => {
     mount(true)

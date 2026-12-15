@@ -23,6 +23,7 @@ import {
   Settings2,
   SquarePen,
   Trash2,
+  Workflow,
 } from 'lucide-react'
 import { useState, type ComponentType } from 'react'
 import { Link, NavLink, useLocation, useNavigate, useParams } from 'react-router'
@@ -59,7 +60,7 @@ function Place({
   attention,
   tone = 'waiting',
 }: {
-  id: GuideId | 'onboarding' | 'history' | 'dogfood' | 'selfImprovement' | 'code'
+  id: GuideId | 'onboarding' | 'history' | 'dogfood' | 'selfImprovement' | 'automations' | 'code'
   to: string
   icon: Icon
   label: string
@@ -75,6 +76,7 @@ function Place({
     id === 'history' ||
     id === 'dogfood' ||
     id === 'selfImprovement' ||
+    id === 'automations' ||
     id === 'code'
       ? pathname.startsWith(to)
       : place === id
@@ -300,6 +302,12 @@ export function Sidebar({
               to="/self-improvement"
               icon={Gauge}
               label={t.places.selfImprovement}
+            />
+            <Place
+              id="automations"
+              to="/automations"
+              icon={Workflow}
+              label={t.places.automations}
             />
             <Place id="code" to="/code" icon={Code} label={t.places.code} />
           </Section>
