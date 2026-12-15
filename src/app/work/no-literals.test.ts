@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 const ALLOWED = new Set([
   'factory',
   'aifactory',
+  'LoopFactory',
   'GitHub',
   'Claude',
   'Claude Code',

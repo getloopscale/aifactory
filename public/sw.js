@@ -16,7 +16,7 @@ self.addEventListener('push', (event) => {
   } catch {
     data = {}
   }
-  const title = data.title || 'aifactory'
+  const title = data.title || 'LoopFactory'
   event.waitUntil(
     self.registration.showNotification(title, {
       body: data.body || '',

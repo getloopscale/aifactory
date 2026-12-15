@@ -1630,7 +1630,7 @@ export const en = {
     outOfScope: 'Out of scope',
   },
   agents: {
-    metaTitle: 'Agents · aifactory',
+    metaTitle: 'Agents · LoopFactory',
     metaDescription: "The factory's agents and the prompts of each.",
     heading: 'Agents',
     intro:
@@ -1839,7 +1839,7 @@ export const en = {
   attention: {
     one: (summary: string) => `Waiting for you: ${summary}`,
     many: (count: number, summary: string) => `${count} things wait for you. First: ${summary}`,
-    notificationTitle: 'aifactory',
+    notificationTitle: 'LoopFactory',
     openTask: 'Open the task',
     dismiss: 'Dismiss',
     notify: 'Notify me',

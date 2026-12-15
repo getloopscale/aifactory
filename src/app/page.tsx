@@ -11,7 +11,7 @@ export default function Page() {
   const { state } = useLocation() as { state: { fresh?: number } | null }
   return (
     <>
-      <Metadata title="aifactory" description={t.chat.metaDescription} />
+      <Metadata title="LoopFactory" description={t.chat.metaDescription} />
       <ChatView key={state?.fresh ?? 'new'} />
     </>
   )
