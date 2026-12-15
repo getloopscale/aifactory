@@ -73,6 +73,31 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('a read of the repositories that failed', () => {
+  it('shows the error and no longer says Loading, before and after Refresh', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    const fetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ message: 'Internal server error' }), { status: 500 }),
+    )
+    vi.stubGlobal('fetch', fetch)
+    render(
+      <MemoryRouter>
+        <CopyProvider>
+          <Page />
+        </CopyProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Internal server error/)).toBeTruthy()
+    expect(screen.queryByText(en.repositories.loading)).toBeNull()
+    const calls = fetch.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: en.repositories.refresh }))
+    await waitFor(() => expect(fetch.mock.calls.length).toBeGreaterThan(calls))
+    expect(await screen.findByText(/Internal server error/)).toBeTruthy()
+    expect(screen.queryByText(en.repositories.loading)).toBeNull()
+  })
+})
+
 describe('the repositories page in two languages', () => {
   for (const [language, t] of [
     ['en', en],
@@ -91,6 +116,16 @@ describe('the repositories page in two languages', () => {
     it(`says in ${language} that the App reaches nothing yet`, async () => {
       show(language, view([]))
       expect(await screen.findByText(t.repositories.noneTitle)).toBeTruthy()
+    })
+
+    it(`says in ${language} that the GitHub App is not connected and points to Setup`, async () => {
+      show(language, { ...view([]), installations: [], notConfigured: 'github_app' })
+      expect(await screen.findByText(t.repositories.notConnectedTitle)).toBeTruthy()
+      expect(screen.getByText(t.repositories.notConnectedDescription)).toBeTruthy()
+      const link = screen.getByRole('link', { name: t.repositories.openSetup })
+      expect(link.getAttribute('href')).toBe('/setup')
+      expect(screen.queryByText(t.repositories.noneTitle)).toBeNull()
+      expect(screen.queryByText(t.repositories.loading)).toBeNull()
     })
   }
 
