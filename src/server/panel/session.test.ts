@@ -2,7 +2,13 @@ import { readFileSync } from 'node:fs'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { login, logoutHeaders, ownerFromNodeRequest, tokenMatches } from './session'
+import {
+  login,
+  loginConfigured,
+  logoutHeaders,
+  ownerFromNodeRequest,
+  tokenMatches,
+} from './session'
 
 const TOKEN = 't'.repeat(40)
 const SECRET = 's'.repeat(40)
@@ -93,6 +99,44 @@ describe('login', () => {
     expect(await login(TOKEN, 'c', { ...env, FACTORY_PANEL_SECRET: 'short' })).toMatchObject({
       status: 503,
     })
+    expect(await login('short', 'c', { ...env, FACTORY_PANEL_TOKEN: 'short' })).toMatchObject({
+      status: 503,
+    })
+  })
+
+  it('names the two variables when it is not configured', async () => {
+    const outcome = await login(TOKEN, 'c', {})
+    if (outcome.ok) throw new Error('signed in with nothing configured')
+    expect(outcome.reason).toContain('FACTORY_PANEL_TOKEN')
+    expect(outcome.reason).toContain('FACTORY_PANEL_SECRET')
+  })
+})
+
+describe('loginConfigured', () => {
+  it('agrees with login on what can sign anyone in', async () => {
+    const cases: NodeJS.ProcessEnv[] = [
+      {},
+      { FACTORY_PANEL_TOKEN: TOKEN },
+      { FACTORY_PANEL_SECRET: SECRET },
+      { ...env, FACTORY_PANEL_SECRET: 'short' },
+      { ...env, FACTORY_PANEL_TOKEN: 'short' },
+      env,
+    ]
+    const answers = await Promise.all(
+      cases.map(async (e, i) => {
+        const outcome = await login('wrong', `client-configured-${i}`, e)
+        return [loginConfigured(e), outcome.ok || outcome.status !== 503]
+      }),
+    )
+    for (const [configured, usable] of answers) expect(configured).toBe(usable)
+    expect(answers.map(([configured]) => configured)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ])
   })
 })
 

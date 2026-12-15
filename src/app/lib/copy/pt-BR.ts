@@ -1336,6 +1336,9 @@ export const ptBR: Copy = {
     title: 'Entrar',
     token: 'Token do painel',
     submit: 'Entrar',
+    notConfigured:
+      'Ninguém consegue entrar ainda: o painel não tem token configurado. Defina FACTORY_PANEL_TOKEN e FACTORY_PANEL_SECRET no .env, cada um com pelo menos 32 caracteres, e reinicie o servidor.',
+    statusFailed: 'Não foi possível perguntar ao servidor se a entrada está configurada.',
   },
   errorPage: {
     title: 'Algo deu errado',

@@ -99,17 +99,24 @@ type Loaded<T> = {
   signedOut: boolean
 }
 
+const nothing = <T>(path: string): Loaded<T> => ({
+  path,
+  data: undefined,
+  error: undefined,
+  signedOut: false,
+})
+
 /** What was read for `path`, or nothing yet when what is kept was read for another path. */
 function samePath<T>(loaded: Loaded<T>, path: string): Loaded<T> {
-  return loaded.path === path
-    ? loaded
-    : { path, data: undefined, error: undefined, signedOut: false }
+  return loaded.path === path ? loaded : nothing(path)
 }
 
 /**
  * Loads `path` and keeps it fresh: every stage change the server announces reloads it, and a slow
  * timer covers what the stream does not carry (cost grows while an agent works) and a stream that
- * dropped. `only` limits the reload to the events of one task.
+ * dropped. `only` limits the reload to the events of one task. `everyMs: 0` reads once, with no timer.
+ * A resource that is not `enabled` reads nothing, polls nothing, does not listen to the stream and holds
+ * nothing: the panel's API refuses everyone but the owner, so nothing asks it before a session exists.
  */
 export function useResource<T>(
   path: string,
@@ -117,15 +124,11 @@ export function useResource<T>(
     only,
     everyMs = 10_000,
     stream = true,
-  }: { only?: number; everyMs?: number; stream?: boolean } = {},
+    enabled = true,
+  }: { only?: number; everyMs?: number; stream?: boolean; enabled?: boolean } = {},
 ): Resource<T> {
   // What was read is kept with the path it was read for, so a page whose path changed never shows the last one's.
-  const [state, setState] = useState<Loaded<T>>({
-    path,
-    data: undefined,
-    error: undefined,
-    signedOut: false,
-  })
+  const [state, setState] = useState<Loaded<T>>(() => nothing(path))
   // Every read is numbered, and an answer older than the one already shown is dropped: a slow poll that
   // started before a save must not put back what the save replaced.
   const asked = useRef(0)
@@ -138,6 +141,12 @@ export function useResource<T>(
   }, [])
 
   useEffect(() => {
+    if (!enabled) {
+      // What was read while enabled is not shown once disabled, nor when it is enabled again.
+      current.current = () => Promise.resolve(false)
+      setState(nothing(path))
+      return
+    }
     // One flag per effect: an answer to a request of an earlier path or a page that left is dropped.
     let alive = true
     const read = async (): Promise<boolean> => {
@@ -161,7 +170,7 @@ export function useResource<T>(
     }
     current.current = read
     void read()
-    const timer = setInterval(() => void read(), everyMs)
+    const timer = everyMs > 0 ? setInterval(() => void read(), everyMs) : undefined
     let pending: ReturnType<typeof setTimeout> | undefined
     // A page that asks GitHub for its data does not reload on every stage change of every task.
     const unsubscribe = stream
@@ -181,8 +190,8 @@ export function useResource<T>(
       clearTimeout(pending)
       unsubscribe()
     }
-  }, [path, only, everyMs, stream])
+  }, [path, only, everyMs, stream, enabled])
 
-  const kept = samePath(state, path)
+  const kept = enabled ? samePath(state, path) : nothing<T>(path)
   return { data: kept.data, error: kept.error, signedOut: kept.signedOut, reload, refresh }
 }

@@ -1037,6 +1037,9 @@ export const en = {
     title: 'Sign in',
     token: 'Panel token',
     submit: 'Sign in',
+    notConfigured:
+      'Nobody can sign in yet: the panel has no token configured. Set FACTORY_PANEL_TOKEN and FACTORY_PANEL_SECRET in .env, each at least 32 characters, and restart the server.',
+    statusFailed: 'Could not ask the server whether sign-in is configured.',
   },
   errorPage: {
     title: 'Something went wrong',
