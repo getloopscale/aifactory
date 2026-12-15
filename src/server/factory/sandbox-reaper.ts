@@ -50,6 +50,8 @@ export type ReaperFacts = {
   leases: Map<string, LeaseFact>
   /** The code sessions the listing names, by id. A session that is not here is gone. */
   codeSessions: Map<string, { state: string }>
+  /** The terminal sessions the listing names (`run` `terminal-<id>`), by row id. A row that is not here is gone. */
+  terminals: Map<number, { taskId: number; closed: boolean }>
 }
 
 export type Kill = { id: string; reason: string }
@@ -59,8 +61,28 @@ export type ReapPlan = { kill: Kill[]; suspect: Suspect[] }
 
 type Judgement = { kill: string } | { suspect: Suspect } | null
 
+/** The `terminal_session` row a task sandbox's run names, when it is a terminal's (`terminal-<id>`). */
+export function terminalRowOf(run: string | undefined): number | null {
+  const id = /^terminal-(\d+)$/.exec(run ?? '')?.[1]
+  return id === undefined ? null : Number(id)
+}
+
+/**
+ * A terminal holds its sandbox while its row is open, whatever stage its task is in: a terminal is only for a
+ * stopped agent, in a stage that holds no run's sandbox (#1155).
+ */
+function terminalReason(m: Record<string, string>, row: number, facts: ReaperFacts): string | null {
+  const session = facts.terminals.get(row)
+  if (!session || session.taskId !== Number(m.taskId)) {
+    return `terminal session ${row} of task ${m.taskId} does not exist`
+  }
+  return session.closed ? `terminal session ${row} of task ${m.taskId} is closed` : null
+}
+
 function taskReason(m: Record<string, string>, facts: ReaperFacts): string | null {
   if (m.owner !== 'task') return null
+  const terminal = terminalRowOf(m.run)
+  if (terminal !== null) return terminalReason(m, terminal, facts)
   const row = facts.tasks.get(Number(m.taskId))
   if (!row) return `task ${m.taskId} does not exist`
   if (!SANDBOX_STAGES.includes(row.stage)) {

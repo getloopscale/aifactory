@@ -112,6 +112,17 @@ describe('the terminal of an agent', () => {
     expect(xterm.instances[0]?.disposed).toBe(true)
   })
 
+  it('draws what the CLI printed before the terminal was ready (#1155)', () => {
+    const socket = new FakeSocket()
+    open(socket)
+    act(() => socket.onopen?.())
+    act(() =>
+      socket.onmessage?.({ data: JSON.stringify({ type: 'output', data: 'first screen' }) }),
+    )
+    act(() => socket.onmessage?.({ data: JSON.stringify({ type: 'ready' }) }))
+    expect(xterm.instances[0]?.written).toEqual(['first screen'])
+  })
+
   it('says why a terminal did not open, and goes back to the chat on the button', async () => {
     const socket = new FakeSocket()
     const onEnd = vi.fn()

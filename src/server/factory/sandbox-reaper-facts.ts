@@ -5,11 +5,11 @@ import { hostname } from 'node:os'
 import { inArray } from 'drizzle-orm'
 
 import type { Database } from '../db'
-import { codeSession, sandboxLease, task } from '../db/schema'
+import { codeSession, sandboxLease, task, terminalSession } from '../db/schema'
 
 import type { ListedSandbox } from './sandbox'
 import { processStart } from './sandbox-lease'
-import { SANDBOX_GRACE_MS, type LeaseFact, type ReaperFacts } from './sandbox-reaper'
+import { SANDBOX_GRACE_MS, terminalRowOf, type LeaseFact, type ReaperFacts } from './sandbox-reaper'
 
 /** Whether a process id names a running process: signal 0 checks without sending anything. */
 function pidRuns(pid: number): boolean {
@@ -58,6 +58,14 @@ export async function readReaperFacts(
       listing.flatMap((s) => (s.metadata.owner === 'code' ? (s.metadata.sessionId ?? []) : [])),
     ),
   ]
+  const terminalIds = [
+    ...new Set(
+      listing.flatMap((s) => {
+        const row = s.metadata.owner === 'task' ? terminalRowOf(s.metadata.run) : null
+        return row === null ? [] : [row]
+      }),
+    ),
+  ]
   const leaseIds = [...new Set(listing.flatMap((s) => s.metadata.lease ?? []))]
   const rows = taskIds.length
     ? await db
@@ -71,6 +79,16 @@ export async function readReaperFacts(
         .from(codeSession)
         .where(inArray(codeSession.id, codeIds))
     : []
+  const terminals = terminalIds.length
+    ? await db
+        .select({
+          id: terminalSession.id,
+          taskId: terminalSession.taskId,
+          closedAt: terminalSession.closedAt,
+        })
+        .from(terminalSession)
+        .where(inArray(terminalSession.id, terminalIds))
+    : []
   const leases = leaseIds.length
     ? await db.select().from(sandboxLease).where(inArray(sandboxLease.id, leaseIds))
     : []
@@ -79,6 +97,9 @@ export async function readReaperFacts(
     graceMs: SANDBOX_GRACE_MS,
     tasks: new Map(rows.map((r) => [r.id, { stage: r.stage, run: r.run }])),
     codeSessions: new Map(sessions.map((r) => [r.id, { state: r.state }])),
+    terminals: new Map(
+      terminals.map((r) => [r.id, { taskId: r.taskId, closed: r.closedAt !== null }]),
+    ),
     leases: new Map(
       leases.map((l) => [
         l.id,
