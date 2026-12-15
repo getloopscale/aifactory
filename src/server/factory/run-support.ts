@@ -11,6 +11,8 @@ import type { RunResult } from './run-types'
 import { quotaResumesAt } from './quota-reset'
 import { isFactoryRepository } from '../evals/cases'
 import type { GithubStep } from './credential-renewal'
+import { plain } from './public-text'
+import { outcome, type Facts, type TransitionEvent } from './transitions'
 
 export const INSTANCE = 'work'
 export const GITCONFIG = '/tmp/factory.gitconfig'
@@ -251,6 +253,82 @@ export function artifactLinks(files: { id?: number; path: string }[], taskId?: n
       ? `- [${code}](${origin}/api/panel/tasks/${taskId}/artifacts/${f.id})`
       : `- ${code}`
   })
+}
+
+/**
+ * The decisions a person can take on a handed-over task, each with the name the panel's button has
+ * (`taskActions` in `app/lib/copy/en.ts`, which `run-support.test.ts` keeps in step). `transitions.ts` says which
+ * of them the task's stage allows.
+ */
+export const HANDOFF_DECISIONS: readonly { event: TransitionEvent; label: string; does: string }[] =
+  [
+    {
+      event: 'approve',
+      label: 'Approve this commit',
+      does: 'the factory takes this commit to the integration branch',
+    },
+    {
+      event: 'request_changes',
+      label: 'Ask for changes',
+      does: 'the agent continues from its branch with your note',
+    },
+    {
+      event: 'merge_base_by_owner',
+      label: 'Merge the integration branch',
+      does: "the factory brings the integration branch into the task's branch",
+    },
+    {
+      event: 'retry',
+      label: 'Try again',
+      does: 'the branch and its pull request are deleted and the task starts over',
+    },
+    {
+      event: 'resolve',
+      label: 'Resolved another way',
+      does: 'you say where the issue was resolved, and the task is marked delivered',
+    },
+  ]
+
+/**
+ * The comment on the issue when a run hands its work to a person: why, where the work is, what the reviewer still
+ * found, and the decisions the owner can take on the task in the panel, only those `outcome()` allows for its facts
+ * (#1096). For a public issue by an untrusted author (`untrusted`), what came from an agent goes through `plain()`;
+ * the decisions and the panel's address are the factory's own text, built from numbers.
+ */
+export function handoffComment(input: {
+  taskId: number
+  facts: Facts
+  headline: string
+  reason: string
+  pullRequestUrl: string
+  /** The reviewer's findings, or its summary when it listed none. */
+  findings: Finding[]
+  summary: string
+  untrusted?: boolean
+}): string {
+  const safe = (text: string) => (input.untrusted ? plain(text) : text)
+  const allowed = HANDOFF_DECISIONS.filter(
+    (decision) => outcome(input.facts, decision.event).kind === 'action',
+  )
+  const origin = panelOrigin()
+  const where = origin
+    ? `the panel, on task ${input.taskId}: ${origin}/tasks/${input.taskId}`
+    : `the panel, on task ${input.taskId}`
+  return [
+    `${input.headline}: ${safe(input.reason)}.`,
+    '',
+    `Its work is in the draft pull request ${input.pullRequestUrl}, with the checks that passed and what the reviewer still found.`,
+    '',
+    safe(input.findings.length > 0 ? renderFindings(input.findings) : input.summary),
+    ...(allowed.length > 0
+      ? [
+          '',
+          `What you can decide, in ${where}`,
+          '',
+          ...allowed.map((d) => `- **${d.label}**: ${d.does}.`),
+        ]
+      : []),
+  ].join('\n')
 }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`
