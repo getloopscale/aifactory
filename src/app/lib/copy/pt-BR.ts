@@ -1107,6 +1107,7 @@ export const ptBR: Copy = {
       connect: 'Conectar o GitHub',
       choose: 'Escolher um repositório',
       enable: 'Ligar',
+      verify: 'Testar a conexão',
     },
     connect: {
       about: 'A fábrica precisa disto para chegar ao GitHub.',
@@ -1132,6 +1133,20 @@ export const ptBR: Copy = {
       ready: 'Nada bloqueia este repositório. Já dá para dar o primeiro trabalho a ele.',
       notRead: 'Alguns itens não puderam ser lidos, então não contam como certos.',
       firstJob: 'Abrir o primeiro trabalho',
+    },
+    verify: {
+      about: (name: string) =>
+        `Dê o rótulo "factory" a uma issue de ${name}, ou comente em uma. Esta página espera o GitHub avisar a fábrica.`,
+      waiting: 'Esperando uma entrega do GitHub…',
+      verified: 'Conexão com o GitHub verificada.',
+      received: (event: string, when: string) => `"${event}" recebido ${when}.`,
+      late: 'Nada chegou ainda. Verifique isto:',
+      secret:
+        'O segredo do webhook nas configurações do GitHub App precisa ser igual a GITHUB_WEBHOOK_SECRET, senão toda entrega é recusada.',
+      events:
+        'O App precisa assinar os eventos que a fábrica lê, pelo menos "Issues" e "Issue comment".',
+      skip: 'Pular o teste',
+      skipped: 'A conexão não foi testada. Ainda dá para dar o primeiro trabalho ao repositório.',
     },
   },
   repositoryDetail: {
