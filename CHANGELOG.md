@@ -87,7 +87,7 @@ All notable changes to this project are documented here. The format follows
 - A sandbox provider opens a terminal and writes files in a batch through the SDK's own `SandboxBackend` contract (`openTerminal`, `uploadFiles`), which the factory used to add beside it. A terminal hands over bytes, and what a command prints before anyone listens is kept for the first listener
 - `pnpm db:migrate`, `pnpm db:generate` and the server's start call `drizzle-kit` directly, since `loopzero db migrate` reports it as not found (getloopscale/loopzero#1)
 - `scripts/github-app-setup.mjs` registers the App the factory uses today: named `loopscalefactory`, owned by the `getloopscale` organisation, subscribed to the seven events the factory routes and with the permissions it asks for. The credentials go to `.secrets/<name>.pem` and `.env.<name>` instead of `.env.local`, so a factory that already runs keeps its App until someone moves the lines over. `APP_NAME`, `APP_OWNER`, `APP_URL`, `WEBHOOK_URL`, `APP_PUBLIC` and `ENV_FILE` change each of those
-- The factory's repository is `getloopscale/aifactory`. A migration renames it in every table that keeps the name, the issues Evolve and the metrics file go to the new address, and a task recorded under `paulohenriquevn/aifactory` still counts as the factory's own work, so a change to its agents or its gates is held as before.
+- The factory's repository is `getloopscale/loopfactory`: it moved from `paulohenriquevn/aifactory` to the `getloopscale` organisation and was then renamed (#1172). Migrations rename it in every table that keeps the name, in what a person reads for a task (`owner/repo#4`) and in a setting that names it, the issues Evolve and the metrics file go to the new address, and a task recorded under a former name still counts as the factory's own work, so a change to its agents or its gates is held as before. Deploy this together with the rename on GitHub: before it, the factory no longer finds its own repository, and after the rename an older build takes none of its issues.
 - The inbox is the first place of the menu, open or folded, ahead of the floor and the board.
 - On a task's page the side with the tabs takes more than half of the width while it shows the changes, so a line of code fits without wrapping, and goes back to a third on any other tab. A button beside the tabs closes the side and leaves the page to the conversation; the same button, at the top of the page, opens it again on the tab it was showing.
 - The line that folds a turn of the agent says what the turn did when the agent works through a shell: a command that prints a file counts as a file read, one that searches counts as a search and one that writes a file counts as an edit, where every one of them used to count as a command.
@@ -331,6 +331,6 @@ All notable changes to this project are documented here. The format follows
 - The checks run on a clean tree of the pushed commit, so what the agent left in ignored files no longer decides the result (#6)
 - The backup check reads the whole dump and no longer fails with EPIPE on dumps over about a megabyte (#3)
 
-[Unreleased]: https://github.com/getloopscale/aifactory/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/getloopscale/aifactory/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/getloopscale/aifactory/releases/tag/v0.1.0
+[Unreleased]: https://github.com/getloopscale/loopfactory/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/getloopscale/loopfactory/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/getloopscale/loopfactory/releases/tag/v0.1.0

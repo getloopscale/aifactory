@@ -1,12 +1,12 @@
 {
   "provenance": {
-    "repository": "getloopscale/aifactory",
-    "issue": "https://github.com/getloopscale/aifactory/issues/1093",
-    "pullRequest": "https://github.com/getloopscale/aifactory/pull/1117",
+    "repository": "getloopscale/loopfactory",
+    "issue": "https://github.com/getloopscale/loopfactory/issues/1093",
+    "pullRequest": "https://github.com/getloopscale/loopfactory/pull/1117",
     "source": "The factory's run of issue #1093 on its own public repository, on 2026-12-15, as the public record keeps it: the timeline of the issue and of pull request #1117, the body the factory wrote on that pull request (its plan, the checks it ran and their times, its review), the commits of the branch and the tags of the pre-release and the release. The plan, the checks and the review are copied from that body word for word. A stage the public record does not date has no time here."
   },
   "task": {
-    "repository": "getloopscale/aifactory",
+    "repository": "getloopscale/loopfactory",
     "issueNumber": 1093,
     "title": "panel: Repositories answers 500 and stays on Loading when the GitHub App is not set"
   },
@@ -93,7 +93,7 @@
       "stage": "done",
       "at": "2026-12-15T12:28:23Z",
       "detail": {
-        "pullRequestUrl": "https://github.com/getloopscale/aifactory/pull/1117",
+        "pullRequestUrl": "https://github.com/getloopscale/loopfactory/pull/1117",
         "mergedSha": "ab7e5dc0452e40d676e486f96f0cae37fba0b66a"
       },
       "source": "Pull request #1117 merged into workspace as ab7e5dc at this time."
@@ -216,7 +216,7 @@
       "step": 13,
       "kind": "prerelease",
       "tag": "pre/1093-e209409",
-      "url": "https://github.com/getloopscale/aifactory/releases/tag/pre%2F1093-e209409",
+      "url": "https://github.com/getloopscale/loopfactory/releases/tag/pre%2F1093-e209409",
       "sha": "e20940985a517440351d1d715d318a1f93d34f4d",
       "actor": "loopscalefactory[bot]",
       "at": "2026-12-15T12:30:04Z"
@@ -225,11 +225,11 @@
       "step": 14,
       "kind": "release",
       "tag": "v0.23.4",
-      "url": "https://github.com/getloopscale/aifactory/releases/tag/v0.23.4",
+      "url": "https://github.com/getloopscale/loopfactory/releases/tag/v0.23.4",
       "sha": "0c8fcd443a41af235b8af689df26b1ae912f048b",
       "actor": "agent:claude-code",
       "at": "2026-12-15T12:30:13Z"
     }
   ],
-  "pullRequestUrl": "https://github.com/getloopscale/aifactory/pull/1117"
+  "pullRequestUrl": "https://github.com/getloopscale/loopfactory/pull/1117"
 }

@@ -504,10 +504,16 @@ describe('the factory after its repository moved', () => {
     }
   })
 
+  it('is named getloopscale/loopfactory and still knows the names it had', () => {
+    expect(FACTORY_REPOSITORY).toBe('getloopscale/loopfactory')
+    expect(FORMER_FACTORY_REPOSITORIES).toEqual(['paulohenriquevn/aifactory', `getloopscale/${'aifactory'}`])
+  })
+
   it('knows its own name whatever the case, as GitHub does', () => {
     expect(isFactoryRepository(FACTORY_REPOSITORY.toUpperCase())).toBe(true)
+    expect(isFactoryRepository('GetLoopScale/LoopFactory')).toBe(true)
     expect(isFactoryRepository('GetLoopScale/AIFactory')).toBe(true)
-    expect(isFactoryRepository('getloopscale/aifactory-playground')).toBe(false)
+    expect(isFactoryRepository('getloopscale/loopfactory-playground')).toBe(false)
   })
 
   it('counts only the name a fork gives, not the factory names', () => {

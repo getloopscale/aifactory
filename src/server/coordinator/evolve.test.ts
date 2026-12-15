@@ -298,7 +298,9 @@ describe('issueForSignature', () => {
 
   it('carries the signature, each task with its event, reason and time, and when it was first and last seen', () => {
     expect(body).toContain('push of <sha> failed - twice')
-    expect(body).toContain('Task 7, getloopscale/aifactory#41, failed at 2026-11-12T12:00:00.000Z')
+    expect(body).toContain(
+      'Task 7, getloopscale/loopfactory#41, failed at 2026-11-12T12:00:00.000Z',
+    )
     expect(body).toContain('- Task 8, handoff at 2026-11-14T12:00:00.000Z')
     expect(body).toContain('push of 3fa9c01 failed - twice')
     expect(body).toContain(
