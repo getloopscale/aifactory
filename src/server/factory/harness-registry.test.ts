@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { harnessRegistry, pickHarness, plannerFor } from './harness-registry'
+import { canStart, harnessRegistry, pickHarness, plannerFor } from './harness-registry'
 
 const env = { ANTHROPIC_API_KEY: 'k', OPENAI_API_KEY: 'o' }
 
@@ -27,7 +27,7 @@ describe('pickHarness', () => {
 
   it('refuses an unknown agent and lists the known ones', () => {
     expect(() => pickHarness(registry, 'claude-code', ['harness:gemini'])).toThrow(
-      /unknown agent "gemini" \(known: claude-code, codex\)/,
+      /unknown agent "gemini" \(known: claude-code, codex, loopcode\)/,
     )
   })
 
@@ -47,6 +47,15 @@ describe('pickHarness', () => {
     expect(() => pickHarness(onlyClaude, 'claude-code', ['harness:codex'])).toThrow(
       /OPENAI_API_KEY/,
     )
+  })
+})
+
+describe('loopcode in the registry', () => {
+  it('is built from the OpenRouter key, and can start only when the key is there', () => {
+    const withKey = harnessRegistry({ OPENROUTER_API_KEY: 'sk-or-v1-x' })
+    expect(pickHarness(withKey, 'claude-code', ['harness:loopcode']).name).toBe('loopcode')
+    expect(canStart(withKey, 'loopcode')).toBe(true)
+    expect(canStart(harnessRegistry({}), 'loopcode')).toBe(false)
   })
 })
 

@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"exec-4b699a08-bb63-4d42-851a-4c71c7f0aad2"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_msg","type":"agent_message","text":"The README says: hello from the fixture."}}
+{"type":"turn.completed","usage":{"input_tokens":1205,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":35,"reasoning_output_tokens":0}}
