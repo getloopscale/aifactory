@@ -16,9 +16,14 @@ import {
   pushWithRetry,
   resolvedComment,
   guidePrompt,
+  handoffComment,
+  HANDOFF_DECISIONS,
   networkGit,
   runContinuation,
 } from './run-support'
+import { heldFor } from './run'
+import { outcome, type Facts } from './transitions'
+import { en } from '../../app/lib/copy/en'
 
 const failing = (times: number) => {
   let calls = 0
@@ -583,5 +588,111 @@ describe('the files the checks wrote, named in the pull request', () => {
     } finally {
       delete process.env.FACTORY_PANEL_URL
     }
+  })
+})
+
+describe('handoffComment', () => {
+  const handoff: Facts = { stage: 'handoff', headSha: 'abc123', draft: true }
+  const base = {
+    taskId: 42,
+    facts: handoff,
+    headline: 'The factory could not get this approved',
+    reason: 'the reviewer still asked for changes after 3 attempts',
+    pullRequestUrl: 'https://github.com/o/r/pull/7',
+    findings: [{ severity: 'blocker' as const, file: 'a.ts', issue: 'no test' }],
+    summary: 'one finding',
+  }
+  const decisionsOf = (comment: string) =>
+    HANDOFF_DECISIONS.filter((d) => comment.includes(`**${d.label}**`)).map((d) => d.event)
+
+  afterEach(() => {
+    delete process.env.FACTORY_PANEL_URL
+  })
+
+  it('names each decision as the panel does', () => {
+    const t = en.taskActions
+    expect(HANDOFF_DECISIONS.map((d) => d.label)).toEqual([
+      t.approve,
+      t.askChanges,
+      t.mergeBase,
+      t.retry,
+      t.resolvedAnotherWay,
+    ])
+  })
+
+  it('lists the decisions outcome() allows in handoff and none it refuses', () => {
+    const comment = handoffComment(base)
+    const allowed = HANDOFF_DECISIONS.filter(
+      (d) => outcome(handoff, d.event).kind === 'action',
+    ).map((d) => d.event)
+    expect(allowed.length).toBeGreaterThan(0)
+    expect(decisionsOf(comment)).toEqual(allowed)
+    expect(comment).toContain('the reviewer still asked for changes after 3 attempts.')
+    expect(comment).toContain('https://github.com/o/r/pull/7')
+    expect(comment).toContain('`a.ts`: no test')
+  })
+
+  it('leaves out a decision the facts refuse', () => {
+    // Integrated work: approval and a send-back are refused, and so is merging the base.
+    const facts: Facts = { ...handoff, mergedSha: 'def456' }
+    const comment = handoffComment({ ...base, facts })
+    for (const d of HANDOFF_DECISIONS) {
+      expect(comment.includes(`**${d.label}**`)).toBe(outcome(facts, d.event).kind === 'action')
+    }
+    expect(decisionsOf(comment)).not.toContain('request_changes')
+    // Without a commit nothing can be approved.
+    expect(decisionsOf(handoffComment({ ...base, facts: { stage: 'handoff' } }))).not.toContain(
+      'approve',
+    )
+  })
+
+  it('lists nothing for a stage that allows none of them', () => {
+    const comment = handoffComment({ ...base, facts: { stage: 'build' } })
+    expect(comment).not.toContain('What you can decide')
+  })
+
+  it('links the task in the panel when its address is configured', () => {
+    process.env.FACTORY_PANEL_URL = 'https://panel.example/some/path'
+    expect(handoffComment(base)).toContain('on task 42: https://panel.example/tasks/42')
+  })
+
+  it('names the task without an address when the panel has none or an invalid one', () => {
+    process.env.FACTORY_PANEL_URL = 'javascript:alert(1)'
+    const comment = handoffComment(base)
+    expect(comment).toContain('in the panel, on task 42')
+    expect(comment).not.toContain('javascript')
+  })
+
+  it('names the evaluation to run before merging a change to the agent configuration', () => {
+    const held = heldFor(['src/server/agents/prompts/builder.ts'], [])!
+    expect(held.cause).toBe('agent_configuration')
+    const comment = handoffComment({ ...base, headline: held.headline, reason: held.reason })
+    expect(comment).toContain('run `pnpm evals:check` against the recorded baseline')
+    expect(comment).toContain('then merge the pull request yourself')
+    expect(decisionsOf(comment)).toEqual(
+      HANDOFF_DECISIONS.filter((d) => outcome(handoff, d.event).kind === 'action').map(
+        (d) => d.event,
+      ),
+    )
+  })
+
+  it('makes what an agent wrote inert on a public issue by an untrusted author', () => {
+    process.env.FACTORY_PANEL_URL = 'https://panel.example'
+    const comment = handoffComment({
+      ...base,
+      reason: 'the builder said: see [x](https://evil.example) @someone <img src=x>',
+      findings: [],
+      summary: '![p](https://evil.example/p.png) #12',
+      untrusted: true,
+    })
+    expect(comment).not.toContain('https://evil.example')
+    expect(comment).not.toContain('<img')
+    expect(comment).not.toContain('@someone')
+    expect(comment).not.toContain('](')
+    // The factory's own lines stay as they are.
+    expect(comment).toContain('https://panel.example/tasks/42')
+    expect(comment).toContain('**Approve this commit**')
+    // A trusted one is left as written.
+    expect(handoffComment({ ...base, reason: '@someone', untrusted: false })).toContain('@someone')
   })
 })
