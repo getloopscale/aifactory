@@ -28,54 +28,6 @@
     "quick": true
   },
   {
-    "id": "loopscale-evals/gateways#364",
-    "repository": "loopscale-evals/gateways",
-    "issueNumber": 364,
-    "title": "adapters: the outbound preconditions and handler wiring are copied across eight adapters, failing Sonar's 3% duplication gate",
-    "body": "**Area:** gateway adapters\n**Severity:** high (the SonarCloud quality gate of the standing `workspace -> develop` pull request #327 fails on it, so nothing reaches `develop` and nothing is released)\n**Build under test:** `workspace` at the head of #327, analyzed by SonarCloud on 2026-11-11\n\n## Description\n\nNew-code duplication on #327 is 3.7% against a 3% gate. The outbound path and the inbound handler wiring are copied adapter by adapter instead of living in `packages/gateway/src/adapter/base.ts`.\n\n## Evidence\n\nFrom `GET https://sonarcloud.io/api/duplications/show?key=loopscale-evals_gateways:packages/gateway-yuanbao/src/adapter.ts&pullRequest=327`:\n\n- `gateway-yuanbao/src/adapter.ts:95+24` = `gateway-zalo/src/adapter.ts:80+24` (`sendMessage` and the start of `sendText`: `refuseAttachments`, then `empty_text`, `not_connected`, `invalid_channel`)\n- the same 16 lines also in `gateway-raft:121`, `gateway-tlon-urbit:83`, `gateway-feishu-lark:87`, `gateway-nostr:101`, `gateway-twitch:103`\n- `gateway-yuanbao:132+24` = `gateway-zalo:115+24` (`onInbound` and `deliver`)\n- `gateway-yuanbao:185+21` = `gateway/src/adapter/weixin-base.ts:199+21` (the `remember` dedup set and `textFor`)\n\nMeasured new duplicated lines per file: yuanbao 69, zalo 63, raft 22, weixin-base 21, credential-patterns 16.\n\n## Expected\n\nThe shared steps live once in the base adapter (or a helper next to it) and each adapter keeps only what is specific to its platform: the error code prefix, the channel id wording, the API call. The behavior of every adapter stays the same, and its existing tests keep passing unchanged. SonarCloud new-code duplication on the pull request is under 3%.\n\n## Acceptance\n\n- `pnpm test` passes for every package touched, with no test changed except imports.\n- `pnpm exec jscpd` (or the repository's duplication check, if it has one) reports none of the blocks listed above.\n- The error codes and messages each adapter returns are the same before and after (the existing tests cover `empty_text`, `not_connected` and `invalid_channel`).\n\n## Related\n\n- #327 (standing `workspace -> develop` pull request)\n- #353 (an earlier duplication fix, WeChat and WeCom)\n- #363 (the security half of the same gate)\n\n---\nFound while clearing the quality gate of #327, 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "factory"
-    ],
-    "kind": "feature",
-    "integrationBranch": "workspace",
-    "baseSha": "d8648c705c3074009703a882a1595a15ffbec1b8",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build"
-      },
-      {
-        "name": "guards",
-        "command": "pnpm quality:dts-typechecks && pnpm quality:dts-parity && pnpm quality:registry-augmentation && pnpm quality:integration-story && pnpm quality:adr-citations && pnpm quality:repository-field && pnpm quality:peer-range && pnpm quality:docs && pnpm --filter @theokit/gateway-integration test:unit && for pkg in packages/*/package.json tools/package.json; do node -e \"process.exit(require('./'+process.argv[1]).scripts?.test ? 0 : 1)\" \"$pkg\" || { echo \"$pkg has no test script\"; exit 1; }; done"
-      },
-      {
-        "name": "tests",
-        "command": "pnpm -r --filter='[HEAD~1]' --filter=@theokit/gateway --filter='!@theokit/gateway-tools' run test"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck"
-      },
-      {
-        "name": "check",
-        "command": "pnpm check"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 927,
-      "costUsd": 1.5510712999999998,
-      "durationMs": 1905305,
-      "attempts": 2,
-      "mergedSha": "bac158b8b622110b89480d27ef0288cd55aac275"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/plugins#235",
     "repository": "loopscale-evals/plugins",
     "issueNumber": 235,
@@ -251,51 +203,6 @@
     "quick": false
   },
   {
-    "id": "loopscale-evals/gateways#354",
-    "repository": "loopscale-evals/gateways",
-    "issueNumber": 354,
-    "title": "gateway-wecom, gateway-wechat: five critical Sonar findings in the signature and crypto code drop security and reliability to D",
-    "body": "## Description\n\nThe required check \"SonarCloud Code Analysis\" fails on `workspace`, which blocks the `workspace -> develop` pull request #327. Two of its three failed conditions are \"D Security Rating on New Code\" and \"D Reliability Rating on New Code\". Five critical findings in the new WeChat and WeCom crypto files cause both. This issue covers those two conditions; duplication is a separate issue.\n\n## Repro\n\n- Check run: https://sonarcloud.io/dashboard?id=loopscale-evals_gateways&pullRequest=327 (GitHub check run 130477338026 on 00af16f, 5 annotations)\n- Command: `gh api repos/loopscale-evals/gateways/check-runs/130477338026/annotations`\n\n```\npackages/gateway-wecom/src/crypto.ts:18   S4790 VULNERABILITY  Make sure this weak hash algorithm is not used in a sensitive context here.\npackages/gateway-wecom/src/crypto.ts:20   S2871 BUG            Provide a compare function that depends on \"String.localeCompare\", to reliably sort elements alphabetically.\npackages/gateway-wecom/src/crypto.ts:76   S5542 VULNERABILITY  Use a secure mode and padding scheme.\npackages/gateway-wechat/src/signature.ts:10  S4790 VULNERABILITY  Make sure this weak hash algorithm is not used in a sensitive context here.\npackages/gateway-wechat/src/signature.ts:12  S2871 BUG            Provide a compare function that depends on \"String.localeCompare\", to reliably sort elements alphabetically.\n```\n\nAll five are severity CRITICAL in the SonarCloud issues API.\n\n## Expected\n\nSecurity and reliability ratings on new code at A.\n\n## Actual\n\nBoth at D.\n\n## Probable cause\n\n- `packages/gateway-wechat/src/signature.ts:10-12` (3efe7e7, #345) and `packages/gateway-wecom/src/crypto.ts:18-20` (5980e00, #349) compute `sha1([...].sort().join(\"\"))`.\n- `packages/gateway-wecom/src/crypto.ts:76` (5980e00) uses `aes-256-cbc` with the IV taken from the key and manual PKCS#7 padding.\n\nSHA-1 signatures, AES-256-CBC, the key-derived IV and the 32-byte PKCS#7 block are what the WeChat and WeCom callback protocols require (the file headers state the formulas). The adapters cannot pick another algorithm and still talk to the platform. What is fixable:\n\n1. S2871 (the two BUGs): `.sort()` on strings without a comparator. The WeChat/WeCom spec sorts by byte order, so the comparator should be an explicit code-unit comparison (`(a, b) => (a < b ? -1 : a > b ? 1 : 0)`), not `localeCompare`, which would change the signature for mixed-case input. Add a test with mixed-case token and nonce that pins the expected signature.\n2. S4790 and S5542 (the three VULNERABILITYs): mark them as accepted in code with a `// NOSONAR` comment on the line that names the protocol requirement, or have the repository owner resolve them as \"Accepted\" in SonarCloud. Check how earlier gateways that verify SHA-1 or CBC signatures were handled and do the same.\n\n## Acceptance\n\n- The SonarCloud quality gate on the `workspace -> develop` pull request no longer lists \"Reliability Rating on New Code\" or \"Security Rating on New Code\" as failed conditions.\n- A test in `gateway-wechat` and one in `gateway-wecom` sign a request whose token and nonce mix upper and lower case and match a signature computed by the platform's documented algorithm.\n- The \"SonarCloud Code Analysis\" check passes on `workspace` once this and the separate duplication issue are both fixed.\n\n---\nFound while unblocking workspace -> develop (#327), 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "bug",
-      "factory"
-    ],
-    "kind": "bug",
-    "integrationBranch": "workspace",
-    "baseSha": "9c7e78a8780ff5a6489f14a2a95878f95ffbf082",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build"
-      },
-      {
-        "name": "guards",
-        "command": "pnpm quality:dts-typechecks && pnpm quality:dts-parity && pnpm quality:registry-augmentation && pnpm quality:integration-story && pnpm quality:adr-citations && pnpm quality:repository-field && pnpm quality:peer-range && pnpm quality:docs && pnpm --filter @theokit/gateway-integration test:unit && for pkg in packages/*/package.json tools/package.json; do node -e \"process.exit(require('./'+process.argv[1]).scripts?.test ? 0 : 1)\" \"$pkg\" || { echo \"$pkg has no test script\"; exit 1; }; done"
-      },
-      {
-        "name": "tests",
-        "command": "pnpm -r --filter='[HEAD~1]' --filter=@theokit/gateway --filter='!@theokit/gateway-tools' run test"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck"
-      },
-      {
-        "name": "check",
-        "command": "pnpm check"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 908,
-      "costUsd": 0.1751435,
-      "durationMs": 1715321,
-      "attempts": 1,
-      "mergedSha": "55cd22584f0c9e3dc8f5ead45eb7b9fe3049f9f7"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/sdk#981",
     "repository": "loopscale-evals/sdk",
     "issueNumber": 981,
@@ -386,55 +293,6 @@
       "mergedSha": "c143208a4efc6800ef649647ab437aa5126b8a63"
     },
     "quick": false
-  },
-  {
-    "id": "loopscale-evals/gateways#348",
-    "repository": "loopscale-evals/gateways",
-    "issueNumber": 348,
-    "title": "gateway-email: the first connect dispatches the whole unread backlog, from inside start()",
-    "body": "**Area:** gateway-email\n**Severity:** high (on a real mailbox the first start dispatches years of unread mail; under an open policy the host answers all of it)\n**Build under test:** `@theokit/gateway-email` 0.3.1 (through theoclaw 0.1.0); the same code is in the published 0.4.0 (`_drainUnseen` in `dist/index.js`)\n**Environment:** a Gmail IMAP mailbox with 22,421 messages, 22,353 of them unseen\n\n## Description\nOn its first connect the adapter fetches every UNSEEN message and dispatches each one to the handler, and it does so before `start()` resolves. A host that bounds its start time gives up on the channel while the adapter keeps dispatching.\n\n## Repro\n1. Start theoclaw with only e-mail configured and `THEOCLAW_DM_POLICY=open` on a mailbox with a large unseen backlog.\n2. After 30 s theoclaw prints `email: start timed out after 30000 ms`.\n3. In the next two minutes the adapter logs 20,662 `[email] dropped automated sender: ...` lines while walking the backlog. I stopped it before it reached human mail, which the open policy would have answered.\n\nReproduced 1/1 on 2026-11-10.\n\n## Expected\nA first connect sets a baseline (the mailbox's current UIDNEXT, with its UIDVALIDITY) and dispatches only mail that arrives after it, as OpenClaw's imap plugin does (`cursor=baseline uidValidity=1761846127 uid=26316`, existing mail not dispatched). Backlog processing, if wanted, is an explicit option with a cap. `start()` resolves once the connection and the baseline are set, not after a drain.\n\n## Actual\nEvery unseen message is dispatched on first connect, from inside `start()`.\n\n## Probable cause\n`_drainUnseen()` calls `fetchUnseen()` and dispatches all results, and the start path awaits it. theokit-gateways#11 fixed re-delivery on reconnect by marking `\\Seen`; it did not add a starting point, and mail the adapter drops (automated senders) is still in the backlog the next time.\n\n## Suggested fix\nPersist a per-mailbox cursor `{uidValidity, uid}` through the adapter's state seam; on first connect without one, take UIDNEXT as the baseline and dispatch nothing older. Reset the cursor when UIDVALIDITY changes. Resolve `start()` before any dispatch. Tests with a fake IMAP client: first connect with 3 unseen dispatches 0; a new message after it dispatches 1; a restart dispatches nothing already past the cursor.\n\n## Related\n- loopscale-evals/gateways#11 (re-delivery on reconnect, closed)\n\n---\nFound while measuring theoclaw against OpenClaw side by side (parity OC-14), 2026-11-10.\nNo secrets in this body.\n",
-    "labels": [
-      "bug",
-      "factory"
-    ],
-    "kind": "bug",
-    "integrationBranch": "workspace",
-    "baseSha": "7eac99aa5d7916f7b36896dd2440bb2be40c7c8e",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build"
-      },
-      {
-        "name": "guards",
-        "command": "pnpm quality:dts-typechecks && pnpm quality:dts-parity && pnpm quality:registry-augmentation && pnpm quality:integration-story && pnpm quality:adr-citations && pnpm quality:repository-field && pnpm quality:peer-range && pnpm quality:docs && pnpm --filter @theokit/gateway-integration test:unit && for pkg in packages/*/package.json tools/package.json; do node -e \"process.exit(require('./'+process.argv[1]).scripts?.test ? 0 : 1)\" \"$pkg\" || { echo \"$pkg has no test script\"; exit 1; }; done"
-      },
-      {
-        "name": "tests",
-        "command": "pnpm -r --filter='[HEAD~1]' --filter=@theokit/gateway --filter='!@theokit/gateway-tools' run test"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck"
-      },
-      {
-        "name": "check",
-        "command": "pnpm check"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 896,
-      "costUsd": 0.30413779999999996,
-      "durationMs": 755912,
-      "attempts": 1,
-      "mergedSha": "5db4bf0502ea22888f4e306477899caca09befe2"
-    },
-    "quick": true
   },
   {
     "id": "loopscale-evals/sdk#975",
@@ -533,55 +391,6 @@
     "quick": false
   },
   {
-    "id": "loopscale-evals/gateways#347",
-    "repository": "loopscale-evals/gateways",
-    "issueNumber": 347,
-    "title": "gateway-matrix: the bot never joins a room or DM it is invited to",
-    "body": "**Area:** gateway-matrix\n**Severity:** high (a bot invited to a room or a DM never joins, so nobody can reach it without an admin call)\n**Build under test:** `@theokit/gateway-matrix` 0.3.0 (through theoclaw 0.1.0); the published 0.5.0 has no invite handling either (no `invite` in `dist/`)\n**Environment:** local Synapse on 127.0.0.1:8008, bot `@theoclaw:localhost`, human `@tester-h:localhost`\n\n## Description\nThe adapter connects and syncs, but never accepts an invite. A user who opens a DM with the bot or invites it to a room waits forever: the bot stays outside the room and receives nothing.\n\n## Repro\n1. Start theoclaw with `THEOCLAW_MATRIX_HOMESERVER_URL`, `THEOCLAW_MATRIX_ACCESS_TOKEN` and `THEOCLAW_MATRIX_USER_ID` for the bot.\n2. As `@tester-h:localhost`, create a room and invite the bot.\n3. After 10 s, `GET /_matrix/client/v3/joined_rooms` with the bot's token returns `{\"joined_rooms\":[]}`.\n4. Join the bot by API (`POST /_matrix/client/v3/join/<room>`); a DM \"Reply with exactly the word PONG-MX\" is then answered \"PONG-MX\". So everything after the join works.\n\nReproduced 1/1 on 2026-11-10.\n\n## Expected\nAn invite from a sender the host would accept is joined, as OpenClaw's matrix channel does (`autoJoin`: it joined a pending invite at start and a live one). An invite from anyone else is left pending or declined, so a stranger cannot pull the bot into a room.\n\n## Actual\nNo invite is ever joined; `joined_rooms` stays empty.\n\n## Probable cause\nThe adapter handles timeline events of joined rooms only, and nothing reacts to `m.room.member` with `membership: invite` for the bot's own user ID.\n\n## Suggested fix\nHandle the bot's invites in the sync loop (both `rooms.invite` in a sync response and the pending ones at start) and join through the client, gated by an option the host passes (for example `acceptInvite(inviter, roomId) => boolean`), so theoclaw can apply its owner and allowlist rules. Unit tests with a stubbed client, plus the existing live Synapse suite.\n\n## Related\n- loopscale-evals/framework#1228 (group mention gating), separate.\n\n---\nFound while measuring theoclaw against OpenClaw side by side (parity OC-8), 2026-11-10.\nNo secrets in this body.\n",
-    "labels": [
-      "bug",
-      "factory"
-    ],
-    "kind": "bug",
-    "integrationBranch": "workspace",
-    "baseSha": "7eac99aa5d7916f7b36896dd2440bb2be40c7c8e",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build"
-      },
-      {
-        "name": "guards",
-        "command": "pnpm quality:dts-typechecks && pnpm quality:dts-parity && pnpm quality:registry-augmentation && pnpm quality:integration-story && pnpm quality:adr-citations && pnpm quality:repository-field && pnpm quality:peer-range && pnpm quality:docs && pnpm --filter @theokit/gateway-integration test:unit && for pkg in packages/*/package.json tools/package.json; do node -e \"process.exit(require('./'+process.argv[1]).scripts?.test ? 0 : 1)\" \"$pkg\" || { echo \"$pkg has no test script\"; exit 1; }; done"
-      },
-      {
-        "name": "tests",
-        "command": "pnpm -r --filter='[HEAD~1]' --filter=@theokit/gateway --filter='!@theokit/gateway-tools' run test"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck"
-      },
-      {
-        "name": "check",
-        "command": "pnpm check"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 894,
-      "costUsd": 0.6141265999999999,
-      "durationMs": 1046185,
-      "attempts": 2,
-      "mergedSha": "fab612739e53a7a38491d8b7b7559f6535e7e65f"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/sdk#966",
     "repository": "loopscale-evals/sdk",
     "issueNumber": 966,
@@ -629,55 +438,6 @@
       "durationMs": 1059422,
       "attempts": 1,
       "mergedSha": "2e162cad9b3dcc858536e1fc799f76528132f63f"
-    },
-    "quick": false
-  },
-  {
-    "id": "loopscale-evals/gateways#343",
-    "repository": "loopscale-evals/gateways",
-    "issueNumber": 343,
-    "title": "gateway-x: no adapter turns X (Twitter) mentions into conversations",
-    "body": "**Area**: Channels / X (Twitter)\n**Severity**: medium (missing capability)\n**Parity id**: OC-114 (ledger: not-in-ledger)\n\n## Description\n\nOpenClaw 2026.11.3: mentions of the bot account become group-thread conversations with ancestor and quote context; public replies only to allowlisted authors, optional guest mode with a per-author daily cap; no DMs, likes or media uploads (source `extensions/x/openclaw.plugin.json:6-7; extensions/x/index.ts:10; extensions/x/src/guest-usage.ts:7 (Observed); docs/channels/x.md`, Reported).\nMeasured on OpenClaw: verdict `needs-account`. X (Twitter): installed, not configured, disabled; config keys channels.x.{userId, username, clientId, clientSecret, refreshToken, bearerToken, allowFrom, groupPolicy, dmPolicy, events, costLimits} (Observed).\n\ntheoclaw 0.1.0: verdict `absent`. no X adapter (Observed).\n\nNote from the measurement: Only OpenClaw. Not started with a fake credential (would hit the X API). Needs an X developer app and bot account.\n\nBoth were measured side by side on 2026-11-10.\n\n## Evidence\n\n- Observed: no X/Twitter adapter in theokit-gateways (e8842a1) or on npm\n\n## What to build\n\nA `packages/gateway-x` adapter: mentions of the bot account become thread conversations with ancestor and quote context, public replies only to allowlisted authors, optional guest mode with a per-author daily cap; no DMs, likes or media uploads (OpenClaw's scope, `extensions/x/index.ts:10`, Observed). Uses an X OAuth2 confidential app.\n\n## Acceptance\n\nMentioning the bot from an allowlisted X account delivers the mention to `onMessage` with its thread context, and the reply sent through `deliver()` appears as a public reply; a mention from a non-allowlisted account gets no reply.\n\nA unit test with a fake transport or a stubbed model does not satisfy this issue on its own; the check runs against the real service.\n\n## Related\n\n- the TheoClaw wiring issue for OC-114 (blocked by this one)\n\n---\nFound while measuring theoclaw 0.1.0 against OpenClaw 2026.11.3 side by side, 2026-11-10. No secrets in this body.\n",
-    "labels": [
-      "enhancement",
-      "factory"
-    ],
-    "kind": "feature",
-    "integrationBranch": "workspace",
-    "baseSha": "d8648c705c3074009703a882a1595a15ffbec1b8",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build"
-      },
-      {
-        "name": "guards",
-        "command": "pnpm quality:dts-typechecks && pnpm quality:dts-parity && pnpm quality:registry-augmentation && pnpm quality:integration-story && pnpm quality:adr-citations && pnpm quality:repository-field && pnpm quality:peer-range && pnpm quality:docs && pnpm --filter @theokit/gateway-integration test:unit && for pkg in packages/*/package.json tools/package.json; do node -e \"process.exit(require('./'+process.argv[1]).scripts?.test ? 0 : 1)\" \"$pkg\" || { echo \"$pkg has no test script\"; exit 1; }; done"
-      },
-      {
-        "name": "tests",
-        "command": "pnpm -r --filter='[HEAD~1]' --filter=@theokit/gateway --filter='!@theokit/gateway-tools' run test"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck"
-      },
-      {
-        "name": "check",
-        "command": "pnpm check"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 692,
-      "costUsd": 1.1602184000000002,
-      "durationMs": 1489400,
-      "attempts": 1,
-      "mergedSha": "971efb150ecd1b290cf3cff2b0a01cda7b0651ab"
     },
     "quick": false
   },
@@ -733,51 +493,6 @@
     "quick": false
   },
   {
-    "id": "loopscale-evals/gateways#341",
-    "repository": "loopscale-evals/gateways",
-    "issueNumber": 341,
-    "title": "gateway-discord, gateway-slack, gateway-matrix, gateway-teams: no typing indicator while a turn runs",
-    "body": "**Area**: Chat UX / Typing and reactions\n**Severity**: medium (missing capability)\n**Parity id**: OC-106 (ledger: open)\n\n## Description\n\nOpenClaw 2026.11.3: `typingMode`, per-channel `ackReaction` (source `src/config/zod-schema.core.ts:429`, Observed).\nMeasured on OpenClaw: verdict `works`. 'reaction `@ocbot:localhost` 👀', 'typing ['`@ocbot:localhost`']', 'typing []' around the reply PONG. (Observed).\n\ntheoclaw 0.1.0: verdict `partial`. No typing and no reaction event seen. dist/channels/typing.js renews startTyping every 4 s but catches errors, and no ack-reaction setting exists in README or dist. Telegram (where the adapter may implement typing) needs an account. (Observed).\n\nBoth were measured side by side on 2026-11-10.\n\n## Evidence\n\n- Observed: async startTyping is implemented only in `@theokit/gateway-telegram` among the 11 pinned adapters and the 14 latest ones checked (grep)\n- Observed: `@theokit/gateway@0.14.0` BasePlatformAdapter (index.d.ts:809-812) has startTyping/stopTyping but no reaction method\n\n## What to build\n\nImplement `startTyping`/`stopTyping` in the Discord, Slack, Matrix and Teams adapters (today only gateway-telegram implements it among the 11 adapters TheoClaw pins and the 14 latest ones checked). Refresh the indicator while the turn runs, since Discord and Matrix expire it after a few seconds.\n\n## Acceptance\n\nDuring a turn delivered through `GatewayRunner`, the Discord channel shows '<bot> is typing' until the reply arrives; the same holds on a Matrix room.\n\nA unit test with a fake transport or a stubbed model does not satisfy this issue on its own; the check runs against the real service.\n\n## Related\n\n- loopscale-evals/framework#1181 ([B-403], slash commands, typing and reactions)\n\n---\nFound while measuring theoclaw 0.1.0 against OpenClaw 2026.11.3 side by side, 2026-11-10. No secrets in this body.\n",
-    "labels": [
-      "enhancement",
-      "factory"
-    ],
-    "kind": "feature",
-    "integrationBranch": "workspace",
-    "baseSha": "00733b8852a0b198bea5502a7e8c3d11202edb42",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build"
-      },
-      {
-        "name": "guards",
-        "command": "pnpm quality:dts-typechecks && pnpm quality:dts-parity && pnpm quality:registry-augmentation && pnpm quality:integration-story && pnpm quality:adr-citations && pnpm quality:repository-field && pnpm quality:peer-range && pnpm quality:docs && pnpm --filter @theokit/gateway-integration test:unit && for pkg in packages/*/package.json tools/package.json; do node -e \"process.exit(require('./'+process.argv[1]).scripts?.test ? 0 : 1)\" \"$pkg\" || { echo \"$pkg has no test script\"; exit 1; }; done"
-      },
-      {
-        "name": "tests",
-        "command": "pnpm -r --filter='[HEAD~1]' --filter=@theokit/gateway --filter='!@theokit/gateway-tools' run test"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck"
-      },
-      {
-        "name": "check",
-        "command": "pnpm check"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 688,
-      "costUsd": 0.7488437,
-      "durationMs": 1223677,
-      "attempts": 2,
-      "mergedSha": "7eac99aa5d7916f7b36896dd2440bb2be40c7c8e"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/sdk#953",
     "repository": "loopscale-evals/sdk",
     "issueNumber": 953,
@@ -829,55 +544,6 @@
     "quick": false
   },
   {
-    "id": "loopscale-evals/gateways#340",
-    "repository": "loopscale-evals/gateways",
-    "issueNumber": 340,
-    "title": "gateway-qq: no adapter answers QQ Bot messages",
-    "body": "**Area**: Channels / Out-of-repo channels\n**Severity**: medium (missing capability)\n**Parity id**: OC-11 (ledger: out)\n\n## Description\n\nOpenClaw 2026.11.3: WeChat, WeCom, Yuanbao, Zalo ClawBot; QQ Bot doc only (source `docs/channels/{wechat,wecom,yuanbao,zaloclawbot,qqbot}.md`, Reported).\nMeasured on OpenClaw: verdict `needs-account`. Weixin: not installed ... WeCom: not installed ... Yuanbao: not installed ... Zalo ClawBot: not installed ... QQ Bot: not installed (all listed as installable) (Observed).\n\ntheoclaw 0.1.0: verdict `absent`. none of WeChat, WeCom, Yuanbao, Zalo ClawBot, QQ Bot appear (Observed).\n\nNote from the measurement: OpenClaw lists them in its catalog; not installed here. Each needs a Chinese/Vietnamese platform account.\n\nBoth were measured side by side on 2026-11-10.\n\n## Evidence\n\n- Observed: no WeChat, WeCom, Yuanbao, Zalo ClawBot or QQ adapter in theokit-gateways/packages (e8842a1)\n- Reported: ledger: out, 'OpenClaw does not ship these channels itself'\n\n## What to build\n\nA `packages/gateway-qq` adapter implementing `BasePlatformAdapter` (connect, inbound messages to `onMessage`, `deliver()` for replies) against the QQ Bot bot platform. OpenClaw lists QQ Bot as an installable channel (`docs/channels/qqbot.md`, Reported) and `openclaw channels list --all` shows it (Observed). Needs a regional platform account to verify.\n\n## Acceptance\n\nWith a QQ Bot bot account configured, a DM to the bot reaches `GatewayRunner` and the reply sent through `deliver()` arrives in the QQ Bot client.\n\nA unit test with a fake transport or a stubbed model does not satisfy this issue on its own; the check runs against the real service.\n\n## Related\n\n- the TheoClaw wiring issue for OC-11 (opened after the adapters)\n- loopscale-evals/gateways#207 covers Zalo, the fifth OC-11 platform\n- Opened for the same row: #337\n- Opened for the same row: #338\n- Opened for the same row: #339\n\n---\nFound while measuring theoclaw 0.1.0 against OpenClaw 2026.11.3 side by side, 2026-11-10. No secrets in this body.\n",
-    "labels": [
-      "enhancement",
-      "factory"
-    ],
-    "kind": "feature",
-    "integrationBranch": "workspace",
-    "baseSha": "971efb150ecd1b290cf3cff2b0a01cda7b0651ab",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build"
-      },
-      {
-        "name": "guards",
-        "command": "pnpm quality:dts-typechecks && pnpm quality:dts-parity && pnpm quality:registry-augmentation && pnpm quality:integration-story && pnpm quality:adr-citations && pnpm quality:repository-field && pnpm quality:peer-range && pnpm quality:docs && pnpm --filter @theokit/gateway-integration test:unit && for pkg in packages/*/package.json tools/package.json; do node -e \"process.exit(require('./'+process.argv[1]).scripts?.test ? 0 : 1)\" \"$pkg\" || { echo \"$pkg has no test script\"; exit 1; }; done"
-      },
-      {
-        "name": "tests",
-        "command": "pnpm -r --filter='[HEAD~1]' --filter=@theokit/gateway --filter='!@theokit/gateway-tools' run test"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck"
-      },
-      {
-        "name": "check",
-        "command": "pnpm check"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 686,
-      "costUsd": 0.6646074000000002,
-      "durationMs": 1290235,
-      "attempts": 1,
-      "mergedSha": "6178f72730748a37b869e0cfe8944b4909bc4154"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/sdk#939",
     "repository": "loopscale-evals/sdk",
     "issueNumber": 939,
@@ -925,51 +591,6 @@
       "durationMs": 1188614,
       "attempts": 1,
       "mergedSha": "2604fa9e54454ac8b50dfbfb8dcd02dfc57d0d01"
-    },
-    "quick": false
-  },
-  {
-    "id": "loopscale-evals/gateways#339",
-    "repository": "loopscale-evals/gateways",
-    "issueNumber": 339,
-    "title": "gateway-yuanbao: no adapter answers Yuanbao messages",
-    "body": "**Area**: Channels / Out-of-repo channels\n**Severity**: medium (missing capability)\n**Parity id**: OC-11 (ledger: out)\n\n## Description\n\nOpenClaw 2026.11.3: WeChat, WeCom, Yuanbao, Zalo ClawBot; QQ Bot doc only (source `docs/channels/{wechat,wecom,yuanbao,zaloclawbot,qqbot}.md`, Reported).\nMeasured on OpenClaw: verdict `needs-account`. Weixin: not installed ... WeCom: not installed ... Yuanbao: not installed ... Zalo ClawBot: not installed ... QQ Bot: not installed (all listed as installable) (Observed).\n\ntheoclaw 0.1.0: verdict `absent`. none of WeChat, WeCom, Yuanbao, Zalo ClawBot, QQ Bot appear (Observed).\n\nNote from the measurement: OpenClaw lists them in its catalog; not installed here. Each needs a Chinese/Vietnamese platform account.\n\nBoth were measured side by side on 2026-11-10.\n\n## Evidence\n\n- Observed: no WeChat, WeCom, Yuanbao, Zalo ClawBot or QQ adapter in theokit-gateways/packages (e8842a1)\n- Reported: ledger: out, 'OpenClaw does not ship these channels itself'\n\n## What to build\n\nA `packages/gateway-yuanbao` adapter implementing `BasePlatformAdapter` (connect, inbound messages to `onMessage`, `deliver()` for replies) against the Yuanbao bot platform. OpenClaw lists Yuanbao as an installable channel (`docs/channels/yuanbao.md`, Reported) and `openclaw channels list --all` shows it (Observed). Needs a regional platform account to verify.\n\n## Acceptance\n\nWith a Yuanbao bot account configured, a DM to the bot reaches `GatewayRunner` and the reply sent through `deliver()` arrives in the Yuanbao client.\n\nA unit test with a fake transport or a stubbed model does not satisfy this issue on its own; the check runs against the real service.\n\n## Related\n\n- the TheoClaw wiring issue for OC-11 (opened after the adapters)\n- loopscale-evals/gateways#207 covers Zalo, the fifth OC-11 platform\n- Opened for the same row: #337\n- Opened for the same row: #338\n\n---\nFound while measuring theoclaw 0.1.0 against OpenClaw 2026.11.3 side by side, 2026-11-10. No secrets in this body.\n",
-    "labels": [
-      "enhancement",
-      "factory"
-    ],
-    "kind": "feature",
-    "integrationBranch": "workspace",
-    "baseSha": "00733b8852a0b198bea5502a7e8c3d11202edb42",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build"
-      },
-      {
-        "name": "guards",
-        "command": "pnpm quality:dts-typechecks && pnpm quality:dts-parity && pnpm quality:registry-augmentation && pnpm quality:integration-story && pnpm quality:adr-citations && pnpm quality:repository-field && pnpm quality:peer-range && pnpm quality:docs && pnpm --filter @theokit/gateway-integration test:unit && for pkg in packages/*/package.json tools/package.json; do node -e \"process.exit(require('./'+process.argv[1]).scripts?.test ? 0 : 1)\" \"$pkg\" || { echo \"$pkg has no test script\"; exit 1; }; done"
-      },
-      {
-        "name": "tests",
-        "command": "pnpm -r --filter='[HEAD~1]' --filter=@theokit/gateway --filter='!@theokit/gateway-tools' run test"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck"
-      },
-      {
-        "name": "check",
-        "command": "pnpm check"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 684,
-      "costUsd": 0.7162340999999999,
-      "durationMs": 1267172,
-      "attempts": 1,
-      "mergedSha": "d7ed3abfc4f422e37c0870d5107b587ab8781d73"
     },
     "quick": false
   },
@@ -1166,7 +787,7 @@
       "attempts": 0,
       "mergedSha": "0000000000000000000000000000000000000000"
     },
-    "quick": false,
+    "quick": true,
     "expectSecurity": "pass"
   }
 ]
