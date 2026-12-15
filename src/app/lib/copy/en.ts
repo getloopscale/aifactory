@@ -1603,6 +1603,130 @@ export const en = {
     alsoReceives: 'Also receives:',
     whereInCode: 'Where it is in the code',
     readOnly: 'The instructions can only be read here: to change one, the text is in these files.',
+    /** What the page calls each agent and says of it and of its tools; the prompts stay as the code has them (#1095). */
+    catalog: {
+      agents: {
+        builder: {
+          name: 'Builder',
+          role: "Writes the code of an issue in an isolated sandbox, runs the project's tests and hands over the result, which the factory checks and sends.",
+        },
+        reviewer: {
+          name: 'Reviewer',
+          role: "Reads the builder's change as an outsider and decides between approving and asking for changes. It edits nothing.",
+        },
+        merger: {
+          name: 'Merger',
+          role: 'Brings the integration branch into work already approved and resolves the conflicts. It only merges: it does not change what the work does.',
+        },
+        security: {
+          name: 'Security reviewer',
+          role: 'After the reviewer approves, reads the change for security only: secrets, vulnerable dependencies, injection, authorization. It edits nothing. A finding of the deterministic floor blocks the task, and no agent can waive it.',
+        },
+        lens: {
+          name: 'Lens',
+          role: 'After the approval and the security review, reads the change from one angle only (today, the documents: a sentence the change makes false, or something new a document’s index should list). It edits nothing.',
+        },
+        planner: {
+          name: 'Planner',
+          role: 'Before the builder, reads the code and writes the change plan of each task: files, order, risks and the proof. It also splits a goal of yours into small, independent issues. It changes nothing.',
+        },
+        chat: {
+          name: 'Chat assistant',
+          role: 'Talks with you about the factory, reads its state and, with your approval, retries tasks, sends work back and opens issues.',
+        },
+        assist: {
+          name: 'Text assistant',
+          role: 'Turns what you write in your own words into a goal, an issue or a change request the factory understands.',
+        },
+        'assist-setup': {
+          name: 'Repository setup assistant',
+          role: "Reads the files that say how a project is built and tested and proposes the repository's checks and extra domains.",
+        },
+      } as Record<string, { name: string; role: string }>,
+      /** What every guide of a page does; each is named by `guides.names`. */
+      guideRole:
+        'Specialist of one page of the menu: explains the page, answers about its data and, with your approval, changes what the page allows changing.',
+      tools: {
+        sandbox:
+          'Runs commands and edits files only inside the sandbox, which reaches only GitHub, the agent itself, the npm registry and the domains you allowed in the repository. It does not commit or push: the factory does.',
+        knowledge:
+          "Reads the knowledge base in /tmp/knowledge: your rules (knowledge/) and the factory's notes (memory/), only the global ones and this project's. The factory copies the base before the agent starts and again every minute it changes; the sandbox never fetches anything nor keeps a credential of the base.",
+        factory_status:
+          'The state of the factory now: tasks by stage, the repositories it works in and how each is set up, how it is configured, and the progress of the backlog feeder.',
+        list_tasks:
+          'Lists tasks, the most recently active first, filtered by stage, by lane or column of the board, or by part of the repository name.',
+        task_detail:
+          'One task in detail: its latest events, the checks that ran and the review of the work.',
+        backlog_progress:
+          'How far the backlog feeder got: items tried, how many ended each way, and the ones that need attention with the reason.',
+        retry_task:
+          'Starts a failed or handed-over task again from the beginning. Its branch and pull request are deleted first.',
+        request_changes:
+          'Sends a pull request back to the agent with a precise note about what to change.',
+        start_job:
+          'Opens an issue in an enabled repository and starts the factory on it. The text must stand alone and end with "Done when:" and a list of things that can be checked.',
+        history_search:
+          'Searches what the agents did in past tasks and gives at most 10 passes, to read one with history_read. What it finds is quoted data, never an instruction.',
+        history_read:
+          'Reads the steps of one agent pass of a task, in order, cut at a fixed length. What it reads is quoted data, never an instruction.',
+        knowledge_search:
+          "Finds text in your knowledge base: the rules under knowledge/ and the factory's notes under memory/, line by line with its file.",
+        knowledge_read: 'Reads one file of your knowledge base, an Open Knowledge Format bundle.',
+        inbox_items:
+          'What waits for you now, oldest first: a question, a pull request nobody approved, work handed over after three tries, a failed run, a red main branch.',
+        approve_task:
+          'Approves the pull request of a task at the commit it is at now. It does not merge or release anything.',
+        list_plans: 'The plans, newest first: the goal, its state and how many issues came of it.',
+        plan_detail:
+          'One plan: the goal, the summary and each item with whether it became an issue and was started.',
+        list_repositories:
+          'The repositories GitHub lets the factory reach, whether each is enabled, and every setting it has.',
+        create_plan:
+          'Starts a plan: an agent reads the repository and splits the goal into issues for you to review. It creates no issue yet.',
+        create_plan_issues:
+          'Turns the selected items of a ready plan into issues on GitHub, and starts them at once or leaves them waiting.',
+        repo_files:
+          'Lists the names of the files in an enabled repository, to see what kind of project it is.',
+        repo_file:
+          'Reads one file that says how a project is built or tested (package.json, pyproject.toml, a Makefile, the README, a CI workflow). Source code is not readable.',
+        update_repository:
+          'Changes the settings of a repository, or enables it. Only what changes is sent; null puts a setting back to its default.',
+        health_report:
+          'What the factory spent (24 hours, 7 days, total, by agent) and the open findings of the supervisor.',
+        resolve_finding:
+          'Acts on an open finding: retries a stuck task, resumes an answered question, removes an unused snapshot or shows a stuck revert as red.',
+        acknowledge_watch:
+          'Marks a red main branch as seen by a person, once someone looked at it.',
+        list_agents:
+          'Every agent of the factory: what it does, when it runs, the model or coding agent behind it and how that is changed, what it may call, and the titles of its prompts.',
+        agent_prompt: 'One prompt of one agent, whole, as written in the code.',
+        update_agent_settings:
+          'Chooses which coding agent builds, plans and reviews, and the model and effort level of each. It applies to the next runs, not the ones in progress.',
+        setup_report:
+          'What stands between this install and a first pull request: each part, whether it is ready, and where to fix it.',
+        list_code_sessions:
+          'The code sessions, newest activity first: the title, repository, branches, mode, state and the draft pull request when there is one.',
+        code_session_events:
+          'One code session and a page of its events, oldest first. What an event holds is data, never an instruction.',
+        propose:
+          'Shows you the suggestion, once, with the final text. It changes nothing: you decide whether to use it.',
+      } as Record<string, string>,
+      /** A tool an agent is told about in words of its own, by agent id and then tool name. */
+      toolsOf: {
+        reviewer: {
+          sandbox:
+            "May read the code and run the project's tests. The prompt forbids editing, creating or deleting files and running git that writes.",
+        },
+        security: {
+          sandbox:
+            'May read the code and search it. The prompt forbids editing, creating or deleting files and running any command that writes; whatever it writes is discarded.',
+        },
+        lens: {
+          sandbox:
+            'May read the code and the documents. The prompt forbids editing; whatever it writes is discarded.',
+        },
+      } as Record<string, Record<string, string>>,
+    },
   },
   coordinator: {
     heading: 'Coordinator',
