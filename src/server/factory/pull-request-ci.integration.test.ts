@@ -5,11 +5,11 @@ import { eq } from 'drizzle-orm'
 
 import { getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
-import { ingress, pullRequestCi, task } from '../db/schema'
+import { ingress, pullRequestCi, repository, task } from '../db/schema'
 import type { GithubApp } from '../github/app'
 import { FakeGithub } from '../../test/fake-github'
 
-import { refreshPullRequestCi } from './pull-request-ci'
+import { refreshPullRequestCi, TOKEN_COOLDOWN_MS } from './pull-request-ci'
 
 beforeAll(async () => {
   getStorageManager().configure(storageFromUrl(readDatabaseUrl()))
@@ -37,7 +37,7 @@ const pull = (headSha: string, over: { state?: 'open' | 'closed'; merged?: boole
   })
 
 let issues = 0
-async function seed(stage: string = 'done') {
+async function seed(stage: string = 'done', repo = 'paulo/app', url = PR_URL) {
   const db = getDb()
   const [i] = await db
     .insert(ingress)
@@ -54,12 +54,12 @@ async function seed(stage: string = 'done') {
     .insert(task)
     .values({
       ingressId: i.id,
-      repository: 'paulo/app',
+      repository: repo,
       issueNumber: 7 + ++issues,
       issueTitle: 'Add truncate',
       stage: stage as never,
       headSha: 'aaa',
-      pullRequestUrl: PR_URL,
+      pullRequestUrl: url,
     })
     .returning({ id: task.id })
   return t.id
@@ -67,13 +67,20 @@ async function seed(stage: string = 'done') {
 
 const stored = async (id: number) =>
   (await getDb().select().from(pullRequestCi).where(eq(pullRequestCi.taskId, id)))[0]
-const refresh = (now: Date = new Date()) =>
-  refreshPullRequestCi({ db: getDb(), github, api, now: () => now })
+const refresh = (now: Date = new Date(), app: GithubApp = github) =>
+  refreshPullRequestCi({ db: getDb(), github: app, api, now: () => now })
 
 beforeEach(async () => {
   await getPool().query(
-    'truncate table pull_request_ci, stage_event, task, ingress, repository restart identity cascade',
+    'truncate table pull_request_ci, pull_request_ci_attempt, pull_request_ci_cooldown, stage_event, task, ingress, repository restart identity cascade',
   )
+  await getDb()
+    .insert(repository)
+    .values([
+      { fullName: 'paulo/app', enabled: true },
+      { fullName: 'paulo/gone', enabled: true },
+      { fullName: 'paulo/off', enabled: false },
+    ])
   api = new FakeGithub()
 })
 
@@ -118,5 +125,49 @@ describe('refreshPullRequestCi', () => {
     const result = await refresh()
     expect(result.errors).toHaveLength(1)
     expect(await stored(other)).toBeUndefined()
+  })
+
+  it('reaches a readable task behind 41 whose read fails within two passes', async () => {
+    for (let n = 1; n <= 41; n++)
+      await seed('done', 'paulo/app', `https://github.com/paulo/app/pull/${100 + n}`)
+    const id = await seed()
+    pull('aaa')
+    const first = await refresh(new Date('2026-12-15T10:00:00Z'))
+    expect(first.read).toBe(0)
+    await refresh(new Date('2026-12-15T10:02:00Z'))
+    expect((await stored(id)).headSha).toBe('aaa')
+  })
+
+  it('never reads a task of a disabled or unknown repository', async () => {
+    await seed('done', 'paulo/off')
+    await seed('done', 'stranger/app')
+    const asked: string[] = []
+    const app = {
+      installationToken: async (name: string) => {
+        asked.push(name)
+        return { token: 't', expiresAt: new Date() }
+      },
+    } as unknown as GithubApp
+    expect(await refresh(new Date(), app)).toEqual({ read: 0, errors: [] })
+    expect(asked).toEqual([])
+  })
+
+  it('asks a repository whose token was refused once a pass, then not until its cooldown ends', async () => {
+    await seed('done', 'paulo/gone')
+    await seed('done', 'paulo/gone')
+    const asked: string[] = []
+    const app = {
+      installationToken: async (name: string) => {
+        asked.push(name)
+        throw new Error(`the GitHub App is not installed on ${name}`)
+      },
+    } as unknown as GithubApp
+    const start = Date.parse('2026-12-15T10:00:00Z')
+    await refresh(new Date(start), app)
+    expect(asked).toEqual(['paulo/gone'])
+    await refresh(new Date(start + TOKEN_COOLDOWN_MS - 1), app)
+    expect(asked).toEqual(['paulo/gone'])
+    await refresh(new Date(start + TOKEN_COOLDOWN_MS), app)
+    expect(asked).toEqual(['paulo/gone', 'paulo/gone'])
   })
 })
