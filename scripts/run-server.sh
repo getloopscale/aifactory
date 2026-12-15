@@ -24,6 +24,11 @@ if ! node scripts/deploy-db.mjs startup; then
   exit 1
 fi
 [ -f .loopzero/manifest.json ] || pnpm build
+# A process with no GitHub App (a staging, a preview) says so here, once; the crons that need it skip their passes
+# and say it once more, not on every pass (#1143).
+if [ -z "${GITHUB_APP_ID:-}" ] || [ -z "${GITHUB_APP_PRIVATE_KEY_PATH:-}" ]; then
+  echo "no GitHub App is configured (GITHUB_APP_ID or GITHUB_APP_PRIVATE_KEY_PATH is not set): the crons that ask GitHub skip their passes" >&2
+fi
 # loopzero itself becomes the service's main process, so a stop's SIGTERM reaches it with no wrapper between
 # (KillMode=mixed signals only the main process). Its shim execs node.
 exec node_modules/.bin/loopzero start

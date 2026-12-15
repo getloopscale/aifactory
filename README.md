@@ -82,6 +82,11 @@ Portuguese.
 | `GET /api/health` | 200 whenever the process is up                                      |
 | `GET /api/ready`  | 200 when Postgres answers, 503 when it does not (reason in the log) |
 
+`/api/health` also names the commit the build was made from (`commit`, written by `pnpm build`; `null` when it
+was built outside a git checkout). A dogfooding round runs only on a staging that names its tag's commit, and
+`scripts/deploy-staging.sh <tag>` moves the staging checkout to a tag: fetch, checkout, install, build, migrate
+the staging database and restart the staging unit (the variables are in `.env.example`).
+
 The GitHub App scripts, the end to end tests and the evals read `.env.local` instead of `.env`.
 
 ## First steps, from the panel
