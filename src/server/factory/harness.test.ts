@@ -247,6 +247,16 @@ describe('claudeCredentialFromEnv', () => {
     expect(claudeCredentialFromEnv({ ...env, FACTORY_CLAUDE_AUTH: 'api-key' }).secret).toBe('k')
   })
 
+  it('treats an empty FACTORY_CLAUDE_AUTH as unset', () => {
+    expect(() => claudeCredentialFromEnv({ FACTORY_CLAUDE_AUTH: '' })).toThrow(
+      /CLAUDE_CODE_OAUTH_TOKEN.*ANTHROPIC_API_KEY/,
+    )
+    expect(claudeCredentialFromEnv({ ANTHROPIC_API_KEY: 'k', FACTORY_CLAUDE_AUTH: '' })).toEqual({
+      kind: 'api-key',
+      secret: 'k',
+    })
+  })
+
   it('names what is missing instead of picking something else', () => {
     expect(() => claudeCredentialFromEnv({})).toThrow(/CLAUDE_CODE_OAUTH_TOKEN.*ANTHROPIC_API_KEY/)
     expect(() =>
