@@ -34,6 +34,7 @@ const facts = (over: Partial<ReaperFacts> = {}): ReaperFacts => ({
   graceMs: SANDBOX_GRACE_MS,
   tasks: new Map(),
   codeSessions: new Map(),
+  terminals: new Map(),
   leases: new Map([['live', lease()]]),
   ...over,
 })
@@ -94,6 +95,53 @@ describe('code workspaces', () => {
       suspect: [],
     })
     expect(atWork(listing, f)).toBe(3)
+  })
+})
+
+describe('terminals of a stopped task', () => {
+  const tasks = new Map([
+    [7, { stage: 'done', run: 'a' }],
+    [8, { stage: 'failed', run: null }],
+  ])
+
+  it('keeps the sandbox of an open terminal session of a done task, and kills it once the session is closed', () => {
+    const listing = [sbx('term', task(7, 'terminal-2'))]
+    const open = facts({ tasks, terminals: new Map([[2, { taskId: 7, closed: false }]]) })
+    expect(reapable(listing, open)).toEqual({ kill: [], suspect: [] })
+    expect(atWork(listing, open)).toBe(1)
+
+    const closed = facts({ tasks, terminals: new Map([[2, { taskId: 7, closed: true }]]) })
+    expect(reapable(listing, closed).kill).toEqual([
+      { id: 'term', reason: 'terminal session 2 of task 7 is closed' },
+    ])
+  })
+
+  it('kills one whose session row does not exist or belongs to another task', () => {
+    const f = facts({ tasks, terminals: new Map([[3, { taskId: 8, closed: false }]]) })
+    const listing = [sbx('missing', task(7, 'terminal-2')), sbx('other', task(7, 'terminal-3'))]
+    expect(reapable(listing, f).kill).toEqual([
+      { id: 'missing', reason: 'terminal session 2 of task 7 does not exist' },
+      { id: 'other', reason: 'terminal session 3 of task 7 does not exist' },
+    ])
+  })
+
+  it('still judges the lease of the process that opened an open terminal', () => {
+    const f = facts({
+      tasks,
+      terminals: new Map([[2, { taskId: 7, closed: false }]]),
+      leases: new Map([['dead', lease({ process: 'gone' })]]),
+    })
+    expect(killed([sbx('term', task(7, 'terminal-2', 'dead'))], f)).toEqual(['term'])
+  })
+
+  it('keeps the rule for any other run of a stopped task', () => {
+    const f = facts({ tasks, terminals: new Map([[2, { taskId: 7, closed: false }]]) })
+    expect(reapable([sbx('run', task(7, 'a')), sbx('odd', task(7, 'terminal-x'))], f).kill).toEqual(
+      [
+        { id: 'run', reason: 'task 7 is in done, which holds no sandbox' },
+        { id: 'odd', reason: 'task 7 is in done, which holds no sandbox' },
+      ],
+    )
   })
 })
 
