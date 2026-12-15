@@ -46,18 +46,40 @@ describe('the recorded sample run (#1107)', () => {
     expect(order).toEqual([...order].sort((a, b) => a - b))
   })
 
-  it('records its steps in time order', () => {
-    const times = SAMPLE_RUN.steps.map((s) => Date.parse(s.at))
+  it('dates a step only from the public record, in time order, and says where each step is read from', () => {
+    for (const step of SAMPLE_RUN.steps) expect(step.source.trim()).not.toBe('')
+    const times = SAMPLE_RUN.steps.flatMap((s) => (s.at === null ? [] : [Date.parse(s.at)]))
     expect(times.every((t) => Number.isFinite(t))).toBe(true)
     expect(times).toEqual([...times].sort((a, b) => a - b))
+    // Nothing is filled in for the replay: no part carries a time of its own beside the deliveries' tags.
+    expect(Object.keys(SAMPLE_RUN.plan)).not.toContain('at')
+    for (const review of SAMPLE_RUN.reviews) expect(Object.keys(review)).not.toContain('at')
+    expect(Object.keys(SAMPLE_RUN.provenance)).not.toContain('reconstructed')
+  })
+
+  it('ties the plan, the checks, the reviews and the deliveries to the stage that made them', () => {
+    const stageAt = (step: number) => SAMPLE_RUN.steps[step]?.stage
+    expect(stageAt(SAMPLE_RUN.plan.step)).toBe('plan')
+    expect(stageAt(SAMPLE_RUN.checks.step)).toBe('verify')
+    expect(SAMPLE_RUN.steps[SAMPLE_RUN.checks.step]!.detail?.sha).toBe(SAMPLE_RUN.checks.sha)
+    for (const review of SAMPLE_RUN.reviews) {
+      expect(stageAt(review.step)).toBe('review')
+      expect(SAMPLE_RUN.steps[review.step]!.detail).toMatchObject({
+        reviewer: review.reviewer,
+        sha: review.sha,
+      })
+    }
+    for (const delivery of SAMPLE_RUN.deliveries)
+      expect(stageAt(delivery.step)).toBe(delivery.kind === 'release' ? 'released' : 'done')
+    const released = SAMPLE_RUN.steps.at(-1)!.detail
+    expect(released?.tag).toBe(SAMPLE_RUN.deliveries.find((d) => d.kind === 'release')?.tag)
   })
 
   it('keeps the plan, the checks, an approving review, the pull request and the release', () => {
     expect(SAMPLE_RUN.plan.files.length).toBeGreaterThan(0)
-    expect(SAMPLE_RUN.checks.length).toBeGreaterThan(0)
-    expect(SAMPLE_RUN.verifications.length).toBeGreaterThan(0)
+    expect(SAMPLE_RUN.checks.runs.length).toBeGreaterThan(0)
     expect(SAMPLE_RUN.reviews.at(-1)?.verdict).toBe('approve')
-    expect(SAMPLE_RUN.pullRequestUrl).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/)
+    expect(SAMPLE_RUN.pullRequestUrl).toBe(SAMPLE_RUN.provenance.pullRequest)
     expect(SAMPLE_RUN.deliveries.map((d) => d.kind)).toContain('release')
   })
 
@@ -76,10 +98,12 @@ describe('the recorded sample run (#1107)', () => {
       expect(link.startsWith(`https://github.com/${SAMPLE_RUN.provenance.repository}/`)).toBe(true)
   })
 
-  it('says where it comes from and what was written from that source', () => {
+  it('says where it comes from', () => {
     expect(SAMPLE_RUN.provenance.repository).toBe(SAMPLE_RUN.task.repository)
+    expect(SAMPLE_RUN.provenance.issue).toBe(
+      `https://github.com/${SAMPLE_RUN.task.repository}/issues/${SAMPLE_RUN.task.issueNumber}`,
+    )
     expect(SAMPLE_RUN.provenance.source).not.toBe('')
-    expect(SAMPLE_RUN.provenance.reconstructed).not.toBe('')
   })
 })
 
@@ -87,7 +111,7 @@ describe('sampleAt', () => {
   it('shows one more stage at each step, in the recorded order', () => {
     for (let step = 0; step < sampleLength(); step++) {
       const view = sampleAt(step)
-      expect(view.timeline.map((e) => e.stage)).toEqual(stages(SAMPLE_RUN).slice(0, step + 1))
+      expect(view.steps.map((e) => e.stage)).toEqual(stages(SAMPLE_RUN).slice(0, step + 1))
       expect(view.stage).toBe(SAMPLE_RUN.steps[step]!.stage)
       expect(view.last).toBe(step === sampleLength() - 1)
     }
@@ -98,16 +122,24 @@ describe('sampleAt', () => {
     expect(sampleAt(at('sandbox')).plans).toEqual([])
     expect(sampleAt(at('plan')).plans).toHaveLength(1)
     expect(sampleAt(at('push')).evidence).toEqual([])
-    expect(sampleAt(at('verify')).evidence.length).toBe(SAMPLE_RUN.checks.length)
+    expect(sampleAt(at('verify')).evidence).toHaveLength(SAMPLE_RUN.checks.runs.length)
     expect(sampleAt(at('verify')).reviews).toEqual([])
-    expect(sampleAt(at('review')).reviews.map((r) => r.verdict)).toEqual(['changes'])
+    expect(sampleAt(at('review')).reviews.map((r) => r.verdict)).toEqual(['approve'])
     expect(sampleAt(at('merge')).pullRequestUrl).toBeNull()
     expect(sampleAt(at('pr')).pullRequestUrl).toBe(SAMPLE_RUN.pullRequestUrl)
     expect(sampleAt(at('done')).release).toBeNull()
+    expect(sampleAt(at('done')).deliveries.map((d) => d.kind)).toEqual(['prerelease'])
     const end = sampleAt(sampleLength() - 1)
-    expect(end.reviews.at(-1)?.verdict).toBe('approve')
     expect(end.release?.tag).toBe(SAMPLE_RUN.deliveries.find((d) => d.kind === 'release')?.tag)
     expect(end.deliveries).toHaveLength(SAMPLE_RUN.deliveries.length)
+  })
+
+  it('gives no time to a part the public record does not date', () => {
+    const end = sampleAt(sampleLength() - 1)
+    expect(end.plans.map((p) => p.at)).toEqual([''])
+    expect(end.reviews.every((r) => r.at === '')).toBe(true)
+    expect(end.evidence.every((e) => e.at === '')).toBe(true)
+    expect(end.steps.filter((s) => s.at === null).length).toBeGreaterThan(0)
   })
 
   it('stays within the recording', () => {

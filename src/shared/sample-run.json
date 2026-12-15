@@ -3,8 +3,7 @@
     "repository": "getloopscale/aifactory",
     "issue": "https://github.com/getloopscale/aifactory/issues/1093",
     "pullRequest": "https://github.com/getloopscale/aifactory/pull/1117",
-    "source": "The factory's run of issue #1093 on its own public repository, on 2026-12-15. The commits, their times, the files they changed, the merges, the pre-release and the release are read from the repository's history: e5ffb63d (built), 58d02c97 (rework after the review), fb8e9f69 (the integration branch merged in), ab7e5dc0 (the pull request merged), pre/1093-e209409 and v0.23.4.",
-    "reconstructed": "The times of intake, sandbox, plan, verify and review, the length of each check, and the wording of the plan and of the reviews were written from those commits, since the stored rows of the run were not available where this recording was made. Every text went through redactSecrets, and no code of the change is quoted."
+    "source": "The factory's run of issue #1093 on its own public repository, on 2026-12-15, as the public record keeps it: the timeline of the issue and of pull request #1117, the body the factory wrote on that pull request (its plan, the checks it ran and their times, its review), the commits of the branch and the tags of the pre-release and the release. The plan, the checks and the review are copied from that body word for word. A stage the public record does not date has no time here."
   },
   "task": {
     "repository": "getloopscale/aifactory",
@@ -12,168 +11,223 @@
     "title": "panel: Repositories answers 500 and stays on Loading when the GitHub App is not set"
   },
   "steps": [
-    { "stage": "intake", "at": "2026-12-15T11:38:00Z", "detail": null },
-    { "stage": "sandbox", "at": "2026-12-15T11:38:40Z", "detail": { "provider": "vercel" } },
-    { "stage": "plan", "at": "2026-12-15T11:39:30Z", "detail": { "harness": "codex" } },
+    {
+      "stage": "intake",
+      "at": "2026-12-15T11:59:20Z",
+      "detail": null,
+      "source": "Issue #1093: the factory label was added at this time."
+    },
+    {
+      "stage": "sandbox",
+      "at": null,
+      "detail": null,
+      "source": "Not dated in the public record: every build runs in a sandbox."
+    },
+    {
+      "stage": "plan",
+      "at": null,
+      "detail": null,
+      "source": "Pull request #1117, its body: the Plan section."
+    },
     {
       "stage": "build",
-      "at": "2026-12-15T11:46:10Z",
-      "detail": { "harness": "claude-code", "attempt": 1, "planned": true }
+      "at": null,
+      "detail": null,
+      "source": "Commit e5ffb63 on factory/1093, the builder's change."
     },
-    { "stage": "push", "at": "2026-12-15T12:03:05Z", "detail": { "branch": "factory/1093" } },
+    {
+      "stage": "push",
+      "at": "2026-12-15T12:03:05Z",
+      "detail": { "branch": "factory/1093" },
+      "source": "Commit e5ffb63 on factory/1093, committed at this time."
+    },
     {
       "stage": "verify",
-      "at": "2026-12-15T12:03:20Z",
-      "detail": { "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1", "attempt": 1 }
+      "at": null,
+      "detail": { "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1" },
+      "source": "Pull request #1117, its body: the checks the factory ran on e5ffb63."
     },
     {
       "stage": "review",
-      "at": "2026-12-15T12:07:40Z",
-      "detail": { "reviewer": "codex", "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1" }
-    },
-    {
-      "stage": "build",
-      "at": "2026-12-15T12:11:30Z",
-      "detail": { "harness": "claude-code", "attempt": 2, "rework": true }
-    },
-    { "stage": "push", "at": "2026-12-15T12:15:51Z", "detail": { "branch": "factory/1093" } },
-    {
-      "stage": "verify",
-      "at": "2026-12-15T12:16:00Z",
-      "detail": { "sha": "58d02c972a15579cc9c3973740b3b3c14339af94", "attempt": 2 }
-    },
-    {
-      "stage": "review",
-      "at": "2026-12-15T12:18:10Z",
-      "detail": { "reviewer": "codex", "sha": "58d02c972a15579cc9c3973740b3b3c14339af94" }
+      "at": null,
+      "detail": { "reviewer": "claude-code", "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1" },
+      "source": "Pull request #1117, its body: the independent review by claude-code, attempt 1."
     },
     {
       "stage": "merge",
-      "at": "2026-12-15T12:20:19Z",
-      "detail": { "sha": "fb8e9f69ddd67a708beddf6d60466701ef84ccf1", "reviewer": "codex" }
+      "at": null,
+      "detail": { "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1", "reviewer": "claude-code" },
+      "source": "Not dated in the public record: the factory opens the pull request of approved work from this stage."
     },
-    { "stage": "pr", "at": "2026-12-15T12:27:30Z", "detail": null },
+    {
+      "stage": "pr",
+      "at": "2026-12-15T12:07:29Z",
+      "detail": null,
+      "source": "Pull request #1117 opened, and auto-merge was enabled at 12:07."
+    },
+    {
+      "stage": "build",
+      "at": null,
+      "detail": { "rework": true },
+      "source": "Pull request #1117: auto-merge was disabled at 12:14, then commit 58d02c9, \"address requested changes\"."
+    },
+    {
+      "stage": "push",
+      "at": "2026-12-15T12:15:51Z",
+      "detail": { "branch": "factory/1093" },
+      "source": "Commit 58d02c9 on factory/1093, committed at this time."
+    },
+    {
+      "stage": "merge",
+      "at": null,
+      "detail": { "sha": "fb8e9f69ddd67a708beddf6d60466701ef84ccf1" },
+      "source": "Commit fb8e9f6 merged the integration branch into factory/1093 at 12:20, before the work was integrated."
+    },
+    {
+      "stage": "pr",
+      "at": "2026-12-15T12:23:52Z",
+      "detail": null,
+      "source": "Pull request #1117: auto-merge was enabled again at this time."
+    },
     {
       "stage": "done",
-      "at": "2026-12-15T12:28:22Z",
+      "at": "2026-12-15T12:28:23Z",
       "detail": {
         "pullRequestUrl": "https://github.com/getloopscale/aifactory/pull/1117",
-        "integratedBy": "the factory",
         "mergedSha": "ab7e5dc0452e40d676e486f96f0cae37fba0b66a"
-      }
+      },
+      "source": "Pull request #1117 merged into workspace as ab7e5dc at this time."
     },
     {
       "stage": "released",
-      "at": "2026-12-15T12:30:13Z",
-      "detail": { "tag": "v0.23.4", "actor": "the factory" }
+      "at": "2026-12-15T12:30:18Z",
+      "detail": { "tag": "v0.23.4", "actor": "agent:claude-code" },
+      "source": "Issue #1093: \"Available in v0.23.4. Released by agent:claude-code\", commented at this time."
     }
   ],
   "plan": {
+    "step": 2,
     "baseSha": "2c5c97343e6a80a1cd5dfe3dd7bf06014020b48f",
-    "harness": "codex",
+    "harness": "planner",
     "acceptance": [
       {
         "id": "A1",
-        "statement": "With the GitHub App not set, the repositories route answers an empty list that names the reason instead of a 500.",
-        "evidence": "src/server/panel/repositories-route.test.ts"
+        "statement": "When either required GitHub App configuration variable is unset, the owner-only repositories route returns a successful view with a named app-not-configured reason.",
+        "evidence": "src/server/panel/repositories-route.test.ts: missing GitHub App configuration cases"
       },
       {
         "id": "A2",
-        "statement": "The Repositories page says the App is not connected and points to Setup, instead of staying on Loading.",
-        "evidence": "src/app/repositories/page.test.tsx"
+        "statement": "The Repositories page identifies the missing GitHub App and links to Setup in English and Portuguese.",
+        "evidence": "src/app/repositories/page.test.tsx: app-not-configured cases in both languages"
+      },
+      {
+        "id": "A3",
+        "statement": "After a repositories read fails without data, the page displays the error and no longer displays Loading.",
+        "evidence": "src/app/repositories/page.test.tsx: failed initial read case"
+      },
+      {
+        "id": "A4",
+        "statement": "A configured App continues to use the existing repository listing and GitHub failure behavior.",
+        "evidence": "src/server/panel/repositories-route.test.ts: configured delegation case; src/app/repositories/page.test.tsx: existing listing cases"
       }
     ],
     "files": [
       {
         "path": "src/server/routes/panel/repositories.ts",
-        "why": "Answer the not-configured view before asking GitHub when the App's variables are unset."
+        "why": "Return a named configuration state before constructing work dependencies when required App variables are missing."
+      },
+      {
+        "path": "src/server/panel/repositories-route.test.ts",
+        "why": "Test the route response for each missing variable and delegation when configured."
       },
       {
         "path": "src/shared/panel.ts",
-        "why": "Name the reason the list is empty in the view the page reads."
+        "why": "Add the named configuration reason to the repositories view contract."
       },
       {
         "path": "src/app/repositories/page.tsx",
-        "why": "Show the reason with a link to Setup, and stop showing Loading after a failed read."
+        "why": "Render the configuration message and Setup link, and suppress loading after an ended failed read."
+      },
+      {
+        "path": "src/app/repositories/page.test.tsx",
+        "why": "Cover the missing App state in both languages and a failed initial read."
       },
       {
         "path": "src/app/lib/copy/en.ts",
-        "why": "The words of the new notice."
+        "why": "Provide the English configuration message and Setup link label."
       },
-      {
-        "path": "src/app/lib/copy/pt-BR.ts",
-        "why": "The same words in Portuguese."
-      }
+      { "path": "src/app/lib/copy/pt-BR.ts", "why": "Provide matching Portuguese copy." }
     ],
     "order": [
-      "Add the reason to the view.",
-      "Answer it from the route when the App is not set.",
-      "Show it on the page, with tests for both."
+      "Add route and page regression tests for the missing App and failed read.",
+      "Add the named response to the view contract and handle missing required variables before constructing dependencies.",
+      "Render the localized Setup guidance and correct the loading condition, preserving existing listing behavior.",
+      "Install dependencies as required by the owner's knowledge rule, then run only the affected unit test files."
     ],
-    "risks": ["A suite that calls the real route with a fake App must set the App's variables."],
+    "risks": [
+      "A configuration-only response cannot include saved repositories without constructing database dependencies; use an empty view for this specific state and retain existing saved-repository behavior for GitHub read failures.",
+      "A present but unreadable private key is a separate configuration failure; limit the named state to missing required variables unless implementation reveals an existing typed way to distinguish it.",
+      "The owner's install-first rule conflicts with the issue's instruction not to run installation; follow the owner's rule in the implementation turn, as the issue directs."
+    ],
     "proof": [
       "pnpm exec vitest run src/server/panel/repositories-route.test.ts src/app/repositories/page.test.tsx"
     ],
-    "outOfScope": ["Connecting the App from the panel."],
-    "at": "2026-12-15T11:45:50Z"
+    "outOfScope": [
+      "Changing Setup or Health behavior.",
+      "Changing GitHub authentication or repository settings actions.",
+      "Deploying or modifying files under .github/."
+    ]
   },
-  "checks": [
-    {
-      "name": "install",
-      "command": "corepack enable && pnpm install --frozen-lockfile",
-      "durationMs": 21000
-    },
-    { "name": "typecheck", "command": "pnpm typecheck", "durationMs": 48000 },
-    { "name": "test", "command": "pnpm test", "durationMs": 141000 },
-    { "name": "lint", "command": "pnpm lint", "durationMs": 39000 },
-    { "name": "format", "command": "pnpm format:check", "durationMs": 12000 },
-    { "name": "build", "command": "pnpm build", "durationMs": 56000 }
-  ],
-  "verifications": [
-    { "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1", "at": "2026-12-15T12:07:20Z" },
-    { "sha": "58d02c972a15579cc9c3973740b3b3c14339af94", "at": "2026-12-15T12:18:00Z" }
-  ],
+  "checks": {
+    "step": 5,
+    "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1",
+    "runs": [
+      {
+        "name": "install",
+        "command": "corepack enable && pnpm install --frozen-lockfile",
+        "durationMs": 900
+      },
+      { "name": "typecheck", "command": "pnpm typecheck", "durationMs": 27300 },
+      { "name": "test", "command": "pnpm test", "durationMs": 111000 },
+      { "name": "lint", "command": "pnpm lint", "durationMs": 14300 },
+      { "name": "format", "command": "pnpm format:check", "durationMs": 19400 },
+      { "name": "build", "command": "pnpm build", "durationMs": 13900 }
+    ]
+  },
   "reviews": [
     {
+      "step": 6,
       "round": 1,
       "sha": "e5ffb63d764e91ba624bfa7c7fd9f6890d36f4f1",
-      "reviewer": "codex",
-      "verdict": "changes",
-      "summary": "The route and the page do what the issue asks, but the integration suite of the repositories routes calls the real route with a fake App and no App variables set, so it now gets the not-configured view.",
+      "reviewer": "claude-code",
+      "verdict": "approve",
+      "summary": "The route returns a named empty view before building the dependencies when either GitHub App variable is unset. The page shows localized Setup guidance and stops showing Loading after a failed read. Tests cover both halves.",
       "findings": [
         {
-          "severity": "major",
-          "file": "src/server/panel/work.integration.test.ts",
-          "issue": "Set the GitHub App's variables for this suite, and restore them after each test."
+          "severity": "minor",
+          "file": "src/server/routes/panel/repositories.ts",
+          "issue": "workDeps() also builds the sandbox provider and other dependencies, which could throw the same 500 for an unset variable of their own. This is outside the issue and the plan, so treat it as follow-up work."
         }
-      ],
-      "at": "2026-12-15T12:11:10Z"
-    },
-    {
-      "round": 2,
-      "sha": "58d02c972a15579cc9c3973740b3b3c14339af94",
-      "reviewer": "codex",
-      "verdict": "approve",
-      "summary": "The suite now sets the App's variables before each test and restores them after. Nothing else changed.",
-      "findings": [],
-      "at": "2026-12-15T12:20:00Z"
+      ]
     }
   ],
   "deliveries": [
     {
+      "step": 13,
       "kind": "prerelease",
       "tag": "pre/1093-e209409",
       "url": "https://github.com/getloopscale/aifactory/releases/tag/pre%2F1093-e209409",
       "sha": "e20940985a517440351d1d715d318a1f93d34f4d",
-      "actor": "the factory",
+      "actor": "loopscalefactory[bot]",
       "at": "2026-12-15T12:30:04Z"
     },
     {
+      "step": 14,
       "kind": "release",
       "tag": "v0.23.4",
       "url": "https://github.com/getloopscale/aifactory/releases/tag/v0.23.4",
       "sha": "0c8fcd443a41af235b8af689df26b1ae912f048b",
-      "actor": "the factory",
+      "actor": "agent:claude-code",
       "at": "2026-12-15T12:30:13Z"
     }
   ],

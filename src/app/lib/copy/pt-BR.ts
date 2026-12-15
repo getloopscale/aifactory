@@ -1327,6 +1327,9 @@ export const ptBR: Copy = {
     next: 'Próximo estágio',
     restart: 'Recomeçar',
     progress: (step: number, total: number) => `Estágio ${step} de ${total}`,
+    at: (hour: string) => `${hour} UTC`,
+    undated: 'sem data no registro público',
+    from: (source: string) => `Fonte: ${source}`,
     source: 'De onde vem esta execução',
   },
   login: {

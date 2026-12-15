@@ -85,10 +85,22 @@ describe('the sample replay (#1107)', () => {
 
     advance(3) // verify
     expect(screen.queryByText(en.task.noChecks)).toBeNull()
-    expect(screen.getAllByText(SAMPLE_RUN.checks[0]!.command).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(SAMPLE_RUN.checks.runs[0]!.command).length).toBeGreaterThan(0)
 
     advance() // review
     expect(screen.getByText(SAMPLE_RUN.reviews[0]!.summary)).toBeDefined()
+  })
+
+  it('shows the time the public record gives a stage, says so when it gives none, and names each source', () => {
+    renderSample()
+    advance(sampleLength())
+    const items = [...document.querySelectorAll('ol li[data-stage]')]
+    SAMPLE_RUN.steps.forEach((step, i) => {
+      const text = items[i]!.textContent ?? ''
+      if (step.at === null) expect(text).toContain(en.sample.undated)
+      else expect(text).toContain(en.sample.at(step.at.slice(11, 16)))
+      expect(text).toContain(en.sample.from(step.source))
+    })
   })
 
   it('is marked as a sample at every step, and offers no action on a real task', () => {

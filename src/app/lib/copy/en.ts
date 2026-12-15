@@ -1028,6 +1028,9 @@ export const en = {
     next: 'Next stage',
     restart: 'Start over',
     progress: (step: number, total: number) => `Stage ${step} of ${total}`,
+    at: (hour: string) => `${hour} UTC`,
+    undated: 'not dated in the public record',
+    from: (source: string) => `From: ${source}`,
     source: 'Where this run comes from',
   },
   login: {

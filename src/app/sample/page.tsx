@@ -6,10 +6,10 @@ import { SAMPLE_RUN, sampleAt, sampleLength } from '../../shared/sample-run'
 import { StageBadge } from '../components/Badges'
 import { PlanSection } from '../components/PlanSection'
 import { Deliveries, Evidence, Reviews } from '../components/TaskDetail'
-import { TaskTimeline } from '../components/TaskTimeline'
 import { PageHeader, STACK, Surface } from '../components/ui/Surface'
 import { useCopy } from '../lib/copy'
-import { itemName, shortSha } from '../lib/format'
+import { describeEvent, itemName } from '../lib/format'
+import type { SampleStep } from '../../shared/sample-run'
 
 /** How long the replay stays on a stage before it moves to the next. */
 export const STEP_MS = 2500
@@ -36,9 +36,6 @@ export default function SamplePage() {
   }, [playing, step, view.last])
 
   const run = SAMPLE_RUN
-  const next = run.steps[step + 1]
-  // The timeline counts the time of the stage it is in up to the moment the run left it.
-  const now = Date.parse(next ? next.at : run.steps[step]!.at)
   const restart = () => {
     setStep(0)
     setPlaying(true)
@@ -87,7 +84,6 @@ export default function SamplePage() {
           />
         </span>
         <span aria-live="polite">{t.sample.progress(view.step + 1, total)}</span>
-        {view.headSha ? <code className="text-xs">{shortSha(view.headSha)}</code> : null}
         {view.pullRequestUrl ? (
           <a
             href={view.pullRequestUrl}
@@ -109,16 +105,49 @@ export default function SamplePage() {
           </a>
         ) : null}
       </div>
-      <TaskTimeline events={view.timeline} now={now} />
+      <Stages steps={view.steps} />
       <PlanSection plans={view.plans} />
       <Evidence evidence={view.evidence} taskId={NO_TASK} />
-      <Reviews reviews={view.reviews} runs={[]} timeline={view.timeline} />
+      <Reviews reviews={view.reviews} runs={[]} timeline={[]} />
       <Deliveries deliveries={view.deliveries} />
       <Surface title={t.sample.source}>
-        <p className="px-4 py-3 text-sm text-muted-foreground">
-          {run.provenance.source} {run.provenance.reconstructed}
-        </p>
+        <p className="px-4 py-3 text-sm text-muted-foreground">{run.provenance.source}</p>
       </Surface>
     </div>
+  )
+}
+
+/**
+ * The stages the task had entered, oldest first, each with what the factory recorded, its time when the public
+ * record dates it, and where the step is read from. A stage with no date says so rather than show an hour.
+ */
+function Stages({ steps }: { steps: SampleStep[] }) {
+  const { t, language } = useCopy()
+  const hour = new Intl.DateTimeFormat(language, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'UTC',
+  })
+  return (
+    <Surface title={t.task.timeline}>
+      <ol aria-label={t.task.timeline} className="divide-y divide-border">
+        {steps.map((s) => {
+          const what = describeEvent({ ...s, at: s.at ?? '' }, t.events)
+          return (
+            <li key={s.id} data-stage={s.stage} className="px-4 py-2.5">
+              <p className="flex items-baseline gap-2 text-sm">
+                <span className="font-medium text-foreground">{t.stages[s.stage]}</span>
+                <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
+                  {s.at ? t.sample.at(hour.format(new Date(s.at))) : t.sample.undated}
+                </span>
+              </p>
+              {what ? <p className="mt-0.5 text-xs text-muted-foreground">{what}</p> : null}
+              <p className="mt-0.5 text-xs text-muted-foreground">{t.sample.from(s.source)}</p>
+            </li>
+          )
+        })}
+      </ol>
+    </Surface>
   )
 }
