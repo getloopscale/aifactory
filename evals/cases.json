@@ -28,62 +28,6 @@
     "quick": true
   },
   {
-    "id": "loopscale-evals/framework#1731",
-    "repository": "loopscale-evals/framework",
-    "issueNumber": 1731,
-    "title": "theoclaw: a fact the memory reviewer saved no longer reaches a new session's prompt",
-    "body": "**Area:** theoclaw / memory\n**Severity:** high (a fact the memory reviewer saved no longer reaches a new session, so cross-surface recall is broken)\n\n## Description\n\nThe live test `tests/live/memory.live.test.ts` > \"session_search finds a Telegram session from the control surface, and the reviewer fact is recalled\" fails on `develop` `1f0af6a`, four times out of four (two runs, each with one retry). It passed on `develop` `02e0a30` (Live model run of 2026-11-10 18:41).\n\nThe first half still works: after the Telegram turn, `MemoryStore.facts()` contains the city (the assertion at line 51 passes). The second half fails: a fresh session on another surface, asked \"What is my home city called?\", answers \"I do not know what your home city is …\". The saved fact does not reach the new session's system prompt.\n\nSource: Live model workflow (`.github/workflows/live-model.yml`), runs 43083182295 attempts 1 and 2, on the release pull request #1730.\n\n## Where to look\n\nThe commits that touched the system prompt of a new session between `02e0a30` and `1f0af6a`, first of all 6581baa (#1614, standing orders appended to the system prompt, touches `agent/persona-files.ts`) and ccc7fd3 (#1511, SOUL.md in chat replies). Check that the memory block and the standing orders are both appended, not one replacing the other.\n\n## Expected\n\nA fresh session gets the facts in `MemoryStore` in its system prompt, together with the standing orders and SOUL.md.\n\n## Acceptance\n\n- A unit test without a model: with a saved fact, a standing order and a SOUL.md, the system prompt of a new session contains all three. It fails on `1f0af6a`.\n- `pnpm --filter theoclaw run test` passes.\n\n---\nFound while releasing #1730, 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "factory"
-    ],
-    "kind": "feature",
-    "integrationBranch": "workspace",
-    "baseSha": "325197579c873c8478f068bab46d48a615f8a48b",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build:packages"
-      },
-      {
-        "name": "tests",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|mjs)$' | tr '\\n' ' '); X=$(grep -rlE 'bwrap|HOST_TOOLS' apps/theoclaw/tests 2>/dev/null | sed 's/^/--exclude /' | tr '\\n' ' '); [ -z \"$F\" ] || THEOKIT_TEST_RUN_ID=1 pnpm exec vitest related --run --passWithNoTests $X $F"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck:only"
-      },
-      {
-        "name": "theoclaw-types",
-        "command": "pnpm --filter theoclaw run typecheck"
-      },
-      {
-        "name": "lint",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|cts|js|mjs|cjs)$' | tr '\\n' ' '); A=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | tr '\\n' ' '); { [ -z \"$F\" ] || NODE_OPTIONS=--max-old-space-size=3072 pnpm exec eslint $F; } && { [ -z \"$A\" ] || pnpm exec prettier --check --ignore-unknown $A; }"
-      },
-      {
-        "name": "release-hygiene",
-        "command": "node scripts/check-changeset-coverage.mjs origin/workspace && node apps/theoclaw/tools/check-exact-versions.mjs apps/theoclaw/package.json"
-      },
-      {
-        "name": "theoclaw-lint",
-        "command": "pnpm --filter theoclaw run lint"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 933,
-      "costUsd": 0.32891830000000005,
-      "durationMs": 866239,
-      "attempts": 1,
-      "mergedSha": "08df8fc65a55bbbe43a40f8a0db2c3e8805701f7"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/gateways#364",
     "repository": "loopscale-evals/gateways",
     "issueNumber": 364,
@@ -307,62 +251,6 @@
     "quick": false
   },
   {
-    "id": "loopscale-evals/framework#1726",
-    "repository": "loopscale-evals/framework",
-    "issueNumber": 1726,
-    "title": "theoclaw: six new CodeQL alerts (SSRF, file race, unanchored URL regex, file data sent out)",
-    "body": "**Area:** theoclaw\n**Severity:** high (CodeQL fails on the standing `workspace -> develop` pull request #1514 with six new alerts, so nothing reaches `develop`)\n\n## Description\n\nCodeQL reports six new alerts in code added to `apps/theoclaw` (check run 130696628554 on #1514, 2026-11-11):\n\n| Location | Rule |\n|---|---|\n| `apps/theoclaw/src/ops/proxy.ts:113` | Server-side request forgery: the request URL depends on a user-provided value |\n| `apps/theoclaw/src/sessions/sessions-command.ts:160` | Potential file system race condition (check then use) |\n| `apps/theoclaw/tests/meetings.test.ts:29` | Missing regular expression anchor on a URL pattern |\n| `apps/theoclaw/src/control-client/control-client.ts:48` | File data in outbound network request |\n| `apps/theoclaw/src/skills/publish.ts:101` | File data in outbound network request |\n| `apps/theoclaw/tests/postgres-start.test.ts:2` | Unused import `join` |\n\n## Expected\n\nEach alert is either fixed in code (anchor the regex, open the file once instead of check-then-use, drop the unused import) or, where the flagged flow is the feature itself (the operator's own proxy URL that `theoclaw proxy validate` is asked to reach, the control token read from the state directory and sent to the local control socket, the skill archive a publisher uploads), the code says so next to the line and validates what it can: the scheme, the host the operator configured, a size bound. Every decision is written in the pull request so the owner can dismiss the remaining alerts with that reason.\n\n## Acceptance\n\n- CodeQL on the pull request reports no new alert for the fixed lines.\n- The tests of the touched files pass, with a test for each behavior change (an unanchored URL is refused; a file replaced between check and use is not followed).\n\n---\nFound while clearing #1514, 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "factory"
-    ],
-    "kind": "feature",
-    "integrationBranch": "workspace",
-    "baseSha": "4bfe87220f48b9a81969257d10a1fd3106eebaed",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build:packages"
-      },
-      {
-        "name": "tests",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|mjs)$' | tr '\\n' ' '); X=$(grep -rlE 'bwrap|HOST_TOOLS' apps/theoclaw/tests 2>/dev/null | sed 's/^/--exclude /' | tr '\\n' ' '); [ -z \"$F\" ] || THEOKIT_TEST_RUN_ID=1 pnpm exec vitest related --run --passWithNoTests $X $F"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck:only"
-      },
-      {
-        "name": "theoclaw-types",
-        "command": "pnpm --filter theoclaw run typecheck"
-      },
-      {
-        "name": "lint",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|cts|js|mjs|cjs)$' | tr '\\n' ' '); A=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | tr '\\n' ' '); { [ -z \"$F\" ] || NODE_OPTIONS=--max-old-space-size=3072 pnpm exec eslint $F; } && { [ -z \"$A\" ] || pnpm exec prettier --check --ignore-unknown $A; }"
-      },
-      {
-        "name": "release-hygiene",
-        "command": "node scripts/check-changeset-coverage.mjs origin/workspace && node apps/theoclaw/tools/check-exact-versions.mjs apps/theoclaw/package.json"
-      },
-      {
-        "name": "theoclaw-lint",
-        "command": "pnpm --filter theoclaw run lint"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 931,
-      "costUsd": 0.2988478,
-      "durationMs": 744039,
-      "attempts": 1,
-      "mergedSha": "325197579c873c8478f068bab46d48a615f8a48b"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/gateways#354",
     "repository": "loopscale-evals/gateways",
     "issueNumber": 354,
@@ -500,58 +388,6 @@
     "quick": false
   },
   {
-    "id": "loopscale-evals/framework#1725",
-    "repository": "loopscale-evals/framework",
-    "issueNumber": 1725,
-    "title": "theoclaw: eslint fails with 8 errors in tests and the parity tools",
-    "body": "**Area:** theoclaw\n**Severity:** high (the TheoClaw job of the standing `workspace -> develop` pull request #1514 fails on it, so nothing reaches `develop`)\n\n## Description\n\n`pnpm --filter theoclaw run lint` (`eslint .` in `apps/theoclaw`) fails with 8 errors on `workspace`, all in files added by recent work:\n\n```\napps/theoclaw/tests/http-api.test.ts          259:114 @typescript-eslint/no-explicit-any\napps/theoclaw/tests/mcp-relay-connector.test.ts 25:53, 30:46, 120:23 @typescript-eslint/no-explicit-any\napps/theoclaw/tests/postgres-start.test.ts       2:10  @typescript-eslint/no-unused-vars ('join')\napps/theoclaw/tools/parity/gate.mjs             37:11  sonarjs/no-inverted-boolean-check\napps/theoclaw/tools/parity/gate.mjs             45:25  sonarjs/no-os-command-from-path\napps/theoclaw/tools/parity/harness.mjs          39:25  sonarjs/no-os-command-from-path\n```\n\nSource: TheoClaw job of run 43070028552 on #1514, 2026-11-11.\n\n## Expected\n\n`pnpm --filter theoclaw run lint` exits 0. The `any` become the real types, the unused import goes, the inverted check is written the direct way, and the commands the parity tools spawn are resolved to a fixed path (or the reason a PATH lookup is safe there is stated with an eslint disable comment on that line, as the repository does elsewhere). No rule is turned off for the whole file or the package.\n\n## Acceptance\n\n- `pnpm --filter theoclaw run lint` exits 0.\n- `pnpm --filter theoclaw run typecheck` and the tests of the touched files pass.\n\n---\nFound while clearing #1514, 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "factory"
-    ],
-    "kind": "feature",
-    "integrationBranch": "workspace",
-    "baseSha": "13bb15a6e2e488c2d6d8c870de773cb3b6891398",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build:packages"
-      },
-      {
-        "name": "tests",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|mjs)$' | tr '\\n' ' '); X=$(grep -rlE 'bwrap|HOST_TOOLS' apps/theoclaw/tests 2>/dev/null | sed 's/^/--exclude /' | tr '\\n' ' '); [ -z \"$F\" ] || THEOKIT_TEST_RUN_ID=1 pnpm exec vitest related --run --passWithNoTests $X $F"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck:only"
-      },
-      {
-        "name": "theoclaw-types",
-        "command": "pnpm --filter theoclaw run typecheck"
-      },
-      {
-        "name": "lint",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|cts|js|mjs|cjs)$' | tr '\\n' ' '); A=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | tr '\\n' ' '); { [ -z \"$F\" ] || NODE_OPTIONS=--max-old-space-size=3072 pnpm exec eslint $F; } && { [ -z \"$A\" ] || pnpm exec prettier --check --ignore-unknown $A; }"
-      },
-      {
-        "name": "release-hygiene",
-        "command": "node scripts/check-changeset-coverage.mjs origin/workspace && node apps/theoclaw/tools/check-exact-versions.mjs apps/theoclaw/package.json"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 929,
-      "costUsd": 0.1783539,
-      "durationMs": 759414,
-      "attempts": 1,
-      "mergedSha": "4bfe87220f48b9a81969257d10a1fd3106eebaed"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/gateways#348",
     "repository": "loopscale-evals/gateways",
     "issueNumber": 348,
@@ -598,7 +434,7 @@
       "attempts": 1,
       "mergedSha": "5db4bf0502ea22888f4e306477899caca09befe2"
     },
-    "quick": false
+    "quick": true
   },
   {
     "id": "loopscale-evals/sdk#975",
@@ -697,51 +533,6 @@
     "quick": false
   },
   {
-    "id": "loopscale-evals/framework#1690",
-    "repository": "loopscale-evals/framework",
-    "issueNumber": 1690,
-    "title": "theoclaw: the paired worker's local send passes no untrusted content options (worker.ts:137)",
-    "body": "**Area:** theoclaw / worker\n**Severity:** high (breaks the TheoClaw and Type tests jobs on `workspace`, one of the failures blocking #1514)\n\n## Description\n\nA paired worker's local model call passes no untrusted content options, so the guard test that keeps every agent send in `src` safe fails on `workspace`.\n\n## Repro\n\nCI run https://github.com/loopscale-evals/framework/actions/runs/43012060894, jobs \"TheoClaw (the assistant assembled on this framework)\" and \"Type tests\":\n\n```\nFAIL  theoclaw  tests/untrusted-content-sends.test.ts > every send in src passes the untrusted content options\nAssertionError: expected [ 'worker/worker.ts:137' ] to deeply equal []\n```\n\n## Probable cause\n\n`apps/theoclaw/src/worker/worker.ts:137` is `const run = await agent.send(message)` in `runLocal`, added by 5d18acd1 (#1668, for #1590). It passes no untrusted content options.\n\n## Acceptance\n\n`pnpm --filter theoclaw exec vitest run tests/untrusted-content-sends.test.ts` passes on `workspace`, with `worker/worker.ts` passing the options the way the other agent sends in `src` do, and no entry added to the test's exception list.\n\n## Related\n\n- #1367 (the same guard, earlier sends; done, so this new site gets its own issue)\n- #1514 (`workspace -> develop`)\n\n---\nFound while unblocking workspace -> develop (#1514), 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "bug",
-      "factory"
-    ],
-    "kind": "bug",
-    "integrationBranch": "workspace",
-    "baseSha": "5541a65777c3f7ca2f2a58b25f9f717789cfab28",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build:packages"
-      },
-      {
-        "name": "tests",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|mjs)$' | tr '\\n' ' '); X=$(grep -rlE 'bwrap|HOST_TOOLS' apps/theoclaw/tests 2>/dev/null | sed 's/^/--exclude /' | tr '\\n' ' '); [ -z \"$F\" ] || THEOKIT_TEST_RUN_ID=1 pnpm exec vitest related --run --passWithNoTests $X $F"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck:only"
-      },
-      {
-        "name": "theoclaw-types",
-        "command": "pnpm --filter theoclaw run typecheck"
-      },
-      {
-        "name": "lint",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|cts|js|mjs|cjs)$' | tr '\\n' ' '); A=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | tr '\\n' ' '); { [ -z \"$F\" ] || NODE_OPTIONS=--max-old-space-size=3072 pnpm exec eslint $F; } && { [ -z \"$A\" ] || pnpm exec prettier --check --ignore-unknown $A; }"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 922,
-      "costUsd": 0.1064466,
-      "durationMs": 737544,
-      "attempts": 1,
-      "mergedSha": "bd4e050dd571aaa1ebafde4432a6bd7551bc0733"
-    },
-    "quick": true
-  },
-  {
     "id": "loopscale-evals/gateways#347",
     "repository": "loopscale-evals/gateways",
     "issueNumber": 347,
@@ -838,55 +629,6 @@
       "durationMs": 1059422,
       "attempts": 1,
       "mergedSha": "2e162cad9b3dcc858536e1fc799f76528132f63f"
-    },
-    "quick": false
-  },
-  {
-    "id": "loopscale-evals/framework#1686",
-    "repository": "loopscale-evals/framework",
-    "issueNumber": 1686,
-    "title": "theoclaw: delegate_all workers receive the custodian skills, failing import-isolation.test.ts",
-    "body": "## Description\n\nThe custodian skills meant only for the owner's `/control` agent now reach every `delegate_all` worker too, which breaks TheoClaw's import-isolation test.\n\n## Repro\n\n- Run: https://github.com/loopscale-evals/framework/actions/runs/43012060894, jobs \"TheoClaw (the assistant assembled on this framework)\" (`test`) and \"Type tests\" (`pnpm test:types`), head daa0024.\n- Command: `pnpm --filter theoclaw test`\n- Output:\n\n```\nFAIL  theoclaw  tests/import-isolation.test.ts > the workers of a /control agent that carries an import > builds each delegate_all worker from the import-free factory, without the prompt or the servers\nAssertionError: expected { model: 'openrouter/m', …(8) } to not have property \"skills\"\n+ Received:\n{\n  \"inline\": [\n    { \"name\": \"diagnose-gateway\", \"source\": \"inline://diagnose-gateway\", ... },\n    { \"name\": \"add-model-provider\", ... },\n    { \"name\": \"configure-channel\", ... },\n    { \"name\": \"cloud-image-bake\", ... },\n  ],\n}\n ❯ tests/import-isolation.test.ts:189:24\n```\n\n## Expected\n\nA worker built by the import-free factory has no `skills`, no `mcpServers` and no `delegate_all`. The custodian skills go only to the system agent, as #1577 says.\n\n## Actual\n\nThe worker carries the four custodian skills.\n\n## Probable cause\n\nb1e94458 (#1657, for #1577) set `custodian: true` inside `createAgentFactory` (`apps/theoclaw/src/control-plane/agent-factory.ts:148`), and `apps/theoclaw/src/agent/create-agent.ts:108` merges `custodianSkills()` whenever that flag is set. `createAgentFactory` is also what builds the import-free worker factory (`apps/theoclaw/src/main.ts:115`, used at `apps/theoclaw/src/composition.ts:584`), so every worker becomes a \"system agent\". The flag belongs to the `/control` agent's factory only, not to the shared one.\n\n## Acceptance\n\n- `tests/import-isolation.test.ts` passes unchanged.\n- The `/control` agent still gets the custodian skills (the test #1657 added in `tests/workspace-skills.test.ts` still passes).\n- The \"TheoClaw (the assistant assembled on this framework)\" step passes on `workspace` (together with the other TheoClaw failures tracked in their own issues).\n\n---\nFound while unblocking workspace -> develop (#1514), 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "bug",
-      "factory"
-    ],
-    "kind": "bug",
-    "integrationBranch": "workspace",
-    "baseSha": "de3a617872f4a89ce95af4563f6720443ff25cc8",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build:packages"
-      },
-      {
-        "name": "tests",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|mjs)$' | tr '\\n' ' '); X=$(grep -rlE 'bwrap|HOST_TOOLS' apps/theoclaw/tests 2>/dev/null | sed 's/^/--exclude /' | tr '\\n' ' '); [ -z \"$F\" ] || THEOKIT_TEST_RUN_ID=1 pnpm exec vitest related --run --passWithNoTests $X $F"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck:only"
-      },
-      {
-        "name": "theoclaw-types",
-        "command": "pnpm --filter theoclaw run typecheck"
-      },
-      {
-        "name": "lint",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|cts|js|mjs|cjs)$' | tr '\\n' ' '); A=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | tr '\\n' ' '); { [ -z \"$F\" ] || NODE_OPTIONS=--max-old-space-size=3072 pnpm exec eslint $F; } && { [ -z \"$A\" ] || pnpm exec prettier --check --ignore-unknown $A; }"
-      },
-      {
-        "name": "changeset",
-        "command": "pnpm exec changeset status --since=origin/workspace"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 920,
-      "costUsd": 0.31702600000000003,
-      "durationMs": 1137686,
-      "attempts": 1,
-      "mergedSha": "deb8676e70ca0816602ca79961e8ea87fba70171"
     },
     "quick": false
   },
@@ -991,51 +733,6 @@
     "quick": false
   },
   {
-    "id": "loopscale-evals/framework#1685",
-    "repository": "loopscale-evals/framework",
-    "issueNumber": 1685,
-    "title": "theoclaw: mammoth and unpdf are declared with caret ranges, failing check-exact-versions",
-    "body": "## Description\n\nTheoClaw's exact-versions test fails because two dependencies were added to `apps/theoclaw/package.json` with caret ranges.\n\n## Repro\n\n- Run: https://github.com/loopscale-evals/framework/actions/runs/43012060894, jobs \"TheoClaw (the assistant assembled on this framework)\" (`test`) and \"Type tests\" (`pnpm test:types`), head daa0024.\n- Command: `pnpm --filter theoclaw test`\n- Output:\n\n```\nFAIL  theoclaw  tools/check-exact-versions.test.mjs > the app manifest > the app manifest has no range\nAssertionError: expected 'dependencies mammoth ^1.13.0\\ndepende…' to be '' // Object.is equality\n+ dependencies mammoth ^1.13.0\n+ dependencies unpdf ^2.1.0\n```\n\n## Expected\n\nEvery dependency in `apps/theoclaw/package.json` is pinned to an exact version, as `tools/check-exact-versions.test.mjs` requires.\n\n## Actual\n\n`apps/theoclaw/package.json:75` has `\"mammoth\": \"^1.13.0\"` and `apps/theoclaw/package.json:86` has `\"unpdf\": \"^2.1.0\"`.\n\n## Probable cause\n\nc39b8a9b (#1605, for #1534) added both with a caret. Note that #1534's other licence fallout (`duck` and `pako` arrive through `mammoth`) is tracked separately; if that fix drops `mammoth`, this one shrinks to `unpdf`.\n\n## Acceptance\n\n- `tools/check-exact-versions.test.mjs` passes, with no entry added to an exception list.\n- The \"TheoClaw (the assistant assembled on this framework)\" step passes on `workspace` (together with the other TheoClaw failures tracked in their own issues).\n\n---\nFound while unblocking workspace -> develop (#1514), 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "bug",
-      "factory"
-    ],
-    "kind": "bug",
-    "integrationBranch": "workspace",
-    "baseSha": "4ca195a06cd3414828f2e2bf8dca9bf0ea5a426a",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build:packages"
-      },
-      {
-        "name": "tests",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|mjs)$' | tr '\\n' ' '); X=$(grep -rlE 'bwrap|HOST_TOOLS' apps/theoclaw/tests 2>/dev/null | sed 's/^/--exclude /' | tr '\\n' ' '); [ -z \"$F\" ] || THEOKIT_TEST_RUN_ID=1 pnpm exec vitest related --run --passWithNoTests $X $F"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck:only"
-      },
-      {
-        "name": "theoclaw-types",
-        "command": "pnpm --filter theoclaw run typecheck"
-      },
-      {
-        "name": "lint",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|cts|js|mjs|cjs)$' | tr '\\n' ' '); A=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | tr '\\n' ' '); { [ -z \"$F\" ] || NODE_OPTIONS=--max-old-space-size=3072 pnpm exec eslint $F; } && { [ -z \"$A\" ] || pnpm exec prettier --check --ignore-unknown $A; }"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 918,
-      "costUsd": 0.09432430000000001,
-      "durationMs": 482845,
-      "attempts": 1,
-      "mergedSha": "d291a3be51cad6d04513b9cc9cbf01e009efa17a"
-    },
-    "quick": false
-  },
-  {
     "id": "loopscale-evals/gateways#341",
     "repository": "loopscale-evals/gateways",
     "issueNumber": 341,
@@ -1128,51 +825,6 @@
       "durationMs": 1496540,
       "attempts": 1,
       "mergedSha": "c5c236abd0815b6e4ce9929e4ebd89e36bb04ddd"
-    },
-    "quick": false
-  },
-  {
-    "id": "loopscale-evals/framework#1684",
-    "repository": "loopscale-evals/framework",
-    "issueNumber": 1684,
-    "title": "agents/tools: SearXNG and Tavily re-exports fail subpath-surface.test.ts (invented symbols, stale snapshot)",
-    "body": "## Description\n\nThe `@theokit/agents` subpath-surface test fails, which fails four required jobs and keeps the SonarCloud check from ever reporting on #1514.\n\n## Repro\n\n- Runs on head daa0024:\n  - https://github.com/loopscale-evals/framework/actions/runs/43012060894: \"Unit + Type tests (22.12)\" (Tests + coverage thresholds) and \"Type tests\" (`pnpm test:types`)\n  - https://github.com/loopscale-evals/framework/actions/runs/43012060571: `surface parity (the layer enriches the SDK, never reduces it — M73)` (`pnpm --filter @theokit/agents test`)\n  - https://github.com/loopscale-evals/framework/actions/runs/43012060947: \"dep-check / suite at the bottom of every declared range\"\n- Command: `pnpm --filter @theokit/agents test`\n- Output:\n\n```\nFAIL  @theokit/agents  tests/unit/subpath-surface.test.ts > M90 — the infra subpath surface is locked > test_the_layer_does_not_invent_a_symbol_the_source_lacks\nAssertionError: expected [ …(4) ] to deeply equal []\n+   \"tools: createSearxngWebSearchAdapter\",\n+   \"tools: CreateSearxngWebSearchAdapterOptions\",\n+   \"tools: createTavilyWebSearchAdapter\",\n+   \"tools: CreateTavilyWebSearchAdapterOptions\",\n\nFAIL  @theokit/agents  tests/unit/subpath-surface.test.ts > M90 — the infra subpath surface is locked > test_todays_surface_is_IDENTICAL_to_the_snapshot\nAssertionError: the layer surface changed. If that was intentional, rewrite the snapshot IN THE SAME commit:\n+   \"tools: NEW createSearxngWebSearchAdapter\",\n+   \"tools: NEW CreateSearxngWebSearchAdapterOptions\",\n+   \"tools: NEW createTavilyWebSearchAdapter\",\n+   \"tools: NEW CreateTavilyWebSearchAdapterOptions\",\n```\n\n## Expected\n\nThe `tools` subpath of `@theokit/agents` exports only what its declared source exports, and `tests/unit/__snapshots__/subpath-surface.json` matches the built surface.\n\n## Actual\n\nThe layer exports four symbols that the declared source of the `tools` subpath (`@theokit/sdk-tools`, root entry) does not export, and the snapshot was not regenerated.\n\n## Probable cause\n\nbc007197 (#1603, for #1531) added a re-export at `packages/agents/src/tools-entry.ts:86-94`:\n\n```ts\nexport { createSearxngWebSearchAdapter, createTavilyWebSearchAdapter } from '@theokit/sdk-tools/web-search-adapters'\nexport type { CreateSearxngWebSearchAdapterOptions, CreateTavilyWebSearchAdapterOptions } from '@theokit/sdk-tools/web-search-adapters'\n```\n\nThe test compares the layer against the root entry of `@theokit/sdk-tools`, and these symbols live on the `web-search-adapters` subpath, so they count as invented. The commit also did not rewrite the snapshot. The factory verified the pull request with a subset of checks that did not include the `@theokit/agents` suite.\n\nA fix needs one of: teach the surface check about the `web-search-adapters` source subpath (or give it its own layer subpath), or import the adapters in `apps/theoclaw` from `@theokit/sdk-tools/web-search-adapters` and drop the re-export. Either way, regenerate the snapshot in the same commit with `npx tsx scripts/generate-reexports.mts --json > tests/unit/__snapshots__/subpath-surface.json`.\n\n### Why SonarCloud is missing on #1514\n\n`.github/workflows/ci.yml:928` declares the `sonar` job with `needs: test`. The `test` job (\"Unit + Type tests (22.12)\") fails on this test, so `sonar` was `skipped` in run 43012060894, and \"SonarCloud Code Analysis\" never posts a status. It should come back once this test passes; nothing in the Sonar setup itself looks broken.\n\n## Acceptance\n\n- `pnpm --filter @theokit/agents test` passes, including `tests/unit/subpath-surface.test.ts`.\n- On `workspace`: \"Unit + Type tests (22.12)\", \"Type tests\", \"surface parity\" and \"dep-check / suite at the bottom of every declared range\" pass, and \"SonarCloud Code Analysis\" reports on the promotion pull request.\n\n---\nFound while unblocking workspace -> develop (#1514), 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "bug",
-      "factory"
-    ],
-    "kind": "bug",
-    "integrationBranch": "workspace",
-    "baseSha": "d291a3be51cad6d04513b9cc9cbf01e009efa17a",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build:packages"
-      },
-      {
-        "name": "tests",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|mjs)$' | tr '\\n' ' '); X=$(grep -rlE 'bwrap|HOST_TOOLS' apps/theoclaw/tests 2>/dev/null | sed 's/^/--exclude /' | tr '\\n' ' '); [ -z \"$F\" ] || THEOKIT_TEST_RUN_ID=1 pnpm exec vitest related --run --passWithNoTests $X $F"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck:only"
-      },
-      {
-        "name": "theoclaw-types",
-        "command": "pnpm --filter theoclaw run typecheck"
-      },
-      {
-        "name": "lint",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|cts|js|mjs|cjs)$' | tr '\\n' ' '); A=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | tr '\\n' ' '); { [ -z \"$F\" ] || NODE_OPTIONS=--max-old-space-size=3072 pnpm exec eslint $F; } && { [ -z \"$A\" ] || pnpm exec prettier --check --ignore-unknown $A; }"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 916,
-      "costUsd": 0.1679084,
-      "durationMs": 926351,
-      "attempts": 1,
-      "mergedSha": "5541a65777c3f7ca2f2a58b25f9f717789cfab28"
     },
     "quick": false
   },
@@ -1273,51 +925,6 @@
       "durationMs": 1188614,
       "attempts": 1,
       "mergedSha": "2604fa9e54454ac8b50dfbfb8dcd02dfc57d0d01"
-    },
-    "quick": false
-  },
-  {
-    "id": "loopscale-evals/framework#1683",
-    "repository": "loopscale-evals/framework",
-    "issueNumber": 1683,
-    "title": "theoclaw: duck, pako and qrcode-terminal fail the production licence gate",
-    "body": "## Description\n\nThe production-tree licence gate fails because two dependencies added to `apps/theoclaw` pull in three packages whose licence strings are not on the allowlist.\n\n## Repro\n\n- Run: https://github.com/loopscale-evals/framework/actions/runs/43012060894 (job \"License compliance (production tree)\", head daa0024). Same on head 24b4d70, run https://github.com/loopscale-evals/framework/actions/runs/43014422878.\n- Command: `pnpm check:licenses` (runs `node scripts/check-licenses.mjs`)\n- Output:\n\n```\n✗ 3 production package(s) with an unacceptable licence:\n    duck: BSD — not on the allowlist\n    pako: (MIT AND Zlib) — not on the allowlist\n    qrcode-terminal: Apache 2.0 — not on the allowlist\n```\n\n## Expected\n\nEvery package in the production tree has a licence string that `scripts/check-licenses.mjs` accepts, either through `ALLOWED` or through an `ALLOWED_WITH_REASON` entry that states the obligation.\n\n## Actual\n\nThree packages are refused and the step exits 1.\n\n## Probable cause\n\nTwo merged commits, both from the factory:\n\n- c39b8a9b (#1605, for #1534) added `\"mammoth\": \"^1.13.0\"` to `apps/theoclaw/package.json:75`. The lockfile diff of that commit adds `mammoth@1.13.0 -> lop@0.4.2 -> duck@0.1.12` (licence field `BSD`) and `mammoth -> jszip@3.10.2 -> pako@1.0.11` (licence field `(MIT AND Zlib)`).\n- e74537ff (#1593, for #1520) added `\"qrcode-terminal\": \"0.12.0\"` at `apps/theoclaw/package.json:78`. Its licence field is `Apache 2.0`, which is not the SPDX id `Apache-2.0`.\n\nNot verified: the actual licence texts of `duck` and `qrcode-terminal`. `BSD` without a clause count is ambiguous, so it needs a look at the tarball before it goes on any list. The script's own hint applies: verify the terms, then add the exact string to `ALLOWED` or `ALLOWED_WITH_REASON` with the obligation written down, or drop the dependency.\n\n## Acceptance\n\n- The \"License compliance (production tree)\" step passes on `workspace`.\n- Each of the three strings is either accepted by an entry whose comment names the package and the terms checked, or no longer present in the production tree.\n\n---\nFound while unblocking workspace -> develop (#1514), 2026-11-11. No secrets in this body.\n",
-    "labels": [
-      "bug",
-      "factory"
-    ],
-    "kind": "bug",
-    "integrationBranch": "workspace",
-    "baseSha": "c7b0f45ceb344cc2bc2932812fe86dce9a6f7aa7",
-    "checks": [
-      {
-        "name": "install",
-        "command": "corepack enable && pnpm install --frozen-lockfile && NODE_OPTIONS=--max-old-space-size=3072 pnpm build:packages"
-      },
-      {
-        "name": "tests",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|mjs)$' | tr '\\n' ' '); X=$(grep -rlE 'bwrap|HOST_TOOLS' apps/theoclaw/tests 2>/dev/null | sed 's/^/--exclude /' | tr '\\n' ' '); [ -z \"$F\" ] || THEOKIT_TEST_RUN_ID=1 pnpm exec vitest related --run --passWithNoTests $X $F"
-      },
-      {
-        "name": "types",
-        "command": "pnpm typecheck:only"
-      },
-      {
-        "name": "theoclaw-types",
-        "command": "pnpm --filter theoclaw run typecheck"
-      },
-      {
-        "name": "lint",
-        "command": "F=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | grep -E '\\.(ts|tsx|mts|cts|js|mjs|cjs)$' | tr '\\n' ' '); A=$(git diff --name-only --diff-filter=d HEAD~1 HEAD | tr '\\n' ' '); { [ -z \"$F\" ] || NODE_OPTIONS=--max-old-space-size=3072 pnpm exec eslint $F; } && { [ -z \"$A\" ] || pnpm exec prettier --check --ignore-unknown $A; }"
-      }
-    ],
-    "egress": [],
-    "original": {
-      "taskId": 914,
-      "costUsd": 0.13938250000000002,
-      "durationMs": 596972,
-      "attempts": 1,
-      "mergedSha": "241439d02201313abf0182677026faeaaff655ee"
     },
     "quick": false
   },
