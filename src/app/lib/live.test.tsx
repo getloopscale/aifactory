@@ -248,7 +248,7 @@ describe('useResource when its path changes', () => {
     rerender({ path: '/tasks/b' })
     await waitFor(() => expect(result.current.data).toEqual({ task: '/tasks/b' }))
 
-    act(() => first())
+    await act(() => first())
 
     await waitFor(() => expect(fetchMock).toHaveBeenLastCalledWith('/tasks/b', expect.anything()))
   })
@@ -352,5 +352,91 @@ describe('a stream closed for good', () => {
     expect(sources).toHaveLength(2)
     back()
     expect(sources[1]!.closed).toBe(true)
+  })
+})
+
+describe('a resource that is not enabled', () => {
+  const pause = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
+
+  function countSources() {
+    const opened: { closed: boolean }[] = []
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        static CLOSED = 2
+        closed = false
+        close() {
+          this.closed = true
+        }
+        constructor() {
+          opened.push(this)
+        }
+      },
+    )
+    return opened
+  }
+
+  it('reads nothing, polls nothing and opens no stream', async () => {
+    const fetchMock = vi.fn(async () => new Response('{"n":1}'))
+    vi.stubGlobal('fetch', fetchMock)
+    const sources = countSources()
+    const { result } = renderHook(() => useResource('/off', { enabled: false, everyMs: 10 }))
+    await pause(60)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(sources).toHaveLength(0)
+    expect(result.current).toMatchObject({ data: undefined, error: undefined, signedOut: false })
+    await act(async () => {
+      expect(await result.current.refresh()).toBe(false)
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('starts reading, polling and listening once enabled, and stops and forgets once disabled', async () => {
+    let served = 0
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ n: ++served })))
+    vi.stubGlobal('fetch', fetchMock)
+    const sources = countSources()
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useResource<{ n: number }>('/on', { enabled, everyMs: 20 }),
+      { initialProps: { enabled: false } },
+    )
+
+    rerender({ enabled: true })
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2))
+    await waitFor(() => expect(result.current.data).toBeDefined())
+    expect(sources).toHaveLength(1)
+
+    rerender({ enabled: false })
+    expect(result.current.data).toBeUndefined()
+    expect(sources[0]!.closed).toBe(true)
+    const calls = fetchMock.mock.calls.length
+    await pause(80)
+    act(() => announceChange())
+    expect(fetchMock).toHaveBeenCalledTimes(calls)
+    expect(result.current.data).toBeUndefined()
+  })
+
+  it('drops a read that was in flight when it was disabled', async () => {
+    let answer: (r: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))),
+    )
+    const { result, rerender } = renderHook(
+      ({ enabled }) => useResource('/late', { enabled, stream: false, everyMs: 600_000 }),
+      { initialProps: { enabled: true } },
+    )
+    rerender({ enabled: false })
+    answer(new Response('{"n":1}'))
+    await pause(10)
+    expect(result.current.data).toBeUndefined()
+  })
+
+  it('reads once and never again when everyMs is 0', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}'))
+    vi.stubGlobal('fetch', fetchMock)
+    renderHook(() => useResource('/once', { stream: false, everyMs: 0 }))
+    await pause(60)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })

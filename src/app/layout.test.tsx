@@ -310,6 +310,101 @@ describe('the layout', () => {
   })
 })
 
+describe('the panel API before a session exists (#1106)', () => {
+  type Source = { url: string; closed: boolean }
+  function fakeSources() {
+    const opened: Source[] = []
+    vi.stubGlobal(
+      'EventSource',
+      class {
+        static CLOSED = 2
+        closed = false
+        url: string
+        close() {
+          this.closed = true
+        }
+        constructor(url: string) {
+          this.url = url
+          opened.push(this)
+        }
+      },
+    )
+    return opened
+  }
+  const protectedCalls = (calls: Calls) =>
+    calls.filter((c) => c.url.startsWith('/api/panel/') && c.url !== '/api/panel/me')
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('asks only who is there once on the signed-out login, polls nothing and opens no stream', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const sources = fakeSources()
+    const calls = serve({ 'GET /api/panel/me': { owner: false } })
+    renderAt('/login')
+    await waitFor(() => expect(screen.getByText('the login')).toBeDefined())
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(calls.map((c) => c.url)).toEqual(['/api/panel/me'])
+    expect(sources).toHaveLength(0)
+  })
+
+  it('asks nothing else while it does not yet know who is there', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const sources = fakeSources()
+    const fetchMock = vi.fn((_url: string) => new Promise<Response>(() => {}))
+    vi.stubGlobal('fetch', fetchMock)
+    renderAt('/')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/panel/me'])
+    expect(sources).toHaveLength(0)
+  })
+
+  it('loads the shell and opens the stream once the owner is known', async () => {
+    const sources = fakeSources()
+    const calls = serve(signedIn)
+    renderAt('/')
+    await waitFor(() => {
+      const urls = calls.map((c) => c.url)
+      for (const url of ['inbox', 'health', 'pulse', 'repositories', 'setup', 'chats']) {
+        expect(urls).toContain(`/api/panel/${url}`)
+      }
+    })
+    expect(sources.map((s) => s.url)).toEqual(['/api/panel/stream'])
+  })
+
+  it('stops reading the panel and closes the stream after signing out', async () => {
+    const sources = fakeSources()
+    const routes: Record<string, unknown> = { ...signedIn }
+    const calls = serve(routes)
+    renderAt('/inbox')
+    const slow = { timeout: 10_000 }
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: t.menu.account })).toBeDefined(),
+      slow,
+    )
+    await waitFor(() => expect(sources).toHaveLength(1))
+
+    routes['GET /api/panel/me'] = { owner: false }
+    fireEvent.keyDown(screen.getByRole('button', { name: t.menu.account }), { key: 'Enter' })
+    fireEvent.click(screen.getByRole('menuitem', { name: t.menu.signOut }))
+    await waitFor(() => expect(screen.getByText('the login')).toBeDefined(), slow)
+    await waitFor(() => expect(sources[0]!.closed).toBe(true))
+
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const before = protectedCalls(calls).length
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(protectedCalls(calls)).toHaveLength(before)
+    expect(sources).toHaveLength(1)
+  }, 40_000)
+})
+
 describe('the status bar and the setup', () => {
   const item = (status: string) => ({ id: status, label: status, status, detail: '' })
   const noFindings = { ...signedIn, 'GET /api/panel/health': { cost: {}, findings: [] } }
@@ -441,8 +536,10 @@ describe('the owner is told when something waits', () => {
     vi.stubGlobal('Notification', FakeNotification)
     vi.spyOn(document, 'hasFocus').mockReturnValue(focused)
     const routes: Record<string, unknown> = { ...signedIn, 'GET /api/panel/inbox': { items: [] } }
-    serve(routes)
-    return (items: unknown[]) => {
+    const calls = serve(routes)
+    // The inbox is read only once the owner is known: a change given before that first read is no change.
+    return async (items: unknown[]) => {
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/panel/inbox')).toBe(true))
       routes['GET /api/panel/inbox'] = { items }
       act(() => announceChange())
     }
@@ -468,7 +565,7 @@ describe('the owner is told when something waits', () => {
     const give = setup(true, 'default')
     renderAt('/')
     await waitFor(() => expect(screen.getByText('the chat')).toBeDefined())
-    give([entry(1)])
+    await give([entry(1)])
     const live = await screen.findByTestId('attention-live')
     await waitFor(() => expect(live.textContent).toBe(ptBR.attention.one('pergunta 1')))
     expect(live.getAttribute('aria-live')).toBe('polite')
@@ -479,10 +576,10 @@ describe('the owner is told when something waits', () => {
     const give = setup(false, 'granted')
     renderAt('/')
     await waitFor(() => expect(screen.getByText('the chat')).toBeDefined())
-    give([entry(1)])
+    await give([entry(1)])
     await waitFor(() => expect(FakeNotification.made).toHaveLength(1))
     expect(FakeNotification.made[0]?.options?.body).toBe('pergunta 1')
-    give([entry(1)])
+    await give([entry(1)])
     expect(FakeNotification.made).toHaveLength(1)
     act(() => FakeNotification.made[0]?.onclick?.())
     await waitFor(() => expect(screen.getByText('a task')).toBeDefined())
@@ -492,7 +589,7 @@ describe('the owner is told when something waits', () => {
     const give = setup(true, 'granted')
     renderAt('/')
     await waitFor(() => expect(screen.getByText('the chat')).toBeDefined())
-    give([entry(3)])
+    await give([entry(3)])
     const link = await screen.findByRole('link', { name: ptBR.attention.openTask })
     expect(link.getAttribute('href')).toBe('/tasks/3')
     expect(FakeNotification.made).toHaveLength(0)
@@ -504,7 +601,7 @@ describe('the owner is told when something waits', () => {
       const give = setup(false, permission)
       renderAt('/')
       await waitFor(() => expect(screen.getByText('the chat')).toBeDefined())
-      give([entry(1)])
+      await give([entry(1)])
       await waitFor(() => expect(document.title).toBe('(1) aifactory'))
       expect(FakeNotification.made).toHaveLength(0)
       expect(FakeNotification.requestPermission).not.toHaveBeenCalled()
