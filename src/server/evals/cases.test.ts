@@ -17,7 +17,7 @@ import {
   heldForEvaluation,
   heldForReview,
 } from './cases'
-import { namingWeakness } from './compare'
+import { namingWeakness, summarize, type CaseResult } from './compare'
 
 const candidate = (taskId: number, repository: string, durationMs = 600_000): Candidate => ({
   taskId,
@@ -135,6 +135,18 @@ describe('markQuick', () => {
     expect(quick).toHaveLength(5)
     for (const id of quick) expect(base.results.find((r) => r.id === id)?.passed).toBe(true)
     expect(markQuick(all, 5, base.results).filter((c) => c.quick).map((c) => c.id)).toEqual(quick)
+  })
+
+  it('keeps a result in the committed baseline only for a case of the suite, and its summary over those (#1146)', () => {
+    const root = join(__dirname, '../../..')
+    const all = JSON.parse(readFileSync(join(root, 'evals/cases.json'), 'utf8')) as EvalCase[]
+    const base = JSON.parse(readFileSync(join(root, 'evals/baseline.json'), 'utf8')) as {
+      results: CaseResult[]
+      summary: unknown
+    }
+
+    expect(base.results.map((r) => r.id).sort()).toEqual(all.map((c) => c.id).sort())
+    expect(base.summary).toEqual(summarize(base.results))
   })
 })
 
