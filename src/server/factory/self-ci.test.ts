@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { selfCiRefusal } from './self-ci'
 
-const OWN = 'getloopscale/aifactory'
+const OWN = 'getloopscale/loopfactory'
 
 describe('selfCiRefusal', () => {
   it('refuses the factory repository with no required checks', () => {

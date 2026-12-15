@@ -6,7 +6,7 @@ import { scorerOf } from './scorers'
 const verdict = (over: Partial<ListedVerdict>): ListedVerdict => ({
   id: 1,
   runId: 10,
-  repository: 'getloopscale/aifactory',
+  repository: 'getloopscale/loopfactory',
   issueNumber: 50,
   label: 'significant_waste',
   reason: 'Read a.ts five times [3].',
@@ -20,7 +20,7 @@ const issue = (verdicts: ListedVerdict[], rate = { judged: 20, passed: 15 }) =>
     role: 'builder',
     verdicts,
     rate,
-    factoryRepository: 'getloopscale/aifactory',
+    factoryRepository: 'getloopscale/loopfactory',
   })
 
 describe('proposalIssue', () => {

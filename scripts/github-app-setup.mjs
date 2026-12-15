@@ -17,7 +17,7 @@ import { createServer } from 'node:http'
 const PORT = Number(process.env.PORT ?? 4567)
 const APP_NAME = process.env.APP_NAME ?? 'loopscalefactory'
 const APP_OWNER = process.env.APP_OWNER ?? 'getloopscale'
-const APP_URL = process.env.APP_URL ?? 'https://github.com/getloopscale/aifactory'
+const APP_URL = process.env.APP_URL ?? 'https://github.com/getloopscale/loopfactory'
 const WEBHOOK_URL = process.env.WEBHOOK_URL
 const ENV_FILE = process.env.ENV_FILE ?? `.env.${APP_NAME}`
 if (!/^[a-z0-9][a-z0-9-]*$/.test(APP_NAME)) {

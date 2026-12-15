@@ -232,10 +232,10 @@ type Timeouts = NonNullable<RunTaskDeps['timeouts']>
  * The sandbox stops a run after `sandboxMs`. A run is a builder (up to `agentMs`, cut by `agentTimeLeft` so the
  * checks and a review still fit), the checks, a review, and
  * at times a rework and the checks again. In a repository whose checks take twenty minutes on a busy machine
- * that is more than 50 minutes, and 8 runs were cut at 50 on 2026-11-11 (getloopscale/aifactory#4). The
+ * that is more than 50 minutes, and 8 runs were cut at 50 on 2026-11-11 (getloopscale/loopfactory#4). The
  * GitHub token is renewed while the run works (`renewGithubCredential`), so the limit is set by what a run
  * needs, not by the hour a token lasts. A first build that adds a package needs more than 25 minutes, and four
- * were cut at 25 on 2026-11-11 (getloopscale/aifactory#23), so a pass may take 45.
+ * were cut at 25 on 2026-11-11 (getloopscale/loopfactory#23), so a pass may take 45.
  */
 
 /** Why approved work is handed to a person instead of integrated, said on the issue and the task. */
@@ -553,7 +553,7 @@ export class Run {
 
   /**
    * The sandbox with its credentials renewed while the run works, and a GitHub token minted now: the wait for the
-   * sandbox has no limit, so the token it was created with may be about to end (getloopscale/aifactory#424).
+   * sandbox has no limit, so the token it was created with may be about to end (getloopscale/loopfactory#424).
    */
   private static async withFreshCredentials(
     c: RunContext,
@@ -785,7 +785,7 @@ export class Run {
   /**
    * A run sent back continues on the task's branch only while GitHub has it. A task resolved with no change
    * never pushed one, and a retry deletes it: fetching it would fail the task before any agent read the note
-   * (getloopscale/aifactory#54). Such a run starts over instead, and keeps what was asked for its prompt.
+   * (getloopscale/loopfactory#54). Such a run starts over instead, and keeps what was asked for its prompt.
    */
   private static async withoutLostBranch(c: RunContext): Promise<RunContext> {
     if (!c.continuation) return c
@@ -797,7 +797,7 @@ export class Run {
    * A send-back for a conflict with the integration branch is told which files git finds in conflict. When
    * git cannot say, the agent keeps the note as it was: a guessed list would send it to the wrong files.
    * The context is changed in place, never copied: the GitHub renewal writes its tokens on this object, and a
-   * copy would keep the first token for the whole run (getloopscale/aifactory#869).
+   * copy would keep the first token for the whole run (getloopscale/loopfactory#869).
    */
   private static async withConflictFiles(
     c: RunContext,
@@ -848,7 +848,7 @@ export class Run {
   /**
    * The commit on GitHub's `branch`, or empty when the branch does not exist. A run started again after its
    * process died finds the dead run's commits there; it replaces them, as a Retry does, but keeps the pull
-   * request open (getloopscale/aifactory#2).
+   * request open (getloopscale/loopfactory#2).
    */
   private static async remoteHeadOf(
     backend: SandboxBackend,

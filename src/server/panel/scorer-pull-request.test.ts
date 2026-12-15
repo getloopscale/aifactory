@@ -12,7 +12,7 @@ import {
   type ScorerDraftDeps,
 } from './scorer-pull-request'
 
-const REPO = 'getloopscale/aifactory'
+const REPO = 'getloopscale/loopfactory'
 
 const form = (over: Partial<ScorerForm> = {}): ScorerForm => ({
   name: 'Test discipline',

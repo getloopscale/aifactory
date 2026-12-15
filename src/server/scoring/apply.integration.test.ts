@@ -42,7 +42,7 @@ afterAll(() => getStorageManager().dispose())
 let seq = 0
 const NOW = new Date('2026-11-30T12:00:00Z')
 const HOUR = 60 * 60_000
-const FACTORY = 'getloopscale/aifactory'
+const FACTORY = 'getloopscale/loopfactory'
 
 async function aTask(issueNumber: number, repository = FACTORY) {
   const [i] = await getDb()
