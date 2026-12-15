@@ -10,6 +10,12 @@ import { en } from '../lib/copy/en'
 
 import Page from './page'
 
+vi.mock('../components/Assist', () => ({
+  Assist: ({ kind, context }: { kind: string; context?: string }) => (
+    <span data-testid="assist" data-kind={kind} data-context={context} />
+  ),
+}))
+
 window.localStorage.setItem(LANGUAGE_KEY, 'en')
 const render = (ui: ReactElement) =>
   rtlRender(<MemoryRouter>{ui}</MemoryRouter>, { wrapper: CopyProvider })
@@ -620,5 +626,133 @@ describe('the settings of the self-improvement page', () => {
     const row = within(screen.getByLabelText(s.sampleOf(name)).closest('tr') as HTMLElement)
     fireEvent.click(row.getByRole('button', { name: s.save }))
     expect(await row.findByText(/model id|400/)).toBeDefined()
+  })
+})
+
+const k = c.create
+const SCORERS_PATH = '/api/panel/self-improvement/scorers'
+
+/** A panel that answers the board, the scorers waiting for review, and a submitted scorer with `submitted`. */
+function scorersPanel(pending: unknown[], submitted: { status: number; body: unknown }) {
+  const calls: Call[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (path: string, init: RequestInit = {}) => {
+      const method = init.method ?? 'GET'
+      if (method !== 'GET') {
+        calls.push({ method, path, body: JSON.parse(String(init.body)) })
+        return new Response(JSON.stringify(submitted.body), { status: submitted.status })
+      }
+      const body = path === SCORERS_PATH ? { scorers: pending } : board()
+      return new Response(JSON.stringify(body), { status: 200 })
+    }),
+  )
+  return calls
+}
+
+const openForm = async () =>
+  fireEvent.click(await screen.findByRole('tab', { name: c.tabs.create }))
+
+const type = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } })
+
+describe('a new scorer written on the self-improvement page (#1102)', () => {
+  it('asks for every part of a scorer, with an assistant under each text box', async () => {
+    scorersPanel([], { status: 200, body: {} })
+    render(<Page />)
+    await openForm()
+    for (const label of [k.name, k.question, k.assess, k.outOfScope]) {
+      expect(screen.getByLabelText(label)).toBeDefined()
+    }
+    for (const role of ['builder', 'reviewer', 'merger']) {
+      expect(screen.getByLabelText(c.roles[role]!)).toBeDefined()
+    }
+    expect(screen.getByLabelText(k.needsIssue)).toBeDefined()
+    expect(screen.getByLabelText(k.labelNameOf(3))).toBeDefined()
+    expect(screen.getByLabelText(k.scoreOf(1))).toBeDefined()
+    expect(screen.getByLabelText(k.meaningOf(2))).toBeDefined()
+    expect((screen.getByLabelText(k.cannotTellOf(3)) as HTMLInputElement).checked).toBe(true)
+    const assists = screen.getAllByTestId('assist')
+    expect(assists).toHaveLength(
+      screen.getAllByRole('textbox', { name: /./ }).filter((b) => b.tagName === 'TEXTAREA').length,
+    )
+    expect(assists.every((a) => a.dataset.kind === 'scorer')).toBe(true)
+  })
+
+  it('sends what the owner wrote and links the draft pull request it opened', async () => {
+    const calls = scorersPanel([], {
+      status: 200,
+      body: {
+        key: 'tests_run',
+        number: 41,
+        url: 'https://github.com/o/r/pull/41',
+        existing: false,
+      },
+    })
+    render(<Page />)
+    await openForm()
+    type(k.name, 'Tests run')
+    type(k.question, 'Did it run the tests?')
+    fireEvent.click(screen.getByLabelText(c.roles.reviewer!))
+    fireEvent.click(screen.getByLabelText(k.needsIssue))
+    type(k.assess, 'Whether tests ran.')
+    type(k.outOfScope, 'Whether they pass.')
+    type(k.labelNameOf(1), 'Ran')
+    type(k.meaningOf(1), 'ran them')
+    type(k.labelNameOf(2), 'Skipped')
+    type(k.meaningOf(2), 'ran none')
+    type(k.labelNameOf(3), 'Unclear')
+    type(k.meaningOf(3), 'not shown')
+    fireEvent.click(screen.getByRole('button', { name: k.submit }))
+
+    expect(await screen.findByText(k.opened(41))).toBeDefined()
+    expect(screen.getByRole('link', { name: k.pullRequest(41) }).getAttribute('href')).toBe(
+      'https://github.com/o/r/pull/41',
+    )
+    expect(calls).toEqual([
+      {
+        method: 'POST',
+        path: SCORERS_PATH,
+        body: {
+          name: 'Tests run',
+          question: 'Did it run the tests?',
+          roles: ['builder', 'reviewer'],
+          needsIssue: true,
+          assess: 'Whether tests ran.',
+          outOfScope: 'Whether they pass.',
+          labels: [
+            { name: 'Ran', score: 1, meaning: 'ran them', cannotTell: false },
+            { name: 'Skipped', score: 0, meaning: 'ran none', cannotTell: false },
+            { name: 'Unclear', score: 0, meaning: 'not shown', cannotTell: true },
+          ],
+        },
+      },
+    ])
+  })
+
+  it('says why a scorer was refused and marks the field', async () => {
+    scorersPanel([], {
+      status: 400,
+      body: { error: 'labels.none_failing', message: 'the scorer was refused' },
+    })
+    render(<Page />)
+    await openForm()
+    fireEvent.click(screen.getByRole('button', { name: k.submit }))
+    expect(await screen.findByText(k.refusals.none_failing!(0.5))).toBeDefined()
+    const labels = screen.getByRole('group', { name: k.labels })
+    expect(labels.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText(k.name).getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('lists the scorers whose pull request is open as waiting for review, with the link', async () => {
+    scorersPanel(
+      [{ key: 'tests_run', name: 'Tests run', number: 41, url: 'https://github.com/o/r/pull/41' }],
+      { status: 200, body: {} },
+    )
+    render(<Page />)
+    const waiting = within(await screen.findByRole('region', { name: k.pendingTitle }))
+    expect(waiting.getByText('Tests run')).toBeDefined()
+    expect(waiting.getByRole('link').getAttribute('href')).toBe('https://github.com/o/r/pull/41')
+    expect(waiting.getByText(k.pullRequest(41))).toBeDefined()
   })
 })

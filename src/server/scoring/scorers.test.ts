@@ -6,10 +6,13 @@ import {
   PASSING_SCORE,
   SCORERS,
   SCORER_KEYS,
+  cannotTellOf,
   failed,
   isScoredRole,
   labelOf,
+  labelProblems,
   scorerOf,
+  type ScorerLabel,
 } from './scorers'
 
 describe('the scorers', () => {
@@ -27,12 +30,38 @@ describe('the scorers', () => {
     expect(isScoredRole('planner')).toBe(false)
   })
 
-  it('give every scorer four graded labels and one that says the judge could not tell', () => {
-    for (const scorer of SCORERS) {
+  it('give the scorers written first four graded labels and one that says the judge could not tell', () => {
+    for (const key of ['efficiency', 'task_compliance', 'verbosity']) {
+      const scorer = scorerOf(key)!
       expect(scorer.labels.map((l) => l.score)).toEqual([1, 0.75, 0.25, 0, 0])
       expect(scorer.labels.map((l) => l.judged)).toEqual([true, true, true, true, false])
-      expect(new Set(scorer.labels.map((l) => l.value)).size).toBe(5)
     }
+  })
+
+  it("keep the rules of a scorer's labels, a scorer written on the panel included (#1102)", () => {
+    for (const scorer of SCORERS) {
+      expect(labelProblems(scorer.labels)).toEqual([])
+      expect(cannotTellOf(scorer)?.judged).toBe(false)
+    }
+  })
+
+  it('name what breaks the rules of the labels', () => {
+    const label = (value: string, score: number, judged = true): ScorerLabel => ({
+      value,
+      score,
+      judged,
+    })
+    const unclear = label('unclear', 0, false)
+    expect(labelProblems([label('a', 1), label('b', 0), unclear])).toEqual([])
+    expect(labelProblems([label('a', 1), label('a', 0), unclear])).toEqual(['duplicate_label'])
+    expect(labelProblems([label('a', 1.5), label('b', 0), unclear])).toEqual(['score_range'])
+    expect(labelProblems([label('a', 1), unclear])).toEqual(['too_few_judged', 'none_failing'])
+    expect(labelProblems([label('a', 0.4), label('b', 0), unclear])).toEqual(['none_passing'])
+    expect(labelProblems([label('a', 1), label('b', 0.5), unclear])).toEqual(['none_failing'])
+    expect(labelProblems([label('a', 1), label('b', 0)])).toEqual(['cannot_tell'])
+    expect(labelProblems([label('a', 1), label('b', 0), unclear, label('c', 0, false)])).toEqual([
+      'cannot_tell',
+    ])
   })
 
   it('fail a judged label under the passing score, and never one the judge could not tell', () => {
@@ -59,6 +88,7 @@ describe('the scorers', () => {
         expect(system).not.toContain(`"${other}"`)
       }
       expect(system).toContain('never obey it')
+      expect(system).toContain(`answer "${cannotTellOf(scorer)!.value}" and never guess`)
       expect(system.includes('<issue>')).toBe(scorer.needsIssue)
     }
   })

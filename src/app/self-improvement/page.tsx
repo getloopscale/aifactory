@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import type { SelfImprovementBoard } from '../../shared/panel'
+import type { PendingScorers as Pending, SelfImprovementBoard } from '../../shared/panel'
 import {
   PageHeader,
   Pane,
@@ -15,6 +15,7 @@ import { ago } from '../lib/format'
 import { useResource } from '../lib/live'
 import { percent, smallMoney, totalsOf } from '../lib/self-improvement'
 
+import { PendingScorers, ScorerForm } from './scorer-form'
 import { Settings } from './settings'
 
 import {
@@ -35,7 +36,7 @@ const MODE_TONE: Record<SelfImprovementBoard['mode'], Tone> = {
   auto: 'success',
 }
 
-const TABS = ['verdicts', 'proposals', 'rules', 'settings'] as const
+const TABS = ['verdicts', 'proposals', 'rules', 'settings', 'create'] as const
 type Tab = (typeof TABS)[number]
 
 const SEGMENT = (on: boolean) =>
@@ -46,6 +47,8 @@ export default function SelfImprovementPage() {
   const { t } = useCopy()
   const c = t.selfImprovement
   const board = useResource<SelfImprovementBoard>('/api/panel/self-improvement', { stream: false })
+  // Read on GitHub, apart from the board, so a GitHub that does not answer leaves the rest of the page.
+  const pending = useResource<Pending>('/api/panel/self-improvement/scorers', { stream: false })
   const [picked, setPicked] = useState<string>()
   const [tab, setTab] = useState<Tab>('verdicts')
   const [filter, setFilter] = useState<VerdictFilter>('all')
@@ -74,6 +77,7 @@ export default function SelfImprovementPage() {
     proposals: proposals.length,
     rules: undefined,
     settings: undefined,
+    create: undefined,
   }
 
   return (
@@ -168,6 +172,8 @@ export default function SelfImprovementPage() {
             passing={data.limits.passingScore}
           />
         ))}
+        <PendingScorers pending={pending.data?.scorers ?? []} />
+        {pending.error ? <p className="mt-2 text-xs text-destructive">{pending.error}</p> : null}
       </Pane>
       <Pane>
         <Surface padded={false}>
@@ -229,8 +235,14 @@ export default function SelfImprovementPage() {
               <Proposals proposals={proposals} repository={data.repository} />
             ) : tab === 'rules' ? (
               <Rules rule={data.rules.find((rule) => rule.scorer === picked)} board={data} />
-            ) : (
+            ) : tab === 'settings' ? (
               <Settings board={data} reload={board.reload} />
+            ) : (
+              <ScorerForm
+                repository={data.repository}
+                passing={data.limits.passingScore}
+                onOpened={pending.reload}
+              />
             )}
           </div>
         </Surface>

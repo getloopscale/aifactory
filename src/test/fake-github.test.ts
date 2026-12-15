@@ -533,3 +533,31 @@ describe('what the doctor reads on the fake GitHub', () => {
     expect([...github.repo(REPO).labels]).toEqual(['factory'])
   })
 })
+
+describe('a commit made through the fake GitHub (#1102)', () => {
+  it('writes the files over the parent tree and moves no branch until one is created at it', async () => {
+    const github = new FakeGithub()
+    const repo = github.repo(REPO).prepare().files('workspace', { 'a.ts': 'old', 'b.ts': 'b' })
+
+    const sha = await github.createCommit(REPO, 't', {
+      parent: 'b'.repeat(40),
+      message: 'm',
+      files: [{ path: 'a.ts', content: 'new' }],
+    })
+
+    expect(repo.heads.get('workspace')).toBe('b'.repeat(40))
+    await github.createBranch(REPO, 't', 'side', sha)
+    expect(await github.readFile(REPO, 't', 'a.ts', 'side')).toBe('new')
+    expect(await github.readFile(REPO, 't', 'b.ts', 'side')).toBe('b')
+    expect(await github.readFile(REPO, 't', 'a.ts', 'workspace')).toBe('old')
+  })
+
+  it('lists the open pull requests into a branch with their titles', async () => {
+    const { github } = withPullRequest()
+    await open(github, true)
+    expect(await github.openPullRequestsInto(REPO, 't', 'workspace')).toMatchObject([
+      { title: 'Add truncate', headRef: 'factory/7', draft: true },
+    ])
+    expect(await github.openPullRequestsInto(REPO, 't', 'develop')).toEqual([])
+  })
+})

@@ -23,6 +23,7 @@ const NEEDS_WORDS: Record<AssistKind, boolean> = {
   resolution: true,
   pr_title: true,
   pr_description: true,
+  scorer: true,
   setup: false,
 }
 
