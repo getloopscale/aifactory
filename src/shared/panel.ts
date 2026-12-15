@@ -397,17 +397,23 @@ export type HealthReport = {
     groups: CostGroup[]
   }
   findings: FindingView[]
-  /** The assistants' model provider refusing their calls, once however often it refused; null while it answers. */
-  assistProvider: AssistProviderRefusal | null
+  /**
+   * The assistants' model providers refusing their calls, one per provider however often it refused, oldest first;
+   * empty while they answer.
+   */
+  assistProviders: AssistProviderRefusal[]
 }
 
+/** Why a provider refused: the account has no credit, or the key itself is refused (HTTP 401). */
+export type AssistRefusalReason = 'credit' | 'auth'
+
 /**
- * The model provider of the panel's assistants refusing for the account's credit (`factory/assist-provider.ts`).
- * Only this classification is kept: never the provider's answer, which can carry account data.
+ * A model provider of the panel's assistants refusing their calls (`factory/assist-provider.ts`). Only this
+ * classification is kept: never the provider's answer, which can carry account data.
  */
 export type AssistProviderRefusal = {
   provider: string
-  reason: 'credit'
+  reason: AssistRefusalReason
   /** When the refusals started, and when the latest one came. */
   since: string
   lastAt: string
@@ -725,6 +731,12 @@ export type TaskDiff =
 
 /** Whether the conversation box may offer `guide`, and why not. */
 export type GuideView = { available: boolean; reason?: string }
+
+/**
+ * What `GET /api/panel/inbox` answers: the tasks that wait for a person, and the assistants a provider refuses the
+ * key of (#1137), which wait for the owner as much and belong to no task.
+ */
+export type InboxReport = { items: InboxItem[]; alerts: AssistProviderRefusal[] }
 
 /** What the inbox lists: a task that waits for a person, and why. */
 export type InboxItem = {

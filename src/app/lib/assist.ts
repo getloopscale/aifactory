@@ -85,7 +85,13 @@ export function proposalOf(thread: UIMessage[]): Proposal | undefined {
 
 /** A provider's name as the owner knows it (`anthropic` is Anthropic). */
 export const providerName = (provider: string) =>
-  provider === 'anthropic' ? 'Anthropic' : provider === 'openai' ? 'OpenAI' : provider
+  provider === 'anthropic'
+    ? 'Anthropic'
+    : provider === 'openai'
+      ? 'OpenAI'
+      : provider === 'openrouter'
+        ? 'OpenRouter'
+        : provider
 
 /**
  * Why the assistant could not answer, in words an owner can act on. The framework sends the page only "An error
@@ -99,6 +105,7 @@ export function assistProblem(
 ): string | undefined {
   if (!error) return undefined
   if (refusal?.reason === 'credit') return t.creditRefused(providerName(refusal.provider))
+  if (refusal?.reason === 'auth') return t.keyRefused(providerName(refusal.provider))
   const message = error.message
   if (/\b(401|403)\b|forbidden|policy/i.test(message)) return t.signIn
   // "Your credit balance is too low" is Anthropic's wording.

@@ -52,8 +52,8 @@ export const assistantSystem = (spec: AssistantSpec): string =>
  * where the factory's credentials are, so it carries `onlyTools` with exactly the tools of its spec and, unless
  * the spec says `knowledge: false`, the knowledge base's two (read-only); and every tool that changes something
  * is behind an approval the owner gives on the page. The `ChatGPT` provider is not part of the framework's
- * own model resolution, so the plugins are handed over explicitly; the assistants' provider among them is
- * watched for a refusal for credit, which the framework would otherwise drop (`assist-provider.ts`).
+ * own model resolution, so the plugins are handed over explicitly; the assistants' providers among them are
+ * watched for a refused key or a refusal for credit, which the framework would otherwise drop (`assist-provider.ts`).
  */
 export function buildAssistant(model: string, spec: AssistantSpec) {
   const tools = assistantTools(spec)

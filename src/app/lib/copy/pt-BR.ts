@@ -1350,6 +1350,8 @@ export const ptBR: Copy = {
       title: 'O provedor de modelo dos assistentes está recusando as chamadas',
       detail: (provider: string) =>
         `${provider} recusa os assistentes do painel porque a conta da chave está sem crédito. Adicione crédito a essa conta ou aponte FACTORY_ASSIST_MODEL para outro provedor.`,
+      authDetail: (provider: string) =>
+        `${provider} recusa a própria chave (HTTP 401), então todo assistente nele falha: o chat, os guias, o coordenador, o juiz de prontidão e os avaliadores. Troque a chave no servidor; a Configuração mostra o que ${provider} disse.`,
     },
     actions: {
       run: {
@@ -1888,6 +1890,8 @@ export const ptBR: Copy = {
       'O assistente está sem crédito de modelo: defina ANTHROPIC_API_KEY no servidor (veja Configuração).',
     creditRefused: (provider: string) =>
       `O provedor de modelo do assistente (${provider}) recusou a chamada: a conta da chave está sem crédito. Adicione crédito a essa conta ou aponte FACTORY_ASSIST_MODEL para outro provedor.`,
+    keyRefused: (provider: string) =>
+      `O provedor de modelo do assistente (${provider}) recusa a chave. Troque a chave no servidor (veja Configuração).`,
     couldNot: (message: string) => `O assistente não conseguiu responder: ${message}`,
   },
   agentGroups: {
@@ -2572,6 +2576,9 @@ export const ptBR: Copy = {
     handoff: 'Precisa de uma pessoa',
     failed: 'Falhou',
     main_red: 'A branch padrão está vermelha',
+    keyRefused: 'A chave de um assistente é recusada',
+    keyRefusedDetail: (provider: string) =>
+      `${provider} recusa a chave dos assistentes que rodam nele, então eles falham até ela ser trocada.`,
   },
   code: {
     heading: 'Modo Código',

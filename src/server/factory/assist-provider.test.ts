@@ -2,8 +2,11 @@ import { Provider } from 'loopzero-agents'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  ASSIST_PROVIDER_KEY,
   isCreditRefusal,
   parseRefusal,
+  refusalKey,
+  refusalReason,
   watchedFetch,
   watchedProviders,
   type RefusalStore,
@@ -26,20 +29,30 @@ const malformedBody = JSON.stringify({
   error: { type: 'invalid_request_error', message: `messages: field required (${ACCOUNT})` },
 })
 
+/** OpenRouter's answer to a key it refuses, as production got it (#1137). */
+const authBody = JSON.stringify({ error: { message: 'User not found.', code: 401 } })
+
+/** The store as `settingStore` keeps it: one refusal per provider, cleared only by an answer of that provider. */
 function memoryStore() {
-  const calls: { kind: 'refused' | 'accepted'; provider: string; at: Date }[] = []
-  let refusal: { since: Date; at: Date } | null = null
+  const calls: { kind: 'refused' | 'accepted'; provider: string; at: Date; reason?: string }[] = []
+  const refusals = new Map<string, { since: Date; at: Date; reason: string }>()
   const store: RefusalStore = {
-    async refused(provider, at) {
-      calls.push({ kind: 'refused', provider, at })
-      refusal = { since: refusal?.since ?? at, at }
+    async refused(provider, at, reason) {
+      calls.push({ kind: 'refused', provider, at, reason })
+      const had = refusals.get(provider)
+      refusals.set(provider, { since: had?.since ?? at, at, reason: had?.reason ?? reason })
     },
     async accepted(provider, startedAt) {
       calls.push({ kind: 'accepted', provider, at: startedAt })
-      if (refusal && refusal.at < startedAt) refusal = null
+      const had = refusals.get(provider)
+      if (had && had.at < startedAt) refusals.delete(provider)
     },
   }
-  return { store, calls, current: () => refusal }
+  return {
+    store,
+    calls,
+    current: (provider = 'anthropic') => refusals.get(provider) ?? null,
+  }
 }
 
 const answer = (status: number, body: string) => async () => new Response(body, { status })
@@ -72,6 +85,30 @@ describe('isCreditRefusal', () => {
   })
 })
 
+describe('refusalReason', () => {
+  it('reads a 401 as a refused key, whatever the body, and a refusal for credit as credit', () => {
+    expect(refusalReason(401, authBody)).toBe('auth')
+    expect(refusalReason(401, '')).toBe('auth')
+    expect(refusalReason(401, '{"error":{"type":"authentication_error"}}')).toBe('auth')
+    expect(refusalReason(400, creditBody)).toBe('credit')
+  })
+
+  it('reads nothing else as a refusal', () => {
+    expect(refusalReason(403, authBody)).toBeNull()
+    expect(refusalReason(400, malformedBody)).toBeNull()
+    expect(refusalReason(429, authBody)).toBeNull()
+    expect(refusalReason(500, 'boom')).toBeNull()
+  })
+})
+
+describe('refusalKey', () => {
+  it('keeps the key Anthropic always had, and gives every other provider its own', () => {
+    expect(refusalKey('anthropic')).toBe(ASSIST_PROVIDER_KEY)
+    expect(refusalKey('openrouter')).toBe(`${ASSIST_PROVIDER_KEY}.openrouter`)
+    expect(refusalKey('openrouter').startsWith(ASSIST_PROVIDER_KEY)).toBe(true)
+  })
+})
+
 describe('watchedFetch', () => {
   it('records a refusal for credit, and hands the response on untouched', async () => {
     captureLogs()
@@ -84,10 +121,52 @@ describe('watchedFetch', () => {
 
     expect(response.status).toBe(400)
     expect(await response.text()).toBe(creditBody)
-    expect(calls.map((c) => [c.kind, c.provider])).toEqual([['refused', 'anthropic']])
+    expect(calls.map((c) => [c.kind, c.provider, c.reason])).toEqual([
+      ['refused', 'anthropic', 'credit'],
+    ])
     expect(logs).toEqual([
       JSON.stringify({ event: 'assist_provider_refused', provider: 'anthropic', reason: 'credit' }),
     ])
+  })
+
+  it('records a refused key, keeping nothing of what the provider said', async () => {
+    captureLogs()
+    const { store, calls } = memoryStore()
+    const response = await watchedFetch(
+      'openrouter',
+      store,
+      answer(401, authBody),
+    )('https://openrouter.ai/api/v1/chat/completions', {
+      headers: { authorization: `Bearer ${KEY}` },
+    })
+
+    expect(response.status).toBe(401)
+    expect(await response.text()).toBe(authBody)
+    expect(calls.map((c) => [c.kind, c.provider, c.reason])).toEqual([
+      ['refused', 'openrouter', 'auth'],
+    ])
+    expect(logs).toEqual([
+      JSON.stringify({ event: 'assist_provider_refused', provider: 'openrouter', reason: 'auth' }),
+    ])
+    const everything = JSON.stringify({ logs, calls })
+    expect(everything).not.toContain('SENTINEL')
+    expect(everything).not.toContain('User not found')
+  })
+
+  it("never lets one provider's answer clear another's refusal", async () => {
+    const { store, current } = memoryStore()
+    let clock = 1_000
+    const now = () => new Date(clock)
+    await watchedFetch('openrouter', store, answer(401, authBody), now)('u')
+    await watchedFetch('anthropic', store, answer(400, creditBody), now)('u')
+    clock = 2_000
+    await watchedFetch('anthropic', store, answer(200, '{}'), now)('u')
+
+    expect(current('anthropic')).toBeNull()
+    expect(current('openrouter')?.reason).toBe('auth')
+    clock = 3_000
+    await watchedFetch('openrouter', store, answer(200, '{}'), now)('u')
+    expect(current('openrouter')).toBeNull()
   })
 
   it('never logs the key or the body, and a refusal keeps only its classification', async () => {
@@ -107,7 +186,7 @@ describe('watchedFetch', () => {
     const { store, calls } = memoryStore()
     for (const [status, body] of [
       [400, malformedBody],
-      [401, '{"error":{"type":"authentication_error"}}'],
+      [403, authBody],
       [500, 'boom'],
     ] as const) {
       const response = await watchedFetch('anthropic', store, answer(status, body))('u')
@@ -166,12 +245,14 @@ describe('watchedFetch', () => {
 })
 
 describe('watchedProviders', () => {
-  it('wraps the fetch of the assistants provider only, keeping its profile', async () => {
+  it('wraps the fetch of the watched providers only, keeping their profile', async () => {
     const { store, calls } = memoryStore()
     const builtins = Provider.builtins()
     const watched = watchedProviders(builtins, store)
 
     expect(watched.map((p) => p.name)).toEqual(builtins.map((p) => p.name))
+    const openrouter = watched.find((p) => p.name === 'openrouter')
+    if (openrouter?.kind !== 'model-provider') throw new Error('no openrouter provider')
     const anthropic = watched.find((p) => p.name === 'anthropic')
     if (anthropic?.kind !== 'model-provider') throw new Error('no anthropic provider')
     const original = builtins.find((p) => p.name === 'anthropic')
@@ -181,7 +262,8 @@ describe('watchedProviders', () => {
       transform: undefined,
     })
     for (const plugin of watched) {
-      if (plugin.name !== 'anthropic') expect(builtins).toContain(plugin)
+      if (plugin.name !== 'anthropic' && plugin.name !== 'openrouter')
+        expect(builtins).toContain(plugin)
     }
 
     vi.stubGlobal('fetch', answer(400, creditBody))
@@ -191,7 +273,17 @@ describe('watchedProviders', () => {
     } finally {
       vi.unstubAllGlobals()
     }
-    expect(calls.map((c) => c.kind)).toEqual(['refused'])
+    vi.stubGlobal('fetch', answer(401, authBody))
+    try {
+      const fetcher = openrouter.profile.transform?.fetch?.({ apiKey: KEY })
+      await fetcher?.('https://openrouter.ai/api/v1/chat/completions')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(calls.map((c) => [c.kind, c.provider, c.reason])).toEqual([
+      ['refused', 'anthropic', 'credit'],
+      ['refused', 'openrouter', 'auth'],
+    ])
   })
 })
 
@@ -207,6 +299,21 @@ describe('parseRefusal', () => {
       reason: 'credit',
       since: '2026-11-28T10:00:00.000Z',
       lastAt: '2026-11-28T10:40:00.000Z',
+    })
+    expect(
+      parseRefusal(
+        JSON.stringify({
+          provider: 'openrouter',
+          reason: 'auth',
+          since: '2026-12-12T08:00:00.000Z',
+        }),
+        undefined,
+      ),
+    ).toEqual({
+      provider: 'openrouter',
+      reason: 'auth',
+      since: '2026-12-12T08:00:00.000Z',
+      lastAt: '2026-12-12T08:00:00.000Z',
     })
     expect(parseRefusal(undefined, undefined)).toBeNull()
     expect(parseRefusal('not json', undefined)).toBeNull()

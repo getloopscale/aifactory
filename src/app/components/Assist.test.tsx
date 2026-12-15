@@ -35,20 +35,20 @@ const proposed = (input: object) => [
 ]
 
 /** What `GET /api/panel/health` answers; the component reads it only once the assistant failed. */
-let assistProvider: unknown
+let assistProviders: unknown[]
 let healthReads: number
 
 beforeEach(() => {
   used = []
   agent = { thread: [], status: 'idle', error: undefined, send: vi.fn(), reset: vi.fn() }
-  assistProvider = null
+  assistProviders = []
   healthReads = 0
   vi.stubGlobal(
     'fetch',
     vi.fn(async (path: string) => {
       if (path !== '/api/panel/health') return new Response('{}', { status: 404 })
       healthReads += 1
-      return new Response(JSON.stringify({ cost: {}, findings: [], assistProvider }))
+      return new Response(JSON.stringify({ cost: {}, findings: [], assistProviders }))
     }),
   )
 })
@@ -192,7 +192,7 @@ describe('the assistant under a text box', () => {
   })
 
   it('names credit as the cause when the provider refused for it, never "An error occurred."', async () => {
-    assistProvider = creditRefusal
+    assistProviders = [creditRefusal]
     agent.status = 'error'
     agent.error = new Error('An error occurred.')
     mount({ kind: 'changes', text: 'fix the header' })
@@ -244,7 +244,7 @@ describe('the assistant in the language of the panel', () => {
     ['pt-BR', ptBR],
   ] as const)('names the refusal for credit in %s', async (language, copy) => {
     window.localStorage.setItem(LANGUAGE_KEY, language)
-    assistProvider = creditRefusal
+    assistProviders = [creditRefusal]
     agent.status = 'error'
     agent.error = new Error('An error occurred.')
     render(

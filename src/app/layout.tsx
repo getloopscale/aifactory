@@ -230,7 +230,7 @@ function Shell() {
   const me = useResource<{ owner: boolean; name?: string; language?: string }>('/api/panel/me', {
     everyMs: 60_000,
   })
-  const inbox = useResource<{ items: InboxItem[] }>('/api/panel/inbox')
+  const inbox = useResource<{ items: InboxItem[]; alerts?: unknown[] }>('/api/panel/inbox')
   const health = useResource<HealthReport>('/api/panel/health', { everyMs: 60_000 })
   const pulse = useResource<PulseReport>('/api/panel/pulse')
   const repositories = useResource<RepositoriesView>('/api/panel/repositories', {
@@ -275,11 +275,13 @@ function Shell() {
   })
 
   const items = inbox.data?.items
-  const count = signedIn ? (items?.length ?? 0) : 0
+  // A refused key waits for the owner like a task does (#1137), so it counts in the inbox's number.
+  const alerts = inbox.data?.alerts?.length ?? 0
+  const count = signedIn ? (items?.length ?? 0) + alerts : 0
   useTabSigns(count)
   const attention = useAttention(items, signedIn)
-  const waiting = inbox.data?.items.length ?? 0
-  const wrong = (health.data?.findings.length ?? 0) + (health.data?.assistProvider ? 1 : 0)
+  const waiting = (inbox.data?.items.length ?? 0) + alerts
+  const wrong = (health.data?.findings.length ?? 0) + (health.data?.assistProviders?.length ?? 0)
   const name = me.data?.name ?? t.layout.ownerName
   const pulseNow = pulse.data ?? undefined
   const signOut = () =>

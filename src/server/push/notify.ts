@@ -1,5 +1,5 @@
 import type { PushPayload } from '../../shared/push'
-import type { InboxItem } from '../../shared/panel'
+import type { AssistProviderRefusal, InboxItem } from '../../shared/panel'
 
 export type PushMessage = { identity: string; at: string; payload: PushPayload }
 
@@ -14,15 +14,35 @@ const TITLES: Record<InboxItem['kind'], string> = {
   main_red: 'The default branch went red',
 }
 
+/** An assistant whose key a provider refuses is one item per provider, however often it refused (#1137). */
+export const alertIdentity = (alert: Pick<AssistProviderRefusal, 'provider' | 'reason'>) =>
+  `assist:${alert.provider}:${alert.reason}`
+
+/** The message of a refused key: it belongs to no task, so it leads to the health page. */
+function alertMessage(alert: AssistProviderRefusal, origin: string): PushMessage {
+  return {
+    identity: alertIdentity(alert),
+    at: alert.since,
+    payload: {
+      title: "An assistant's key is refused",
+      body: `${alert.provider} refuses the key of the assistants that run on it, so they fail until it is replaced.`,
+      url: `${origin}/health`,
+      tag: `assist-${alert.provider}`,
+    },
+  }
+}
+
 /**
  * The messages to send for one device, from the inbox now and the identities that device already got: one per
  * new identity. An item's time (`at`, the latest stage event of its task) moves while the item stays, so it is
- * never what makes an item new: an item is new when its identity is not among those the device holds.
+ * never what makes an item new: an item is new when its identity is not among those the device holds. The
+ * inbox's alerts (`alerts`) are items the same way.
  */
 export function newMessages(
   inbox: InboxItem[],
   delivered: string[],
   origin: string,
+  alerts: AssistProviderRefusal[] = [],
 ): PushMessage[] {
   const seen = new Set(delivered)
   const out = new Map<string, PushMessage>()
@@ -40,11 +60,20 @@ export function newMessages(
       },
     })
   }
+  for (const alert of alerts) {
+    const message = alertMessage(alert, origin)
+    if (!seen.has(message.identity) && !out.has(message.identity))
+      out.set(message.identity, message)
+  }
   return [...out.values()]
 }
 
 /** The identities a device got that are no longer in the inbox: forgetting them makes a return a new item. */
-export function departed(inbox: InboxItem[], delivered: string[]): string[] {
-  const present = new Set(inbox.map(identityOf))
+export function departed(
+  inbox: InboxItem[],
+  delivered: string[],
+  alerts: AssistProviderRefusal[] = [],
+): string[] {
+  const present = new Set([...inbox.map(identityOf), ...alerts.map(alertIdentity)])
   return delivered.filter((identity) => !present.has(identity))
 }

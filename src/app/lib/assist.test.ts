@@ -249,9 +249,19 @@ describe('assistProblem with what the factory recorded of the provider', () => {
   })
 
   it('names another provider by the name it was recorded with', () => {
-    expect(
-      assistProblem(new Error('x'), en.assistProblems, { ...refusal, provider: 'openrouter' }),
-    ).toBe(en.assistProblems.creditRefused('openrouter'))
+    expect(assistProblem(new Error('x'), en.assistProblems, { ...refusal, provider: 'groq' })).toBe(
+      en.assistProblems.creditRefused('groq'),
+    )
+  })
+
+  it('names a refused key apart from a refusal for credit', () => {
+    const problem = assistProblem(new Error('An error occurred.'), en.assistProblems, {
+      ...refusal,
+      provider: 'openrouter',
+      reason: 'auth',
+    })
+    expect(problem).toBe(en.assistProblems.keyRefused('OpenRouter'))
+    expect(problem).not.toMatch(/credit/)
   })
 })
 
