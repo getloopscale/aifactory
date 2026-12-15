@@ -17,8 +17,8 @@ describe('the installable panel', () => {
   }
 
   it('has a standalone manifest with both icon sizes and a maskable one', () => {
-    expect(manifest.name).toBe('aifactory')
-    expect(manifest.short_name).toBe('aifactory')
+    expect(manifest.name).toBe('LoopFactory')
+    expect(manifest.short_name).toBe('LoopFactory')
     expect(manifest.display).toBe('standalone')
     expect(manifest.start_url).toBe('/')
     const sizes = manifest.icons.map((i) => i.sizes)
@@ -28,9 +28,10 @@ describe('the installable panel', () => {
     for (const icon of manifest.icons) read(`public${icon.src}`)
   })
 
-  it('links the manifest and names the page aifactory', () => {
+  it('links the manifest and names the page LoopFactory', () => {
     const html = read('index.html')
-    expect(html).toContain('<title>aifactory</title>')
+    expect(html).toContain('<title>LoopFactory</title>')
+    expect(html).toContain('name="apple-mobile-web-app-title" content="LoopFactory"')
     expect(html).toContain('rel="manifest" href="/manifest.webmanifest"')
     expect(html).toContain('name="theme-color"')
     expect(html).toContain('rel="apple-touch-icon"')
@@ -82,6 +83,38 @@ async function click(url: string, windows: ReturnType<typeof windowAt>[]) {
   })
   return { result: await done, openWindow }
 }
+
+describe('a push without a title', () => {
+  it('is shown as LoopFactory, still grouped by its tag', async () => {
+    const listeners = new Map<string, (event: unknown) => void>()
+    const showNotification = vi.fn(async () => undefined)
+    const self = {
+      location: { origin: 'https://panel.test' },
+      addEventListener: (type: string, listener: (event: unknown) => void) =>
+        listeners.set(type, listener),
+      registration: { showNotification },
+    }
+    runInNewContext(read('public/sw.js'), { self, URL })
+    let done: Promise<unknown> = Promise.resolve()
+    listeners.get('push')!({
+      data: { json: () => ({ body: 'b', url: '/' }) },
+      waitUntil: (promise: Promise<unknown>) => (done = promise),
+    })
+    await done
+    expect(showNotification).toHaveBeenCalledWith(
+      'LoopFactory',
+      expect.objectContaining({ tag: 'aifactory' }),
+    )
+  })
+})
+
+describe('the chat pages', () => {
+  it('name the tab LoopFactory', () => {
+    for (const page of ['src/app/page.tsx', 'src/app/chat/[chatId]/page.tsx']) {
+      expect(read(page)).toContain('<Metadata title="LoopFactory"')
+    }
+  })
+})
 
 describe('a click on a notification', () => {
   it('focuses a window already at the link', async () => {

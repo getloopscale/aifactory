@@ -98,6 +98,14 @@ export async function baselineSubscription(db: Database, subscriptionId: number)
 
 const NOT_CONFIGURED = { configured: false } as const
 
+/** The message a test sends: the product's name, and a link back to the panel. */
+export const testMessage = (origin: string) => ({
+  title: 'LoopFactory',
+  body: 'Notifications are on for this device.',
+  url: origin,
+  tag: 'push-test',
+})
+
 /** A test message to every device, now. A gone endpoint is deleted, as in a pass. */
 export async function sendTest(
   deps: Pick<PushPassDeps, 'db' | 'config' | 'sender'>,
@@ -106,12 +114,7 @@ export async function sendTest(
   if (!config) return { ...NOT_CONFIGURED, sent: 0, failed: 0, removed: 0 }
   const out = { configured: true, sent: 0, failed: 0, removed: 0 }
   for (const sub of await listSubscriptions(db)) {
-    const outcome = await sender(sub, {
-      title: 'aifactory',
-      body: 'Notifications are on for this device.',
-      url: config.origin,
-      tag: 'push-test',
-    })
+    const outcome = await sender(sub, testMessage(config.origin))
     if (outcome.ok) out.sent++
     else if (isGone(outcome)) {
       await removeSubscriptionById(db, sub.id)
