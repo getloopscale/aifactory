@@ -56,6 +56,14 @@ export function anthropicEgress(credential: ClaudeCredential): {
 }
 
 /**
+ * What the interactive CLI asks at its start besides the API (#1120): reachable, with no credential attached, since
+ * the API rule already signs the requests that need one. A headless pass never asks it.
+ */
+export const CLAUDE_INTERACTIVE_EGRESS: readonly { domain: string }[] = [
+  { domain: 'platform.claude.com' },
+]
+
+/**
  * Picks the credential from the environment. `FACTORY_CLAUDE_AUTH` chooses when both are set;
  * otherwise the subscription token wins over the API key, and a missing credential is an error
  * that names both.
@@ -149,6 +157,7 @@ export function claudeCodeHarness(
     ...(options.model ? { model: options.model } : {}),
     ...(options.effort ? { effort: options.effort } : {}),
     egress: async () => [anthropicEgress(credential)],
+    interactiveEgress: () => [...CLAUDE_INTERACTIVE_EGRESS],
 
     async prepare(backend) {
       const install = await backend.execute(

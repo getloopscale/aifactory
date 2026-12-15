@@ -8,7 +8,7 @@ import { cloneRepository } from './clone'
 import { sandboxSpecFor } from './conversation'
 import { dropGithubCredential } from './credential-renewal'
 import { errorMessage } from './error-message'
-import { INSTANCE } from './run-support'
+import { INSTANCE, mergeEgress } from './run-support'
 import { labelsWithRepoChoice, loadRepoConfig } from './repo-config'
 import type { RunTaskDeps } from './run-types'
 import { createIsolatedSandbox, terminals, type IsolatedSandbox, type Terminal } from './sandbox'
@@ -146,8 +146,11 @@ export async function openTerminalSession(
 
   try {
     const ready = { row, harness, token, repo }
+    const base = await sandboxSpecFor(deps, ready)
     const spec = {
-      ...(await sandboxSpecFor(deps, ready)),
+      ...base,
+      // The CLI's interactive start reaches hosts a headless pass never does (#1120).
+      egress: mergeEgress([base.egress, harness.interactiveEgress?.() ?? []]),
       // The session may last two hours, whatever a run's own limit is.
       timeoutMs: TERMINAL_TOTAL_MS + 10 * 60_000,
       owner: { owner: 'task' as const, taskId: row.id, run: `terminal-${rowId}` },
