@@ -179,6 +179,11 @@ export interface CodingHarness {
    * (`assertSessionId`) before it is put in the command.
    */
   interactive?(sessionId: string): string
+  /**
+   * The hosts this agent's interactive CLI needs beyond `egress`, only for a terminal: never a headless pass. A rule
+   * here carries no credential unless the CLI's start needs one.
+   */
+  interactiveEgress?(): EgressRule[]
 }
 
 /** Whether a run can be watched: someone listens, and the sandbox hands output over as it comes. */
