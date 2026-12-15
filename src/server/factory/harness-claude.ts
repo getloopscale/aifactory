@@ -63,7 +63,8 @@ export function anthropicEgress(credential: ClaudeCredential): {
 export function claudeCredentialFromEnv(env: NodeJS.ProcessEnv): ClaudeCredential {
   const apiKey = env.ANTHROPIC_API_KEY
   const token = env.CLAUDE_CODE_OAUTH_TOKEN
-  const wanted = env.FACTORY_CLAUDE_AUTH
+  // An empty override is unset: `.env.example` leaves it blank.
+  const wanted = env.FACTORY_CLAUDE_AUTH || undefined
   if (wanted !== undefined && wanted !== 'api-key' && wanted !== 'subscription') {
     throw new Error(`FACTORY_CLAUDE_AUTH must be api-key or subscription, got ${wanted}`)
   }

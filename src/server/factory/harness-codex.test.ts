@@ -334,6 +334,18 @@ describe('codexCredentialFromEnv', () => {
       /api-key or subscription/,
     )
   })
+
+  it('treats an empty FACTORY_CODEX_AUTH as unset', () => {
+    expect(() =>
+      codexCredentialFromEnv({ FACTORY_CODEX_AUTH: '', FACTORY_CODEX_HOME: home }, has(false)),
+    ).toThrow(/OPENAI_API_KEY is not set and there is no Codex login/)
+    expect(
+      codexCredentialFromEnv({ OPENAI_API_KEY: 'k', FACTORY_CODEX_AUTH: '' }, has(true)),
+    ).toEqual({
+      kind: 'api-key',
+      secret: 'k',
+    })
+  })
 })
 
 describe('placeholderAuth', () => {
