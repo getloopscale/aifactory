@@ -1,4 +1,4 @@
-import { route } from '@getloopscale/loopzero/server/define'
+import { route } from 'loopzero/server/define'
 
 import { ownerOnly } from '../../panel/policy'
 import { workDeps } from '../../panel/deps'

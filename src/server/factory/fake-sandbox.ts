@@ -1,4 +1,4 @@
-import { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { SandboxBackend } from 'loopzero-agents/sandbox'
 
 import type {
   IsolatedSandbox,

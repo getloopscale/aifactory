@@ -1,11 +1,7 @@
 import { and, count, desc, eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import {
-  PostgresJobBackend,
-  createOutbox,
-  createQueueClient,
-} from '@getloopscale/loopzero/server/jobs'
-import { getStorageManager } from '@getloopscale/loopzero/server/storage'
+import { PostgresJobBackend, createOutbox, createQueueClient } from 'loopzero/server/jobs'
+import { getStorageManager } from 'loopzero/server/storage'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createPool, getDb, getPool, readDatabaseUrl } from '../db'

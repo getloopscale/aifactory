@@ -29,14 +29,14 @@ allowBuilds:
   electron: false
   electron-winstaller: false
 minimumReleaseAgeExclude:
-  - '@getloopscale/loopzero-agents@0.1.0'
-  - '@getloopscale/loopzero-http@0.1.0'
-  - '@getloopscale/loopzero-presenter@0.1.0'
-  - '@getloopscale/loopzero-sdk-tools@0.1.0'
-  - '@getloopscale/loopzero-sdk@0.1.0'
-  - '@getloopscale/loopzero-ui@0.1.0'
-  - '@getloopscale/loopzero@0.1.0'
-  - '@getloopscale/ui@0.38.0'
+  - 'loopzero'
+  - 'loopzero-agents'
+  - 'loopzero-http'
+  - 'loopzero-presenter'
+  - 'loopzero-sdk'
+  - 'loopzero-sdk-tools'
+  - 'loopzero-ui'
+  - '@getloopscale/ui'
 
 packages:
   - desktop

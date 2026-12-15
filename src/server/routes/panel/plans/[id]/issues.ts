@@ -1,4 +1,4 @@
-import { route } from '@getloopscale/loopzero/server/define'
+import { route } from 'loopzero/server/define'
 import { z } from 'zod'
 
 import { refusal, workDeps } from '../../../../panel/deps'

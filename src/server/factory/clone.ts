@@ -4,7 +4,7 @@ import {
   shellEscapePosix,
   type ProvisionRepoOptions,
   type SandboxBackend,
-} from '@getloopscale/loopzero-agents/sandbox'
+} from 'loopzero-agents/sandbox'
 
 import type { GithubStep } from './credential-renewal'
 

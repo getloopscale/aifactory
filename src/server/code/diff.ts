@@ -1,4 +1,4 @@
-import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from 'loopzero-agents/sandbox'
 
 import type { CodeDiff, CodeDiffFile, CodeDiffHunk } from '../../shared/code'
 import { validBranch } from '../factory/repo-config'

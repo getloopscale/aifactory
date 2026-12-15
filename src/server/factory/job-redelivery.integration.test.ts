@@ -2,7 +2,7 @@
 // person sees it, and nothing runs again.
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { eq } from 'drizzle-orm'
-import { getStorageManager } from '@getloopscale/loopzero/server/storage'
+import { getStorageManager } from 'loopzero/server/storage'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDb, getPool, readDatabaseUrl } from '../db'

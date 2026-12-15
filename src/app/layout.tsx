@@ -1,7 +1,10 @@
-import '@getloopscale/loopzero-ui/styles.css'
+import 'loopzero-ui/styles.css'
+// The primitives of @getloopscale/ui carry classes Tailwind never scans in node_modules, and loopzero-ui 0.3 no
+// longer ships their rules: without this the menu's scroll area grows wider than the menu.
+import '@getloopscale/ui/components.css'
 import './globals.css'
 
-import { ThemeProvider } from '@getloopscale/loopzero-ui'
+import { ThemeProvider } from 'loopzero-ui'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router'
 

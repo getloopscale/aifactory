@@ -16,7 +16,7 @@ vi.mock('../lib/live', () => ({
     return () => opens.delete(l)
   },
 }))
-vi.mock('@getloopscale/loopzero-ui', () => ({ ToolCallCard: () => null }))
+vi.mock('loopzero-ui', () => ({ ToolCallCard: () => null }))
 
 import { useTranscript } from './Transcript'
 

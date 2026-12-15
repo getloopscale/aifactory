@@ -12,7 +12,7 @@ const served = vi.hoisted(() => ({
 }))
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('../lib/api', () => api)
-vi.mock('@getloopscale/loopzero/client', () => ({
+vi.mock('loopzero/client', () => ({
   useAgent: () => ({ thread: [], status: 'idle', error: undefined, send: vi.fn(), reset: vi.fn() }),
 }))
 vi.mock('../lib/live', () => ({

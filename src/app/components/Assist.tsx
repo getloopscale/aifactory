@@ -1,5 +1,5 @@
 import { Button, Input } from '@getloopscale/ui'
-import { useAgent } from '@getloopscale/loopzero/client'
+import { useAgent } from 'loopzero/client'
 import { useEffect, useState } from 'react'
 
 import type { AssistProviderRefusal, HealthReport } from '../../shared/panel'

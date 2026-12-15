@@ -61,7 +61,7 @@ Only the server reads the private key; it goes to no log and no response. The Cl
 
 ## Readiness
 
-Without `DATABASE_URL` the server starts and `/api/ready` answers 503 and the server logs "Database "main" not configured". With a `DATABASE_URL` that is not a `postgres://` URL, `@getloopscale/loopzero` refuses to start and shows the configuration error.
+Without `DATABASE_URL` the server starts and `/api/ready` answers 503 and the server logs "Database "main" not configured". With a `DATABASE_URL` that is not a `postgres://` URL, `loopzero` refuses to start and shows the configuration error.
 
 ## Database
 

@@ -68,6 +68,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The factory runs on the LoopZero packages published without a scope (`loopzero` 0.8.0, `loopzero-agents` 0.7.0, `loopzero-sdk` 0.6.0, `loopzero-ui` 0.3.1), which replace the deprecated `@getloopscale/loopzero*` 0.1.0, and on react-router 8, lucide-react 1, `@vercel/sandbox` 5 and `@xterm/xterm` 6. A checkout needs `pnpm install` before its next start (#1115)
 - The `self-improve` cron runs every ten minutes instead of once an hour, still at most ten verdicts a pass, so one skipped tick costs ten minutes and not an hour (#1101)
 - The Dogfooding page is a board like the task board, listed under Operations in the menu. A round is shown as six columns (planned, running, passed, failed, findings, reproduced) with a card for each journey and finding, and the other rounds are picked beside the title
 - A card on the board shows the risk of the change as a meter of three bars, one, two or three filled, where it wrote the level. The level and each reason are in a tooltip, one reason a line
@@ -116,6 +117,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The inbox entry of the menu is announced with a space before its count ("Inbox 2"); a screen reader used to read the name and the number as one word (#1115)
 - The server and the workers start again after a fresh install: `vite`, `@vitejs/plugin-react` and `tsx` are now development dependencies of the project, because `loopzero start` refuses to run when they do not resolve from its root, and pnpm installed them only as dependencies of other packages (#1111)
 - A comparison of two branches that changes 300 files or more is refused by name instead of being read as its first 300 files: GitHub lists the files of a comparison only on its first page, so the factory read a larger change as a smaller one (#821)
 - A merge of the integration branch that changes only the whitespace of what the task wrote no longer keeps the earlier approval: the task's patch is compared with `git patch-id --verbatim`, and the reviewer reads the merge (#872)

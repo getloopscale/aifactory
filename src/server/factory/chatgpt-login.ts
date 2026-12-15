@@ -5,7 +5,7 @@ import {
   loginWithDevice,
   readStoredOAuth,
   type CredentialStoreConfig,
-} from '@getloopscale/loopzero-agents/auth'
+} from 'loopzero-agents/auth'
 
 /**
  * The owner's ChatGPT subscription as the assistant's model. The framework's `openai-chatgpt` provider

@@ -3,7 +3,7 @@ import { once } from 'node:events'
 
 import { eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import { getStorageManager } from '@getloopscale/loopzero/server/storage'
+import { getStorageManager } from 'loopzero/server/storage'
 import { Sandbox } from 'e2b'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 

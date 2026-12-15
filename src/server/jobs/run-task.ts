@@ -1,4 +1,4 @@
-import { defineJob } from '@getloopscale/loopzero/server/jobs'
+import { defineJob } from 'loopzero/server/jobs'
 import { z } from 'zod'
 
 import { eq } from 'drizzle-orm'

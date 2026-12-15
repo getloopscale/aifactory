@@ -1,7 +1,7 @@
 import { MessageSquare } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { useAgent } from '@getloopscale/loopzero/client'
+import { useAgent } from 'loopzero/client'
 
 import type { ChatMessageView, ChatModel } from '../../../shared/panel'
 import { AGENT_PATH, chatApi, displayed, handedOver, handOver, promptWith } from '../../lib/chat'

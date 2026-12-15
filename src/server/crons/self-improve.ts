@@ -1,4 +1,4 @@
-import { defineCron } from '@getloopscale/loopzero/server/cron'
+import { defineCron } from 'loopzero/server/cron'
 
 import { getPool } from '../db'
 import { FACTORY_REPOSITORY } from '../evals/cases'

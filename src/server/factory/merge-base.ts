@@ -1,4 +1,4 @@
-import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import type { SandboxBackend } from 'loopzero-agents/sandbox'
 
 import { must } from './run-support'
 

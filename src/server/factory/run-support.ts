@@ -1,4 +1,4 @@
-import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from 'loopzero-agents/sandbox'
 
 import { FACTORY_SIGNATURE } from '../../shared/personas'
 import type { RiskAssessment } from '../../shared/panel'

@@ -80,7 +80,7 @@ reads that file, not a convention.
   a second agent means adding a second file, not registering anything.
 - **Sub-folders under `agents/` are semantic, not routes.** `tools/`, `skills/`, `prompts/` and
   `hooks/` are skipped by the route scanner, so `tools/weather.ts` never becomes an endpoint.
-- **LoopZero first.** Before adding a library or a mechanism, check what `@getloopscale/loopzero` already ships.
+- **LoopZero first.** Before adding a library or a mechanism, check what `loopzero` already ships.
   A gap becomes an issue on `getloopscale/loopzero`, and a workaround cites it.
 - **One Postgres pool, owned by LoopZero.** Get it from `getPool()`, which goes through
   `getStorageManager().usePostgres`. Never `new pg.Pool` in application code: the manager drains

@@ -83,7 +83,12 @@ function Place({
       to={to}
       aria-current={active ? 'page' : undefined}
       aria-label={
-        attention ? `${label}, ${t.menu.setupNeedsAttention(attention.count)}` : undefined
+        attention
+          ? `${label}, ${t.menu.setupNeedsAttention(attention.count)}`
+          : // Two inline spans have no space between them in the name a screen reader says.
+            count
+            ? `${label} ${count}`
+            : undefined
       }
       className={`${row} ${active ? HERE : ''}`}
     >

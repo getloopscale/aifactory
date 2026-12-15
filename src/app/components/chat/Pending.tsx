@@ -1,4 +1,4 @@
-import { AgentErrorCard, ApprovalCard } from '@getloopscale/loopzero-ui'
+import { AgentErrorCard, ApprovalCard } from 'loopzero-ui'
 import { Button } from '@getloopscale/ui'
 
 import type { RepositoriesView } from '../../../shared/panel'

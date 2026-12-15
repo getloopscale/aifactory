@@ -18,7 +18,7 @@ vi.mock('./live', () => ({
 }))
 
 vi.mock('../components/Assist', () => ({ Assist: () => <p>assist</p> }))
-vi.mock('@getloopscale/loopzero-ui', () => ({
+vi.mock('loopzero-ui', () => ({
   ChatMessageResponse: ({ text }: { text: string }) => <div>{text}</div>,
 }))
 

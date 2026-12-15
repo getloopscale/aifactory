@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEntry, AgentsView } from '../../shared/panel'
 import { PERSONAS } from '../../shared/personas'
 
-vi.mock('@getloopscale/loopzero/client', () => ({ Metadata: () => null }))
+vi.mock('loopzero/client', () => ({ Metadata: () => null }))
 
 import Page from './page'
 import { CopyProvider, LANGUAGE_KEY } from '../lib/copy'

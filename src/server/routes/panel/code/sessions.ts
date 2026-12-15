@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 
-import { route } from '@getloopscale/loopzero/server/define'
+import { route } from 'loopzero/server/define'
 import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
 
