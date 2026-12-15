@@ -51,19 +51,26 @@ function Mode({ mode, c }: { mode: AutomationModeView; c: Texts }) {
   )
 }
 
-function Decision({ automation, t }: { automation: AutomationView; t: Copy }) {
+function Decision({ automation }: { automation: AutomationView }) {
+  const { t, language } = useCopy()
   const c = t.automations
-  if (automation.lastDecision === undefined) return <p>{c.noHistory}</p>
-  if (automation.lastDecision === null) return <p>{c.noDecision}</p>
   const d = automation.lastDecision
   return (
     <p>
-      <span className="text-muted-foreground">{c.lastDecision} </span>
-      <time dateTime={d.at} title={d.at}>
-        {ago(d.at, Date.now(), t.time)}
-      </time>
-      <span className="font-mono"> · {d.summary}</span>
-      {d.reason ? <span className="block text-muted-foreground">{d.reason}</span> : null}
+      <span className="text-muted-foreground">{c.lastDecision}: </span>
+      {d === undefined ? (
+        c.noHistory
+      ) : d === null ? (
+        c.noDecision
+      ) : (
+        <>
+          <time dateTime={d.at} title={d.at}>
+            {ago(d.at, Date.now(), t.time)} · {new Date(d.at).toLocaleString(language)}
+          </time>
+          <span className="font-mono"> · {d.summary}</span>
+          {d.reason ? <span className="block text-muted-foreground">{d.reason}</span> : null}
+        </>
+      )}
     </p>
   )
 }
@@ -85,7 +92,10 @@ function Automation({ automation, t }: { automation: AutomationView; t: Copy }) 
               ))}
             </ul>
           ) : null}
-          <Decision automation={automation} t={t} />
+          <Decision automation={automation} />
+          {automation.kind === 'cron' ? (
+            <p className="text-muted-foreground">{c.lastPass}</p>
+          ) : null}
         </div>
       }
     />

@@ -1818,9 +1818,11 @@ export const en = {
     invalid: (raw: string) => `invalid value "${raw}": the factory refuses it`,
     overrides: (n: number) =>
       n === 1 ? '1 repository chooses its own' : `${n} repositories choose their own`,
-    lastDecision: 'Newest decision',
-    noDecision: 'No decision recorded yet.',
-    noHistory: 'Records no decisions of its own.',
+    lastDecision: 'Newest recorded decision',
+    lastPass:
+      'Last pass: not recorded. The factory keeps no log of a cron’s passes, only of the decisions they record.',
+    noDecision: 'none recorded yet.',
+    noHistory: 'none, it records no decisions of its own.',
     timeNote:
       'The time is that of the newest decision recorded, not of the last pass: a pass that decides nothing records nothing.',
     about: {

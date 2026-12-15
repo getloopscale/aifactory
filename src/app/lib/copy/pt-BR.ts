@@ -2122,9 +2122,11 @@ export const ptBR: Copy = {
     invalid: (raw: string) => `valor inválido "${raw}": a fábrica o recusa`,
     overrides: (n: number) =>
       n === 1 ? '1 repositório escolhe o seu' : `${n} repositórios escolhem o seu`,
-    lastDecision: 'Decisão mais recente',
-    noDecision: 'Nenhuma decisão registrada ainda.',
-    noHistory: 'Não registra decisões próprias.',
+    lastDecision: 'Decisão registrada mais recente',
+    lastPass:
+      'Última passada: não registrada. A fábrica não guarda registro das passadas de um cron, só das decisões que elas registram.',
+    noDecision: 'nenhuma registrada ainda.',
+    noHistory: 'nenhuma, não registra decisões próprias.',
     timeNote:
       'O horário é o da decisão mais recente registrada, não o da última passada: uma passada que nada decide nada registra.',
     about: {

@@ -118,6 +118,15 @@ describe('the folded menu', () => {
     ).toBeNull()
   })
 
+  it('marks the automations page when the owner is on it (#1099)', () => {
+    mount('/automations')
+    const link = screen.getByRole('link', { name: t.places.automations })
+    expect(link.getAttribute('aria-current')).toBe('page')
+    expect(
+      screen.getByRole('link', { name: t.places.board }).getAttribute('aria-current'),
+    ).toBeNull()
+  })
+
   it('marks the place for a page inside it, and "Novo chat" only on the empty conversation', () => {
     mount('/tasks/12')
     expect(screen.getByRole('link', { name: t.places.board }).getAttribute('aria-current')).toBe(

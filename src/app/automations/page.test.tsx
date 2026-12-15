@@ -99,6 +99,33 @@ describe('the automations page (#1099)', () => {
     expect(screen.getByText(en.automations.timeNote)).toBeTruthy()
   })
 
+  it('dates the newest decision in full and names it a decision, never a run', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    serve(() => Response.json(VIEW))
+    render(<Page />)
+
+    const improve = await rowOf('improve')
+    const time = improve.getByText(new Date(at).toLocaleString('en'), { exact: false })
+    expect(time.tagName).toBe('TIME')
+    expect(time.getAttribute('dateTime')).toBe(at)
+    for (const id of ['improve', 'schedule', 'supervise'])
+      expect(
+        (await rowOf(id)).getByText(en.automations.lastDecision, { exact: false }),
+      ).toBeTruthy()
+  })
+
+  it('says of every cron that its last pass is not recorded, and of a step nothing of the kind', async () => {
+    window.localStorage.setItem(LANGUAGE_KEY, 'en')
+    serve(() => Response.json(VIEW))
+    render(<Page />)
+
+    const crons = within(await screen.findByRole('list', { name: en.automations.crons }))
+    const cronCount = VIEW.automations.filter((a) => a.kind === 'cron').length
+    expect(crons.getAllByText(en.automations.lastPass)).toHaveLength(cronCount)
+    const steps = within(screen.getByRole('list', { name: en.automations.steps }))
+    expect(steps.queryByText(en.automations.lastPass)).toBeNull()
+  })
+
   it('says it loads, then the error the server gave', async () => {
     window.localStorage.setItem(LANGUAGE_KEY, 'en')
     serve(() => Response.json({ message: 'database is down' }, { status: 500 }))
@@ -117,5 +144,6 @@ describe('the automations page (#1099)', () => {
     expect(await screen.findByRole('heading', { name: ptBR.automations.heading })).toBeTruthy()
     expect(screen.getByText(ptBR.automations.about.improve)).toBeTruthy()
     expect((await rowOf('schedule')).getByText(ptBR.automations.noDecision)).toBeTruthy()
+    expect((await rowOf('schedule')).getByText(ptBR.automations.lastPass)).toBeTruthy()
   })
 })
