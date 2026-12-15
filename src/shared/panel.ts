@@ -1388,6 +1388,8 @@ export type DogfoodRoundView = {
   skippedTags: string[]
   startedAt: string
   endedAt: string | null
+  /** Why the round ended before any agent ran (staging not deployed, or serving another commit), or null. */
+  reason: string | null
   journeys: DogfoodJourneyView[]
   findings: DogfoodFindingView[]
 }

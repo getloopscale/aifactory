@@ -8,6 +8,7 @@ import {
 import { parseExploration, parseJourney, parseReproduction, type SeenFinding } from './answer'
 import {
   endJourney,
+  endRoundUnrun,
   keepShots,
   recordReproduction,
   reportFinding,
@@ -36,6 +37,11 @@ export type RoundDeps = SettleDeps & {
   /** One agent pass on staging in a sandbox of its own, with nothing kept from another pass. */
   agent: (prompt: string, label: string) => Promise<AgentRun>
   journeys?: readonly Journey[]
+  /**
+   * Moves staging to the round's release and checks that it serves the tag's commit, before any agent (#1143).
+   * Returns why it does not, or nothing when it does. A round with no staging check runs as it is.
+   */
+  preflight?: (round: { tag: string; sha: string }) => Promise<string | undefined>
 }
 
 /** The role exploration findings are filed under. */
@@ -143,6 +149,12 @@ export async function runRound(deps: RoundDeps, roundId: number): Promise<Settle
   const { round, journeys: rows } = await roundProgress(deps.db, roundId)
   if (round.state !== 'running') {
     throw new Error(`dogfooding round ${roundId} already ended as ${round.state}`)
+  }
+  // Every delivery checks again: a redelivered job may find staging moved since the first.
+  const unrun = deps.preflight && (await deps.preflight({ tag: round.tag, sha: round.sha }))
+  if (unrun) {
+    await endRoundUnrun(deps.db, roundId, unrun, deps.now?.())
+    return { state: 'incomplete', filed: 0, held: 0, duplicate: 0 }
   }
   const open = new Set(
     rows.filter((j) => j.state === 'planned' || j.state === 'running').map((j) => j.journey),

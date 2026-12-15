@@ -79,6 +79,42 @@ const findings = async () =>
   ])
 
 describe('running a dogfooding round', () => {
+  it('ends incomplete with the reason, and runs no agent, when staging serves another commit', async () => {
+    const id = await round()
+    const { round: d, passes } = deps({})
+    const asked: unknown[] = []
+    d.preflight = async (r) => {
+      asked.push(r)
+      return 'staging serves commit ab40351b0000, not v1.0.0 (sha-1)'
+    }
+
+    expect(await runRound(d, id)).toEqual({ state: 'incomplete', filed: 0, held: 0, duplicate: 0 })
+
+    expect(asked).toEqual([{ tag: 'v1.0.0', sha: 'sha-1' }])
+    expect(passes).toEqual([])
+    const [row] = await getDb().select().from(dogfoodRound)
+    expect(row).toMatchObject({
+      state: 'incomplete',
+      reason: 'staging serves commit ab40351b0000, not v1.0.0 (sha-1)',
+    })
+    expect(row.endedAt).not.toBeNull()
+    expect(await journeys()).toEqual([
+      ['release', 'planned'],
+      ['send-work-back', 'planned'],
+    ])
+  })
+
+  it('runs the round when staging serves the tag', async () => {
+    const id = await round()
+    const { round: d, passes } = deps({ explorer: NOTHING })
+    d.preflight = async () => undefined
+
+    expect((await runRound(d, id)).state).toBe('passed')
+    expect(passes).toHaveLength(3)
+    const [row] = await getDb().select().from(dogfoodRound)
+    expect(row.reason).toBeNull()
+  })
+
   it('passes when every journey passed and the explorer saw nothing', async () => {
     const id = await round()
     const { round: d, passes, opened } = deps({ explorer: NOTHING })

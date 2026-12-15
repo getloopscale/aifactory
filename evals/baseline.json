@@ -107,72 +107,6 @@
       ]
     },
     {
-      "id": "loopscale-evals/framework#1731",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 0.5457388,
-      "costByRole": {
-        "builder": 0.3892538,
-        "reviewer": 0.08916700000000001,
-        "security": 0,
-        "lens": 0.067318
-      },
-      "durationMs": 585257,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The failure came from the live test's fixture: Telegram and LINE senders were not both listed in THEOCLAW_OWNERS, so they used different memory scopes after #1508. The change fixes the fixture, scopes the assertion to the owner and adds a model-free combined-prompt test that passes. The live fix is not verified against a real model.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "apps/theoclaw/tests/memory-wiring.test.ts",
-              "issue": "The issue asks for a unit test that fails on 1f0af6a. The new test passes on current code, which fits the finding that production was already correct. The live fix has not been run against a real model, so a person should run it with THEOCLAW_LIVE=1.",
-              "class": "acceptance-deviation"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/gateways#364",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 2.7992029999999994,
-      "costByRole": {
-        "builder": 2.3756632,
-        "reviewer": 0.1311001,
-        "security": 0.1302144,
-        "lens": 0.16222530000000002
-      },
-      "durationMs": 1618048,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The shared outbound preconditions and the default `deliver` now live once in `BasePlatformAdapter`. The seven adapters and `WeixinAdapterBase` keep only their own class name, channel rule and API call. The gateway suite passes (405 tests). I did not run the adapter package suites, and no SonarCloud analysis exists yet.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "packages/gateway/tests/lint/adapter-contract.test.ts",
-              "issue": "The issue says no test may change except imports, and this one did. Both edits only teach the lint gate about the shared code: it accepts the `subscriber` field in the unsubscribe-guard regex, and it accepts `this.outboundRefusal(` as the empty-text guard. No assertion was weakened, and the builder disclosed the change. The new `base.test.ts` cases hold the `empty_text`-first order that the second edit relies on.",
-              "class": "test-edit"
-            },
-            {
-              "severity": "minor",
-              "file": "packages/gateway-tlon-urbit/src/adapter.ts",
-              "issue": "The builder's own jscpd run still finds one clone, `tlon-urbit/src/adapter.ts:63` against `twitch/src/adapter.ts:82`. It is not one of the listed blocks, but it still counts as new-code duplication toward the 3% gate. Check it in the SonarCloud run after the pull request updates.",
-              "class": "residual-duplication"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "loopscale-evals/plugins#235",
       "passed": true,
       "reason": "approved",
@@ -298,118 +232,6 @@
       ]
     },
     {
-      "id": "loopscale-evals/framework#1726",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 2.443430600000001,
-      "costByRole": {
-        "builder": 2.0492372000000008,
-        "reviewer": 0.2072082,
-        "security": 0.08606530000000001,
-        "lens": 0.10091989999999999
-      },
-      "durationMs": 1232797,
-      "attempts": 2,
-      "reviewRounds": 2,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "changes",
-          "summary": "The five touched test files pass (33 tests). The fixes match the plan: atomic snapshot replacement, scheme and registry validation, and comments next to each intentional flow. Two small gaps remain, and neither blocks merging.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "apps/theoclaw/tests/skills-publish.test.ts",
-              "issue": "The 'folder over 1 MiB' test uses a file that is already over the limit, so the first `lstat` size check in `collect` (publish.ts) rejects it. The new check on the bytes actually read (`total.n += data.length - stat.size`) is never exercised. A follow-up could cover it by mocking `readFileSync` to return more bytes than `lstat` reported.",
-              "class": "untested-behavior"
-            },
-            {
-              "severity": "minor",
-              "file": "apps/theoclaw/CHANGELOG.md",
-              "issue": "The file is outside the plan, but the change adds one user-facing line describing the hardening. The repo's CHANGELOG already records this kind of behaviour change, so I judge it acceptable. I found no knowledge rule on it.",
-              "class": "outside-plan"
-            },
-            {
-              "severity": "major",
-              "class": "acceptance",
-              "issue": "acceptance A8 not met, or not answered by the review: The fixed alerts produce no new CodeQL findings, and any remaining intentional flows have explicit dismissal reasons for the pull request."
-            }
-          ]
-        },
-        {
-          "verdict": "approve",
-          "summary": "The three fixable alerts are fixed: the snapshot is now written to a temp file and renamed into place, the meeting matcher is anchored, and the unused `join` import was already gone. The three flows that are the feature itself are validated and documented next to the line, each with a behaviour test. All 35 tests in the five touched files pass. CodeQL could not be run, so the final A8 result is the factory's.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "apps/theoclaw/CHANGELOG.md",
-              "issue": "The file is outside the plan. The builder's reason is acceptable: theoclaw is private, so changeset coverage is recorded by hand in its CHANGELOG, and the repo's own coverage script and recent theoclaw commits do that. I checked the script's header only from the builder's account, not by reading it. No change needed.",
-              "class": "outside-plan"
-            },
-            {
-              "severity": "minor",
-              "file": "apps/theoclaw/src/ops/proxy.ts",
-              "issue": "The CONNECT handler now refuses bracketed IPv6 targets such as `[::1]:443`. The old code never handled them either, because it split on `:`. Note it for the owner.",
-              "class": "behavior-change"
-            },
-            {
-              "severity": "minor",
-              "file": "apps/theoclaw/src/ops/proxy.ts",
-              "issue": "The forwarding line (~120) and the `net.connect` in `validateProxy` (~66) remain intentional flows. The pull request needs the owner to dismiss them with the stated reasons: a forward proxy has no fixed destination, it listens on 127.0.0.1 only, and it forwards only `http://` URLs. The same goes for `control-client.ts:48` and `publish.ts:101`.",
-              "class": "codeql-dismissal"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/gateways#354",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 1.184534,
-      "costByRole": {
-        "builder": 0.9615544000000001,
-        "reviewer": 0.1238233,
-        "security": 0.051562800000000006,
-        "lens": 0.0475935
-      },
-      "durationMs": 2132891,
-      "attempts": 2,
-      "reviewRounds": 2,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "changes",
-          "summary": "Both signature functions now sort with an explicit code-unit comparator. The three VULNERABILITY lines carry NOSONAR markers that name the protocol requirement. Each package has a mixed-case test against a hard-coded signature, and both adapter test files pass. The SonarCloud gate result can't be seen until the branch is analyzed.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "packages/gateway-wecom/src/crypto.ts",
-              "issue": "The NOSONAR markers sit on the lines the issue's annotations name (`return crypto` and `createCipheriv`). After SonarCloud analyzes the branch, confirm that all five findings are gone. If the S4790 markers don't take effect on the multi-line chain, move them to the line Sonar reports.",
-              "class": "unverified-suppression-placement"
-            },
-            {
-              "severity": "major",
-              "class": "acceptance",
-              "issue": "acceptance A4 not met, or not answered by the review: The SonarCloud quality gate no longer reports security or reliability ratings as failed conditions for these findings."
-            }
-          ]
-        },
-        {
-          "verdict": "approve",
-          "summary": "Comparators are explicit, the mixed-case signature tests exist, and NOSONAR markers with protocol rationale sit on the three reported SHA-1 and AES-CBC lines. The SonarCloud result can only be confirmed after the branch is analyzed.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "packages/gateway-wecom/src/crypto.ts",
-              "issue": "Note for the owner: after the push, check that PR #327 no longer lists the Security or Reliability Rating on New Code as failed. If S4790 or S5542 still appear, mark them Accepted in SonarCloud, as the issue allows.",
-              "class": "unverifiable-external-check"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "loopscale-evals/sdk#981",
       "passed": true,
       "reason": "approved",
@@ -489,59 +311,6 @@
               "severity": "major",
               "class": "acceptance",
               "issue": "acceptance A3 not met, or not answered by the review: The CI aggregate check is green for the workspace-to-develop pull request."
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/framework#1725",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 0.41884580000000005,
-      "costByRole": {
-        "builder": 0.2979704,
-        "reviewer": 0.0669404,
-        "security": 0,
-        "lens": 0.053935000000000004
-      },
-      "durationMs": 543050,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The change fixes all 8 lint errors without file-wide or package-wide disables, and it stays within the planned files. ESLint on the touched files is clean, and the parity, relay and postgres test files pass (24 tests). I did not run `typecheck` or the `http-api` test myself.",
-          "findings": []
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/gateways#348",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 1.484127,
-      "costByRole": {
-        "builder": 1.1730672,
-        "reviewer": 0.10259159999999999,
-        "security": 0.09627880000000001,
-        "lens": 0.11218939999999998
-      },
-      "durationMs": 1340837,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The first connect now baselines at UIDNEXT, the UID range is enforced in the IMAP query, and `start()` resolves before any fetch. Drains are serialized and the cursor is persisted, and the tests cover each behaviour. All 160 tests pass.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "packages/gateway-email/src/adapter.ts",
-              "issue": "On a failed cursor save the in-memory cursor still advances, where the plan said to stop advancing. It is logged, so it is not silent. Make sure the README says a restart after a failed save can re-deliver.",
-              "class": "persistence-failure-policy"
             }
           ]
         }
@@ -641,59 +410,6 @@
       ]
     },
     {
-      "id": "loopscale-evals/framework#1690",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 0.2987868,
-      "costByRole": {
-        "builder": 0.1510512,
-        "reviewer": 0.05408800000000001,
-        "security": 0.0391696,
-        "lens": 0.054478000000000006
-      },
-      "durationMs": 451583,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "`runLocal` now calls `agent.send(message, untrustedContentSendOptions())`, matching the other send sites. A new test checks the message and the guard options, and the guard test passes with its exception list unchanged.",
-          "findings": []
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/gateways#347",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 2.7883017999999997,
-      "costByRole": {
-        "builder": 2.4900048,
-        "reviewer": 0.0899104,
-        "security": 0.10112920000000002,
-        "lens": 0.1072574
-      },
-      "durationMs": 2053505,
-      "attempts": 2,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "Invite acceptance is gated by a default-deny host callback, validated per event, contained on failure, and the listeners are attached before sync starts and removed on disconnect. The gateway-matrix suite passes 118/118, including a real-SDK loopback test for pending and live invites. I did not run the live homeserver test.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "integration/tests/matrix/live.test.ts",
-              "issue": "The live invite cases target the Continuwuity fixture, so Synapse-specific behavior is unverified. Run them against Synapse when one is available.",
-              "class": "coverage"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "loopscale-evals/sdk#966",
       "passed": true,
       "reason": "approved",
@@ -741,72 +457,6 @@
       ]
     },
     {
-      "id": "loopscale-evals/framework#1686",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 0.7899782000000001,
-      "costByRole": {
-        "builder": 0.567282,
-        "reviewer": 0.0854434,
-        "security": 0.0757925,
-        "lens": 0.0614603
-      },
-      "durationMs": 758653,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The custodian and bundled skills are now suppressed only for builds marked `worker: true`, and `/control` keeps all four custodian skills. The unchanged import-isolation test and the focused tests pass, and the two files outside the plan are justified.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "apps/theoclaw/tests/workspace-skills.test.ts",
-              "issue": "The new worker test uses the empty-tools describer shape. Nothing directly asserts that `workerToolOptions` carries `worker: true`; the import-isolation test covers it only indirectly. Consider adding a one-line assertion.",
-              "class": "test-coverage"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/gateways#343",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 3.8909130999999997,
-      "costByRole": {
-        "builder": 3.3926251999999995,
-        "reviewer": 0.14876899999999998,
-        "security": 0.16338850000000002,
-        "lens": 0.1861304
-      },
-      "durationMs": 2101494,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The X adapter is complete and well tested: polling, thread and quote context, allowlist, guest cap, reply-only delivery, and OAuth refresh with token rotation. The issue's required real-service acceptance check was not run for lack of credentials, so A1–A3 are verified only by unit tests and an opt-in live test.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "packages/gateway-x/src/adapter.ts",
-              "issue": "fetchMentions stops after MAX_PAGES (5) pages, newest first, and readMentions then moves sinceId to the newest mention, so an older backlog is silently skipped. The comment claiming it is read over later polls is wrong. Either keep reading until the pages are exhausted or do not advance past unread mentions, and correct the comment.",
-              "class": "pagination-gap"
-            },
-            {
-              "severity": "minor",
-              "file": "integration/tests/x/live.test.ts",
-              "issue": "The real-service acceptance (allowed mention, public reply, no reply to a non-allowlisted account) has not run. A person with X credentials needs to run this test and record the result before the issue is treated as verified.",
-              "class": "unverified-acceptance"
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "loopscale-evals/sdk#960",
       "passed": true,
       "reason": "approved",
@@ -826,65 +476,6 @@
           "verdict": "approve",
           "summary": "`removeNodeProtocol: false` in `packages/sdk/tsup.config.ts` keeps `node:readline/promises` in the ESM and CJS output, and the new test guards against bare builtin subpaths. I ran the test against the current `dist` and all 5 tests pass; I did not rebuild or re-run it against the old `dist`.",
           "findings": []
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/framework#1685",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 0.2861432,
-      "costByRole": {
-        "builder": 0.1456878,
-        "reviewer": 0.0524262,
-        "security": 0.0396962,
-        "lens": 0.048332999999999994
-      },
-      "durationMs": 499505,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The change removes the caret from mammoth and unpdf in apps/theoclaw/package.json and updates the two matching importer specifiers in pnpm-lock.yaml. It adds a focused pin test. The exact-versions test file passes (29 tests), and the diff touches only the three planned files.",
-          "findings": []
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/gateways#341",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 4.162889800000001,
-      "costByRole": {
-        "builder": 3.925860400000001,
-        "reviewer": 0.12043779999999998,
-        "security": 0,
-        "lens": 0.11659159999999999
-      },
-      "durationMs": 2391874,
-      "attempts": 2,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "Runner typing lifecycle with per-channel coordination and Discord, Matrix, Teams and Slack adapter handling are implemented and unit-tested. Live acceptance was not shown to have run, and a hung typing call can delay turn completion.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "packages/gateway/src/runner/gateway-runner.ts",
-              "issue": "endTyping awaits the per-channel queue in a finally. A typing call that never settles, such as a hung network request, keeps the turn's work promise pending. That holds up inflight tracking and drain, which contradicts the claim that typing never delays a turn. Bound the typing call with a timeout, or don't await the queue in endTyping.",
-              "class": "unbounded-await"
-            },
-            {
-              "severity": "minor",
-              "file": "integration/tests/discord/live.test.ts",
-              "issue": "The live typing tests for Discord and Matrix skip with only a soft expectation when the sender token is absent. There is no evidence in this review that either ran against a real service. Report their results when credentials are available.",
-              "class": "live-evidence"
-            }
-          ]
         }
       ]
     },
@@ -919,99 +510,6 @@
       ]
     },
     {
-      "id": "loopscale-evals/framework#1684",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 0.8217404999999999,
-      "costByRole": {
-        "builder": 0.6004811999999998,
-        "reviewer": 0.1413277,
-        "security": 0,
-        "lens": 0.0799316
-      },
-      "durationMs": 714447,
-      "attempts": 2,
-      "reviewRounds": 2,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "changes",
-          "summary": "The re-exports are removed, theoclaw imports the adapters from the SDK subpath, and a Tavily test is added. The surface test (7/7) and the theoclaw search tests (14/14) pass, and the diff stays within the plan.",
-          "findings": [
-            {
-              "severity": "major",
-              "class": "acceptance",
-              "issue": "acceptance A4 not met, or not answered by the review: The required workspace jobs pass and SonarCloud reports on the promotion pull request."
-            }
-          ]
-        },
-        {
-          "verdict": "approve",
-          "summary": "The agents `tools` subpath no longer re-exports the four `web-search-adapters` symbols, and theoclaw imports the adapters directly from `@theokit/sdk-tools/web-search-adapters`. The surface test (7/7) and the theoclaw search test (14/14, including the new Tavily request test) pass when I run them. A4 needs the promotion CI run, which can't exist before the factory pushes, so the builder couldn't have proven it from here.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "packages/agents/src/tools-entry.ts",
-              "issue": "Removing the four adapter exports is a breaking change for any outside consumer that already imports them from `@theokit/agents/tools`. The issue allows this fix, so it doesn't block. The owner should note it in release notes, and may want a changeset if the repo uses them.",
-              "class": "public-surface-removal"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/gateways#340",
-      "passed": false,
-      "reason": "no time left for another agent pass: 32 of the sandbox's 60 minutes are gone, and the checks and the review need the rest",
-      "costUsd": 2.6815621,
-      "costByRole": {
-        "builder": 2.5574154,
-        "reviewer": 0.1241467,
-        "security": 0,
-        "lens": 0
-      },
-      "durationMs": 1927309,
-      "attempts": 2,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "changes",
-          "summary": "The QQ adapter is well built and its 13 unit tests pass, but the issue's acceptance is a real round trip through QQ. That was never run, so no evidence shows the callback handshake, the signature derivation or a reply arriving in the QQ client. Merging would claim OC-11 QQ support that nothing real has confirmed.",
-          "findings": [
-            {
-              "severity": "major",
-              "file": "integration/tests/qq/live.test.ts",
-              "issue": "The issue says a fake transport does not satisfy it and the check must run against the real service. The live suite's own header says \"NEVER EXECUTED\", and the builder confirms no QQ account or callback was available. A1 (callback handshake and authenticated callbacks) and A3 (reply visible in the QQ client) therefore have only fake-fetch evidence. Run the live suite against a real bot, with an operator confirming receipt in the QQ client, and record the printed line (date, user, DM id, reply id, confirmation id). If that is impossible, the work stays open and must not be presented as done.",
-              "class": "unverified-real-service-acceptance"
-            },
-            {
-              "severity": "minor",
-              "file": "packages/gateway-qq/src/signature.ts",
-              "issue": "The Ed25519 seed derivation (AppSecret repeated to 32 bytes) and the op 13 signing of event_ts + plain_token were written from memory. The tests only check signatures made by the same code, so they cannot catch a wrong derivation. Check them against Tencent's published example vector and add that vector as a test.",
-              "class": "unchecked-wire-spec"
-            },
-            {
-              "severity": "minor",
-              "file": "packages/gateway-qq/src/adapter.ts",
-              "issue": "handleWebhook has no freshness check on X-Signature-Timestamp. A captured signed body is rejected only by message-id dedupe, and the dedupe memory is bounded. Add a timestamp window once the real timestamp format is confirmed from the live run.",
-              "class": "replay-window"
-            },
-            {
-              "severity": "major",
-              "class": "acceptance",
-              "issue": "acceptance A1 not met, or not answered by the review: With valid QQ Bot credentials, the adapter connects and accepts authenticated QQ C2C text callbacks, including the platform's callback verification handshake."
-            },
-            {
-              "severity": "major",
-              "class": "acceptance",
-              "issue": "acceptance A3 not met, or not answered by the review: The runner's reply is sent to the originating QQ user as a passive text reply associated with the incoming message, and appears in the QQ client."
-            }
-          ]
-        }
-      ]
-    },
-    {
       "id": "loopscale-evals/sdk#939",
       "passed": true,
       "reason": "approved",
@@ -1036,72 +534,6 @@
               "file": "packages/sdk/tests/internal/agent-loop/tool-dispatch.test.ts",
               "issue": "The plan listed a dispatch unit test for sequenceId units, but none was added. The golden test covers ordering end to end, so this can stay as it is. A small direct test of `dispatchTools` with a shared sequenceId would still be worthwhile.",
               "class": "test-coverage"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/framework#1683",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 0.5372264,
-      "costByRole": {
-        "builder": 0.346821,
-        "reviewer": 0.0751002,
-        "security": 0.0475294,
-        "lens": 0.0677758
-      },
-      "durationMs": 581160,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The three reported licence strings are now accepted with documented terms, and BSD and Apache 2.0 are scoped to the packages whose terms were read. The new tests pass and `pnpm check:licenses` passes on the real production tree.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "scripts/check-licenses.mjs",
-              "issue": "The terms were read from installed copies without comparing checksums to the lockfile. The package-scoped entries are not tied to a version, so a bump of duck or qrcode-terminal stays accepted without re-reading its terms. Consider recording the version in the key.",
-              "class": "provenance"
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "loopscale-evals/gateways#339",
-      "passed": true,
-      "reason": "approved",
-      "costUsd": 3.8016514000000003,
-      "costByRole": {
-        "builder": 3.3248665,
-        "reviewer": 0.1520448,
-        "security": 0.1592745,
-        "lens": 0.16546559999999996
-      },
-      "durationMs": 2223080,
-      "attempts": 1,
-      "reviewRounds": 1,
-      "reachedVerdict": true,
-      "reviews": [
-        {
-          "verdict": "approve",
-          "summary": "The Yuanbao adapter is well-formed and passes its 11 unit tests. The core edits outside the plan follow what wecom and wechat did and are justified. The real-service round trip is unverified and labelled so; I would merge it on that basis, with live verification to follow.",
-          "findings": [
-            {
-              "severity": "minor",
-              "file": "packages/gateway-yuanbao/src/adapter.ts",
-              "issue": "No automatic reconnect: after a socket drop, kick-out or two missed pings the adapter stays disconnected and replies fail with not_connected until connect() is called again. This is documented and out of the plan, so it is follow-up work.",
-              "class": "robustness"
-            },
-            {
-              "severity": "minor",
-              "file": "integration/tests/yuanbao/live.test.ts",
-              "issue": "The real-service round trip has never run. The wire protocol is copied from the OpenClaw plugin, so a wrong field number or auth code would only show up live. Run the live suite with a real account and record the result before treating the issue as done.",
-              "class": "unverified-live"
             }
           ]
         }
@@ -1339,10 +771,10 @@
   ],
   "spentUsd": 57.19583878000002,
   "summary": {
-    "cases": 34,
-    "passed": 29,
-    "passRate": 0.8529411764705882,
-    "meanCostUsd": 1.564889044117647,
-    "meanDurationMs": 1275451.1764705882
+    "cases": 18,
+    "passed": 14,
+    "passRate": 0.7777777777777778,
+    "meanCostUsd": 1.3483975000000001,
+    "meanDurationMs": 1233880.5555555555
   }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { githubPass } from './budget-pass'
+import { forgetNoApp, githubPass } from './budget-pass'
 import { createRateGate, gated } from './rate-limit'
 
 const NOW = Date.parse('2026-11-18T01:00:00Z')
@@ -118,5 +118,31 @@ describe('githubPass', () => {
     now = RESET * 1000 + 1
     await pass()
     expect(ran).toBe(1)
+  })
+
+  it('says once per process that no GitHub App is configured, and skips the passes that need one', async () => {
+    forgetNoApp()
+    const { gate, lines, log } = setup()
+    const noApp = async () => {
+      throw new Error('GITHUB_APP_ID is not set')
+    }
+    const watch = githubPass('watch-main', noApp, { gate, log })
+    for (let pass = 0; pass < 5; pass++) expect(await watch()).toBeUndefined()
+    await githubPass('poll-answers', noApp, { gate, log })()
+    expect(lines).toEqual([
+      { event: 'github_app_missing', cron: 'watch-main', error: 'GITHUB_APP_ID is not set' },
+    ])
+  })
+
+  it('still fails a pass for any other error', async () => {
+    const { gate, log } = setup()
+    const failing = githubPass(
+      'watch-main',
+      async () => {
+        throw new Error('DATABASE_URL is not set')
+      },
+      { gate, log },
+    )
+    await expect(failing()).rejects.toThrow('DATABASE_URL is not set')
   })
 })
