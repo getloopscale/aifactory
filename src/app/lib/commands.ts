@@ -14,6 +14,7 @@ export const GO_KEYS: Record<string, string> = {
   c: '/code',
   d: '/dogfood',
   m: '/self-improvement',
+  u: '/automations',
   y: '/history',
   s: '/setup',
 }
@@ -80,6 +81,7 @@ export function commands(a: {
     place('/plans', t.places.plans),
     place('/dogfood', t.places.dogfood),
     place('/self-improvement', t.places.selfImprovement),
+    place('/automations', t.places.automations),
     place('/code', t.places.code),
     place('/repositories', t.places.repositories),
     place('/agents', t.places.agents),

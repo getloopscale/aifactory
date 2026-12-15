@@ -127,7 +127,6 @@ import {
   notResolvedPrompt,
   OUTSIDE_THE_PLAN,
   parseVerdict,
-  renderFindings,
   resolvedPrompt,
   reviewAllowsRework,
   resolutionReviewPrompt,
@@ -167,6 +166,7 @@ import {
   type StoredCheck,
   artifactLinks,
   guidePrompt,
+  handoffComment,
 } from './run-support'
 import {
   fitToSession,
@@ -3149,15 +3149,24 @@ export class Run {
       row.repository,
       this.c.token,
       row.issueNumber,
-      [
-        held
-          ? `${held.headline}: ${reason}.`
-          : `The factory could not get this approved: ${reason}.`,
-        '',
-        `Its work is in the draft pull request ${pull.url}, with the checks that passed and what the reviewer still found.`,
-        '',
-        outcome.findings.length > 0 ? renderFindings(outcome.findings) : outcome.summary,
-      ].join('\n'),
+      handoffComment({
+        taskId,
+        // The task as the `handoff` stage leaves it: its commit on a draft pull request.
+        facts: {
+          stage: 'handoff',
+          headSha: sha,
+          mergedSha: row.mergedSha,
+          resolvedSha: row.resolvedSha,
+          draft: true,
+        },
+        headline: held?.headline ?? 'The factory could not get this approved',
+        reason,
+        pullRequestUrl: pull.url,
+        findings: outcome.findings,
+        summary: outcome.summary,
+        // `knowledge` is false only for a public issue by an untrusted author (`publicUntrusted`).
+        untrusted: this.c.knowledge === false,
+      }),
     )
     const handed = await this.deliver(sha, pull.url, attempt)
     await enterRunStage(
