@@ -2,6 +2,10 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
+    // Half the cores, not all but one: the files share the host with whatever else runs (`tsc`, a build), and with
+    // every core taken the slowest tests waited past their limit, different ones each run (#1105). The CLI's
+    // `--maxWorkers` still overrides it.
+    maxWorkers: '50%',
     // What the quality gates read: `pnpm coverage` writes coverage/coverage-final.json.
     coverage: {
       provider: 'v8',

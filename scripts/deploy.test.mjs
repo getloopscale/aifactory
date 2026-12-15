@@ -703,8 +703,10 @@ describe('the deploy script', () => {
     // One deadline for all four asks them in rounds, each round every worker once; a deadline each would ask
     // the first one until its deadline and only then the next.
     const asked = log
-      .filter((l) => l.startsWith('systemctl ') && l.includes('ActiveState'))
+      .filter((l) => l.startsWith('systemctl ') && l.includes(' ActiveState '))
       .map((l) => l.split(' ').at(-1))
+      // Only the workers: the state of any other unit the deploy may ask is not a round of the wait.
+      .filter((unit) => workers.includes(unit))
     expect(asked.length).toBeGreaterThanOrEqual(workers.length)
     expect(asked).toEqual(asked.map((_, i) => workers[i % workers.length]))
   })
