@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { CODEX_PROVIDER, type OAuthTokens } from '@getloopscale/loopzero-agents/auth'
+import { CODEX_PROVIDER, type OAuthTokens } from 'loopzero-agents/auth'
 
 import type { CodexLoginState } from '../../shared/panel'
 

@@ -17,7 +17,7 @@ type Agent = {
 let agent: Agent
 let paths: string[]
 
-vi.mock('@getloopscale/loopzero/client', () => ({
+vi.mock('loopzero/client', () => ({
   Metadata: () => null,
   useAgent: (path: string) => {
     paths.push(path)

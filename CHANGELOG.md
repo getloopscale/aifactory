@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- The Self-improvement page has a Settings tab: the mode, and for each scorer whether it judges, the share of finished passes it samples and its judge's model. What is saved there goes over `FACTORY_SELF_IMPROVEMENT_MODE`, `FACTORY_SCORER_SAMPLE` and `FACTORY_SCORER_MODEL`, which stay the default. "Score past passes" judges the passes of a period with one scorer: the page shows how many already have a verdict, how many the request adds, how many stay unjudged and an estimated cost, and nothing runs before the owner confirms (#1101)
+- Judges read a sample of the passes the agents finished and score each one on efficiency, task compliance or verbosity, with a label from a closed list (`FACTORY_SELF_IMPROVEMENT_MODE`: `off`, `trial` by default, `auto`; `FACTORY_SCORER_SAMPLE`, 10 percent by default; `FACTORY_SCORER_MODEL`). When ten verdicts of one scorer and agent role fail, or three have waited a week, `auto` files one issue on the factory's own repository that lists them and asks for a change to that agent's instructions; `trial` records what it would file. A Self-improvement page in the panel (`/self-improvement`, `G` then `M`) shows the pass rate of each scorer and role over 30 days, the failed verdicts with what the judge saw, and the proposals (ADR 0016) (#1098, #1100)
 - Every item of a dogfooding round keeps its evidence. The agents save a screenshot of each step and say what they did, what the screen showed and on which page; the panel stores the screenshots and shows them only to the owner. A card of the Dogfooding page opens the details of its journey or finding beside the board: the steps, what had to be seen, what was seen, and each piece of evidence with its screenshot, from the agent that went through it and from the one that repeated it (ADR 0015)
 - A release of the factory's own repository opens a dogfooding round when `FACTORY_DOGFOOD_STAGING_URL` and `FACTORY_DOGFOOD_STAGING_TOKEN` name a staging panel and its owner token (`FACTORY_DOGFOOD_MODE`: `off`, `trial` by default, `auto`). Agents with a headless browser go through seven journeys on staging as the owner would and one explores, a second agent repeats the steps of every finding, and the releases delivered while an earlier round ran are named on the round. `FACTORY_DOGFOOD_REPOSITORIES` names the test repositories they work on (ADR 0015)
 - A Dogfooding page in the panel (`/dogfood`, `G` then `D`) lists the rounds, the journeys of each with what the user must see and what was seen, and its findings with the issue each one became (ADR 0015)
@@ -66,6 +68,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The factory runs on the LoopZero packages published without a scope (`loopzero` 0.8.0, `loopzero-agents` 0.7.0, `loopzero-sdk` 0.6.0, `loopzero-ui` 0.3.1), which replace the deprecated `@getloopscale/loopzero*` 0.1.0, and on react-router 8, lucide-react 1, `@vercel/sandbox` 5 and `@xterm/xterm` 6. A checkout needs `pnpm install` before its next start (#1115)
+- The `self-improve` cron runs every ten minutes instead of once an hour, still at most ten verdicts a pass, so one skipped tick costs ten minutes and not an hour (#1101)
 - The Dogfooding page is a board like the task board, listed under Operations in the menu. A round is shown as six columns (planned, running, passed, failed, findings, reproduced) with a card for each journey and finding, and the other rounds are picked beside the title
 - A card on the board shows the risk of the change as a meter of three bars, one, two or three filled, where it wrote the level. The level and each reason are in a tooltip, one reason a line
 - The Activity tab of a task holds the watches, the coordinator's decisions and the deliveries, and counts those; the stages moved to the Timeline tab
@@ -113,6 +117,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The inbox entry of the menu is announced with a space before its count ("Inbox 2"); a screen reader used to read the name and the number as one word (#1115)
 - The server and the workers start again after a fresh install: `vite`, `@vitejs/plugin-react` and `tsx` are now development dependencies of the project, because `loopzero start` refuses to run when they do not resolve from its root, and pnpm installed them only as dependencies of other packages (#1111)
 - A comparison of two branches that changes 300 files or more is refused by name instead of being read as its first 300 files: GitHub lists the files of a comparison only on its first page, so the factory read a larger change as a smaller one (#821)
 - A merge of the integration branch that changes only the whitespace of what the task wrote no longer keeps the earlier approval: the task's patch is compared with `git patch-id --verbatim`, and the reviewer reads the merge (#872)

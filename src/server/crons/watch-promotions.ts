@@ -1,4 +1,4 @@
-import { defineCron } from '@getloopscale/loopzero/server/cron'
+import { defineCron } from 'loopzero/server/cron'
 
 import { modeFromEnv } from '../coordinator/mode'
 import { mainProcessOnly } from '../factory/worker-only'

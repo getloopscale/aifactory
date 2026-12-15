@@ -19,7 +19,7 @@ type Agent = {
 let agent: Agent
 let used: { path: string; options: unknown }[]
 
-vi.mock('@getloopscale/loopzero/client', () => ({
+vi.mock('loopzero/client', () => ({
   useAgent: (path: string, options: unknown) => {
     used.push({ path, options })
     return agent

@@ -21,7 +21,7 @@ vi.mock('../components/Assist', () => ({
     </p>
   ),
 }))
-vi.mock('@getloopscale/loopzero-ui', () => ({
+vi.mock('loopzero-ui', () => ({
   // Renders `[label](href)` as a link, the rest as text, so a test can click what the agent linked.
   ChatMessageResponse: ({ text }: { text: string }) => (
     <div data-testid="md">

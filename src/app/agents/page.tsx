@@ -2,7 +2,7 @@ import { Alert, Input } from '@getloopscale/ui'
 import { Search } from 'lucide-react'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { Metadata } from '@getloopscale/loopzero/client'
+import { Metadata } from 'loopzero/client'
 
 import type { AgentsView, RoleModels } from '../../shared/panel'
 import { AgentDetail } from '../components/agents/AgentDetail'

@@ -1,4 +1,4 @@
-import { evaluateRoutePolicy, type RoutePolicy } from '@getloopscale/loopzero/server/define'
+import { evaluateRoutePolicy, type RoutePolicy } from 'loopzero/server/define'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FILE_LIMIT } from '../code/files'

@@ -1,4 +1,4 @@
-import { route } from '@getloopscale/loopzero/server/define'
+import { route } from 'loopzero/server/define'
 
 import { chatModels } from '../../../panel/chat-models'
 import { ownerOnly } from '../../../panel/policy'

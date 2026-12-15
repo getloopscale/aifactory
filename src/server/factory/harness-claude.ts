@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { assertSafeName, type HarnessOptions } from './engine-models'
-import { shellEscapePosix, type SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix, type SandboxBackend } from 'loopzero-agents/sandbox'
 
 import {
   assertSessionId,

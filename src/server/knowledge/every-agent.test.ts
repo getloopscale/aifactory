@@ -17,6 +17,7 @@ import { reviewPrompt } from '../factory/review'
 import { UNBLOCKER_SPEC } from '../coordinator/unblocker'
 import { CURATOR_SPEC } from './curator-agent'
 import { ACCEPTANCE_DRAFTER_SPEC, READINESS_JUDGE_SPEC } from '../scheduler/judge'
+import { SCORER_SPECS } from '../scoring/judge'
 import { SECURITY_JUDGE_SPEC } from '../coordinator/security-judgement'
 
 import { SANDBOX_KNOWLEDGE_DIR } from './format'
@@ -75,6 +76,7 @@ const ONE_ROUND_SPECS = [
   ACCEPTANCE_DRAFTER_SPEC,
   CURATOR_SPEC,
   SECURITY_JUDGE_SPEC,
+  ...Object.values(SCORER_SPECS),
 ]
 
 /** The files that run one, so a new one is added to `ONE_ROUND_SPECS` too. */
@@ -84,6 +86,7 @@ const ONE_ROUND_FILES = [
   'src/server/coordinator/unblocker.ts',
   'src/server/knowledge/curator-agent.ts',
   'src/server/scheduler/judge.ts',
+  'src/server/scoring/judge.ts',
 ]
 
 /**

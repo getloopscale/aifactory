@@ -1,4 +1,4 @@
-import { Provider } from '@getloopscale/loopzero-agents'
+import { Provider } from 'loopzero-agents'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {

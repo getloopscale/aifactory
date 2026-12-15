@@ -4,6 +4,7 @@ import {
   Code,
   Factory,
   FlaskConical,
+  Gauge,
   FolderGit2,
   HeartPulse,
   History,
@@ -64,7 +65,7 @@ function Place({
   count,
   attention,
 }: {
-  id: GuideId | 'history' | 'dogfood' | 'floor' | 'code'
+  id: GuideId | 'history' | 'dogfood' | 'selfImprovement' | 'floor' | 'code'
   to: string
   icon: Icon
   label: string
@@ -78,7 +79,11 @@ function Place({
   const place = usePlace()
   const { pathname } = useLocation()
   const active =
-    id === 'history' || id === 'dogfood' || id === 'floor' || id === 'code'
+    id === 'history' ||
+    id === 'dogfood' ||
+    id === 'selfImprovement' ||
+    id === 'floor' ||
+    id === 'code'
       ? pathname.startsWith(to)
       : place === id
   const tone = attention?.tone ?? (count ? mark : undefined)
@@ -171,6 +176,12 @@ export function Rail({
         <Place id="board" to="/work" icon={LayoutDashboard} label={t.places.board} />
         <Place id="plans" to="/plans" icon={ListChecks} label={t.places.plans} />
         <Place id="dogfood" to="/dogfood" icon={FlaskConical} label={t.places.dogfood} />
+        <Place
+          id="selfImprovement"
+          to="/self-improvement"
+          icon={Gauge}
+          label={t.places.selfImprovement}
+        />
         <Place id="code" to="/code" icon={Code} label={t.places.code} />
         <Rule />
         <Place

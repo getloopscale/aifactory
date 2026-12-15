@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { FACTORY_SIGNATURE } from '../../shared/personas'
-import type { SandboxBackend } from '@getloopscale/loopzero-agents/sandbox'
+import type { SandboxBackend } from 'loopzero-agents/sandbox'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderChangePlan } from './change-plan'
 

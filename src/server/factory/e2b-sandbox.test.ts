@@ -9,7 +9,7 @@ import {
   SandboxUnreachableError,
   TimeoutError,
 } from 'e2b'
-import { shellEscapePosix } from '@getloopscale/loopzero-agents/sandbox'
+import { shellEscapePosix } from 'loopzero-agents/sandbox'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {

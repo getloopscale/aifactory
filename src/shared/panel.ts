@@ -1378,3 +1378,154 @@ export type DogfoodBoard = {
   staging: boolean
   rounds: DogfoodRoundView[]
 }
+
+/** How often a scorer answered one of its labels. */
+export type ScorerLabelCount = { label: string; score: number; judged: boolean; count: number }
+
+/** One day of a scorer and role: how many verdicts the judge could tell, and how many of those passed. */
+export type ScorerDay = { day: string; judged: number; passed: number }
+
+/** How one scorer judged one agent role in the last 30 days. */
+export type ScorerRateView = {
+  scorer: string
+  title: string
+  role: string
+  /** Verdicts whose judge could tell, how many of those passed and failed. */
+  judged: number
+  passed: number
+  failed: number
+  /** Verdicts whose judge could not tell, or whose answer did not read: they count in no rate. */
+  unclear: number
+  /** Failed verdicts no proposal covers yet. */
+  waiting: number
+  /** What the judges of this scorer and role cost. */
+  costUsd: number
+  /** Every label of the scorer, in its own order, with how often it was answered. */
+  labels: ScorerLabelCount[]
+  /** The last 14 days, oldest first, a day with no verdict included. */
+  days: ScorerDay[]
+}
+
+/** One verdict: what a judge answered about one pass of an agent. */
+export type ScorerVerdictView = {
+  id: number
+  scorer: string
+  title: string
+  role: string
+  /** `passed`, `failed`, `unclear` (the judge could not tell) or `error` (its answer did not read). */
+  result: 'passed' | 'failed' | 'unclear' | 'error'
+  label: string
+  score: number | null
+  reason: string
+  cause: string | null
+  taskId: number
+  repository: string
+  issueNumber: number
+  createdAt: string
+  /** The pass that was judged: its agent, how long it ran and what it cost. */
+  harness: string
+  model: string | null
+  durationMs: number
+  passCostUsd: number | null
+  /** What the judge cost. */
+  costUsd: number | null
+  /** The issue of the proposal that covers it. */
+  proposalIssue: number | null
+}
+
+export type ImprovementProposalView = {
+  id: number
+  scorer: string
+  title: string
+  role: string
+  mode: 'trial' | 'auto'
+  outcome: 'proposed' | 'skipped' | 'error'
+  reason: string
+  issueNumber: number | null
+  verdicts: number
+  passRate: number | null
+  createdAt: string
+}
+
+/** A scorer as the page explains it: who it judges and what each label is worth. */
+export type ScorerRuleView = {
+  scorer: string
+  title: string
+  roles: string[]
+  needsIssue: boolean
+  labels: { label: string; score: number; judged: boolean; passes: boolean }[]
+  /** How the owner set it: whether it judges, the share of finished passes it samples and its judge's model. */
+  enabled: boolean
+  sample: number
+  model: string
+  /** Whether the owner chose the model, or it is the default. */
+  modelChosen: boolean
+}
+
+/** A request to judge the passes of a period with one scorer. */
+export type ScorerBackfillView = {
+  id: number
+  scorer: string
+  title: string
+  from: string
+  to: string
+  sample: number
+  createdAt: string
+  /** When no pass of the period was left for it to judge; null while it runs. */
+  doneAt: string | null
+}
+
+/** What judging the passes of a period would do, shown before the owner confirms. */
+export type ScorerBackfillPreview = {
+  /** Pairs of the period that already have a verdict, the ones this request adds and the ones left unjudged. */
+  already: number
+  adds: number
+  remaining: number
+  /** What the added verdicts would cost, from the average of this scorer's verdicts; null with none to go by. */
+  estimatedUsd: number | null
+}
+
+/** The passes of the judging window, from finished to judged. */
+export type ScoringFunnel = {
+  /** Finished passes a scorer may judge. */
+  passes: number
+  /** Pairs of pass and scorer, and how many of them the sample takes. */
+  pairs: number
+  sampled: number
+  /** Sampled pairs with a verdict, and the ones still to judge. */
+  judged: number
+  pending: number
+}
+
+/** The self-improvement page: how it is set, the pass rates, the verdicts and what was proposed. */
+export type SelfImprovementBoard = {
+  mode: 'off' | 'trial' | 'auto'
+  /** The model a scorer's judge runs on when the owner chose none. */
+  defaultModel: string
+  /** The repository a proposal is filed on. */
+  repository: string
+  /** The limits the cycle runs by. */
+  limits: {
+    /** Failures of one scorer and role that lead to a proposal at once, and the fewer that do after `ageDays`. */
+    due: number
+    min: number
+    ageDays: number
+    /** A pass is judged once it is this old, and never after `windowDays`. */
+    settleMinutes: number
+    windowDays: number
+    passingScore: number
+    perPass: number
+    /** Verdicts the cron records in an hour at most. */
+    perHour: number
+  }
+  funnel: ScoringFunnel
+  /** When the newest verdict was recorded. */
+  lastVerdictAt: string | null
+  rules: ScorerRuleView[]
+  rates: ScorerRateView[]
+  /** The newest verdicts, failed or not. */
+  verdicts: ScorerVerdictView[]
+  proposals: ImprovementProposalView[]
+  /** What the owner asked to judge again, newest first. */
+  backfills: ScorerBackfillView[]
+}

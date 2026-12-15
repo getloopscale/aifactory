@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 
-import { SandboxBackend, shellEscapePosix } from '@getloopscale/loopzero-agents/sandbox'
+import { SandboxBackend, shellEscapePosix } from 'loopzero-agents/sandbox'
 
 import type {
   ExecuteResult,

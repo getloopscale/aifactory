@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { persistOAuthTokens } from '@getloopscale/loopzero-agents/auth'
+import { persistOAuthTokens } from 'loopzero-agents/auth'
 
 import {
   CODEX_STORE,

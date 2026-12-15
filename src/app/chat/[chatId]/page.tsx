@@ -1,5 +1,5 @@
 import { useParams } from 'react-router'
-import { Metadata } from '@getloopscale/loopzero/client'
+import { Metadata } from 'loopzero/client'
 
 import { ChatView } from '../../components/chat/ChatView'
 import { useCopy } from '../../lib/copy'

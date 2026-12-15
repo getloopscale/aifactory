@@ -1,5 +1,5 @@
-import { PostgresJobBackend } from '@getloopscale/loopzero/server/jobs'
-import { getStorageManager } from '@getloopscale/loopzero/server/storage'
+import { PostgresJobBackend } from 'loopzero/server/jobs'
+import { getStorageManager } from 'loopzero/server/storage'
 
 import { createPool } from '../db'
 import { DATABASE_NAME } from '../db/config'
