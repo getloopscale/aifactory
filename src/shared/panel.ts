@@ -971,6 +971,11 @@ export type RepositoriesView = {
   owner: string | null
   /** Set when GitHub could not be asked, so the list is only what is already saved. */
   error: string | null
+  /**
+   * Set when the factory has no GitHub App to ask (`GITHUB_APP_ID` or `GITHUB_APP_PRIVATE_KEY_PATH` unset): the list
+   * is empty and the owner is sent to Setup.
+   */
+  notConfigured?: 'github_app'
 }
 
 export type PlanItemView = {

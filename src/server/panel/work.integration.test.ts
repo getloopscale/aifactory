@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { getStorageManager } from 'loopzero/server/storage'
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDb, getPool, readDatabaseUrl } from '../db'
 import { storageFromUrl } from '../db/config'
@@ -41,6 +41,9 @@ beforeAll(async () => {
   await migrate(getDb(), { migrationsFolder: 'drizzle' })
 })
 beforeEach(async () => {
+  // The route answers its empty "not configured" view unless the App's variables are set; here the App is the fake.
+  vi.stubEnv('GITHUB_APP_ID', '1')
+  vi.stubEnv('GITHUB_APP_PRIVATE_KEY_PATH', '/keys/app.pem')
   api = new FakeGithub()
   await getPool().query('truncate table plan_item, plan, repository restart identity cascade')
   world.reachable = [
@@ -56,6 +59,7 @@ beforeEach(async () => {
   world.queued = []
   world.ownerFails = false
 })
+afterEach(() => vi.unstubAllEnvs())
 afterAll(() => getStorageManager().dispose())
 
 const world = {
