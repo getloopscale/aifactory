@@ -2279,3 +2279,85 @@ describe('pullRequestMismatch', () => {
     )
   })
 })
+
+describe('createCommit (#1102)', () => {
+  it('writes the files over the tree of the parent in one commit, and moves no branch', async () => {
+    const { fetch, calls } = fakeFetch({
+      'GET /git/commits/p1': { status: 200, body: { tree: { sha: 't1' } } },
+      'POST /git/trees': { status: 201, body: { sha: 't2' } },
+      'POST /git/commits': { status: 201, body: { sha: 'c2' } },
+    })
+
+    const sha = await createGithubApi(fetch, noWait).createCommit('o/r', 'tok', {
+      parent: 'p1',
+      message: 'add a scorer',
+      files: [{ path: 'a.ts', content: 'x' }],
+    })
+
+    expect(sha).toBe('c2')
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET /git/commits/p1',
+      'POST /git/trees',
+      'POST /git/commits',
+    ])
+    expect(calls[1]!.body).toEqual({
+      base_tree: 't1',
+      tree: [{ path: 'a.ts', mode: '100644', type: 'blob', content: 'x' }],
+    })
+    expect(calls[2]!.body).toEqual({ message: 'add a scorer', tree: 't2', parents: ['p1'] })
+  })
+
+  it('throws with what GitHub answered when it refuses a write', async () => {
+    const { fetch } = fakeFetch({
+      'GET /git/commits/p1': { status: 200, body: { tree: { sha: 't1' } } },
+      'POST /git/trees': { status: 403, body: { message: 'Resource not accessible' } },
+    })
+    await expect(
+      createGithubApi(fetch, noWait).createCommit('o/r', 'tok', {
+        parent: 'p1',
+        message: 'm',
+        files: [],
+      }),
+    ).rejects.toThrow('GitHub answered 403 writing a tree on o/r')
+  })
+})
+
+describe('openPullRequestsInto (#1102)', () => {
+  it('lists the open pull requests into a branch, with their titles and heads', async () => {
+    const { fetch, calls } = fakeFetch({
+      'GET /pulls': {
+        status: 200,
+        body: [
+          {
+            number: 7,
+            html_url: 'https://github.com/o/r/pull/7',
+            title: 'a title',
+            draft: true,
+            head: { sha: 'h', ref: 'factory-scorer/x', repo: { full_name: 'o/r' } },
+            base: { ref: 'workspace' },
+          },
+        ],
+      },
+    })
+
+    const found = await createGithubApi(fetch, noWait).openPullRequestsInto(
+      'o/r',
+      'tok',
+      'workspace',
+    )
+
+    expect(calls[0]!.url).toContain('state=open&base=workspace')
+    expect(found).toEqual([
+      {
+        number: 7,
+        url: 'https://github.com/o/r/pull/7',
+        title: 'a title',
+        draft: true,
+        headSha: 'h',
+        headRef: 'factory-scorer/x',
+        headRepo: 'o/r',
+        baseRef: 'workspace',
+      },
+    ])
+  })
+})

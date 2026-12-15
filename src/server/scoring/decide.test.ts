@@ -17,6 +17,9 @@ import {
 } from './decide'
 import { SCORERS } from './scorers'
 
+/** The scorers written by hand first: a scorer added later, on the panel included (#1102), changes none of these. */
+const FIRST = SCORERS.filter((s) => ['efficiency', 'task_compliance', 'verbosity'].includes(s.key))
+
 const NOW = new Date('2026-11-30T12:00:00Z')
 const ago = (ms: number) => new Date(NOW.getTime() - ms)
 const HOUR = 60 * 60_000
@@ -74,7 +77,7 @@ describe('pairsToJudge', () => {
       { runId: 2, role: 'reviewer' as const },
       { runId: 1, role: 'builder' as const },
     ]
-    const pairs = pairsToJudge(passes, SCORERS, new Set([pairKey(1, 'verbosity')]), () => 100)
+    const pairs = pairsToJudge(passes, FIRST, new Set([pairKey(1, 'verbosity')]), () => 100)
     expect(pairs).toEqual([
       { runId: 2, role: 'reviewer', scorer: 'verbosity' },
       { runId: 1, role: 'builder', scorer: 'efficiency' },
@@ -84,13 +87,13 @@ describe('pairsToJudge', () => {
 
   it('takes nothing at rate 0', () => {
     const passes = Array.from({ length: 9 }, (_, i) => ({ runId: i, role: 'builder' as const }))
-    expect(pairsToJudge(passes, SCORERS, new Set(), () => 100)).toHaveLength(27)
-    expect(pairsToJudge(passes, SCORERS, new Set(), () => 0)).toEqual([])
+    expect(pairsToJudge(passes, FIRST, new Set(), () => 100)).toHaveLength(27)
+    expect(pairsToJudge(passes, FIRST, new Set(), () => 0)).toEqual([])
   })
 
   it('asks each scorer for its own rate, so one at 0 gets no pair', () => {
     const passes = Array.from({ length: 4 }, (_, i) => ({ runId: i, role: 'builder' as const }))
-    const pairs = pairsToJudge(passes, SCORERS, new Set(), (key) => (key === 'verbosity' ? 0 : 100))
+    const pairs = pairsToJudge(passes, FIRST, new Set(), (key) => (key === 'verbosity' ? 0 : 100))
     expect(pairs.map((p) => p.scorer).sort()).toEqual([
       ...Array<string>(4).fill('efficiency'),
       ...Array<string>(4).fill('task_compliance'),
