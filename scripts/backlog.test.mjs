@@ -24,7 +24,7 @@ const FIXTURE = `# BACKLOG
 > Registered 2026-10-31 by \`/backlog-item\` (slug: \`serve-tools\`).
 
 domain: loopzero
-repo: packages/theo
+repo: packages/loopzero
 status: raw
 evidence: .squad/records/discoveries/opportunities/serve-tools-opportunity.md
 why_now: the framework serves only an agent module
@@ -79,7 +79,7 @@ describe('parseBacklog', () => {
       title: 'Serve tools over MCP',
       status: 'raw',
       domain: 'loopzero',
-      repo: 'packages/theo',
+      repo: 'packages/loopzero',
       slug: 'serve-tools',
       evidence: '.squad/records/discoveries/opportunities/serve-tools-opportunity.md',
       whyNow: 'the framework serves only an agent module',
@@ -130,7 +130,7 @@ describe('issueFor', () => {
     expect(issue.title).toBe('[B-1] Serve tools over MCP')
     expect(issue.body).toContain('backlog item B-1')
     expect(issue.body).toContain('## Why now')
-    expect(issue.body).toContain('The work belongs in `packages/theo`.')
+    expect(issue.body).toContain('The work belongs in `packages/loopzero`.')
     expect(issue.body).toContain('`.squad/records/plans/serve-tools-plan.md`')
     expect(issue.body).toContain('- a test lists the tools\n- a test calls one')
   })
