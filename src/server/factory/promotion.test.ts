@@ -109,7 +109,7 @@ describe('logEvidence', () => {
     const log = [
       stamp('src/a.ts(3,1): error TS2304: Cannot find name x.'),
       stamp('ELIFECYCLE  Command failed with exit code 1.'),
-      stamp('ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  theoclaw@0.1.0 test'),
+      stamp('ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  loopclaw@0.1.0 test'),
       stamp('##[error]at least one dependency did not succeed: see the table above.'),
     ].join('\n')
     expect(logEvidence(log)).toEqual(['src/a.ts(3,1): error TS2304: Cannot find name x.'])
